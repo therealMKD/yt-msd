@@ -13,9 +13,10 @@
 package dev.ytmsd.phone
 
 import android.content.Context
-import android.graphics.Color
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.View
@@ -27,7 +28,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -38,7 +38,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
-import androidx.media3.ui.PlayerView
 import dev.ytmsd.protocol.Protocol
 import java.io.File
 import kotlinx.coroutines.flow.collect
@@ -59,22 +58,21 @@ class MainActivity : ComponentActivity() {
     private var playedWithQuietPhone = false
     private lateinit var statusLine: TextView
     private lateinit var playerLine: TextView
-    private lateinit var volumeBar: SeekBar
-    private lateinit var volumeLabel: TextView
+
+    /** The play bar. It owns the volume dial, the controls, the time and the progress strip. */
+    private lateinit var playbar: Playbar
+
+    /** The bar is painted from the player, so the player's position has to be read on a beat. */
+    private val ticker = Handler(Looper.getMainLooper())
+    private val beatMs = 250L
+
     private lateinit var codeBox: EditText
     private lateinit var hostIpBox: EditText
     private lateinit var hostPortBox: EditText
     private lateinit var hostList: ListView
     private lateinit var trackList: ListView
-    private lateinit var playerView: PlayerView
     private lateinit var hostAdapter: ArrayAdapter<String>
     private lateinit var trackAdapter: ArrayAdapter<String>
-    private lateinit var playButton: Button
-    private lateinit var prevButton: Button
-    private lateinit var nextButton: Button
-    private lateinit var restartButton: Button
-    private lateinit var shuffleButton: Button
-    private lateinit var stopAfterButton: Button
 
     /** The host's list as a playing session - shuffle, prev/next and stop-after all read this. */
     private var queue = PlayQueue(emptyList())
@@ -85,11 +83,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The desktop is dark: `mode` resolves to Dark on this machine, and the bar is painted with that
+        // stylesheet (see [DesktopPalette]). A light window under a dark bar is two applications in one
+        // screenshot, so the activity takes the framework's dark theme before it is given any content.
+        setTheme(android.R.style.Theme_Material)
         model.init(applicationContext)
         volume = PhoneVolume(this)
         setContentView(buildWindow())
         player = PhonePlayer(this)
-        playerView.player = player.exo
+        bindPlaybar()
         // The player's own reasons for stopping belong on the window's status line. Without this a pull that
         // never landed, a file that is not audio, and a decoder that refused are all the same silent nothing,
         // which is exactly what the first run on the emulator produced.
@@ -118,10 +120,15 @@ class MainActivity : ComponentActivity() {
 
         // The phone's volume moves under the hardware keys, a headset, and a system slider. The bar follows.
         volumeWatch = volume.follow { level ->
-            volumeBar.progress = level
-            volumeLabel.text = volumeWords(level)
+            playbar.showVolume(level, volume.maxLevel)
         }
+        playbar.showVolume(volume.level, volume.maxLevel)
         readFlows()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startTicker()
     }
 
     override fun onStop() {
@@ -129,12 +136,13 @@ class MainActivity : ComponentActivity() {
         // Nothing in this app plays in the background yet - that needs a foreground service. Pausing here is
         // the honest half of that: the file stops, the phone is left alone, and Play takes it up again.
         player.pause()
+        ticker.removeCallbacksAndMessages(null)
     }
 
     override fun onDestroy() {
         volumeWatch?.close()
         volumeWatch = null
-        playerView.player = null
+        ticker.removeCallbacksAndMessages(null)
         player.release()
         super.onDestroy()
     }
@@ -251,67 +259,19 @@ class MainActivity : ComponentActivity() {
         // bar has them, and a phone with two ways to pause a track is a phone with one of them left stale.
         column.addView(fileRow)
 
-        // The play bar: the desktop's controls, in the order a phone screen wants them - shuffle outside
-        // left, prev / play-pause / restart / next across the middle, "stop after current" outside right.
-        //
-        // The captions are words, not the desktop's glyphs. The desktop's bar is drawn with Segoe MDL2
-        // Assets codepoints (U+E768 play, U+E769 pause, U+E72C replay, U+E892/E893 prev/next, U+E8B1
-        // shuffle), which are private-use codepoints that exist in that Windows font and in no Android
-        // font - on a phone they draw empty boxes. The words are the desktop's own: they are what its tray
-        // menu uses for the same commands, and each button carries the desktop's tooltip as its own.
-        val playBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        shuffleButton = barButton("Shuffle", "Shuffle Playback (Toggle)") { pressShuffle() }
-        prevButton = barButton("Prev", "Previous track") { pressPrevious() }
-        playButton = barButton("Play", "Play / Pause") { pressPlayPause() }
-        restartButton = barButton("Restart", "Replay - play this track again from the beginning") { pressRestart() }
-        nextButton = barButton("Next", "Next track") { pressNext() }
-        stopAfterButton = barButton("■ Off", PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF)) {
-            pressStopAfter()
-        }
-        playBar.addView(shuffleButton, barLayout())
-        playBar.addView(prevButton, barLayout())
-        playBar.addView(playButton, barLayout(1.2f))
-        playBar.addView(restartButton, barLayout(1.2f))
-        playBar.addView(nextButton, barLayout())
-        playBar.addView(stopAfterButton, barLayout(1.1f))
-        column.addView(playBar)
+        // The two presses that are not playback, on their own row: letting go of this session, and letting go
+        // of the host the phone remembers. They used to ride on the volume row, which is now the bar's.
+        val sessionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sessionRow.addView(fileButton("Clear") { model.clear() })
+        sessionRow.addView(fileButton("Forget host") { model.forgetNewest() })
+        column.addView(sessionRow)
 
-        // The phone's media volume, on a bar in the window. The phone has its own ways to move it - hardware
-        // keys, a headset, a system slider - and this bar reads the same stream those move, so it is never a
-        // second, disagreeing volume.
-        val volumeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        volumeLabel = TextView(this).apply {
-            textSize = 14f
-            text = volumeWords(volume.level)
-        }
-        volumeBar = SeekBar(this).apply {
-            max = volume.maxLevel
-            progress = volume.level
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seek: SeekBar, progress: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        volume.setLevel(progress)
-                        volumeLabel.text = volumeWords(progress)
-                    }
-                }
-
-                override fun onStartTrackingTouch(seek: SeekBar) = Unit
-                override fun onStopTrackingTouch(seek: SeekBar) = Unit
-            })
-        }
-        volumeRow.addView(volumeLabel, LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT))
-        volumeRow.addView(volumeBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        // Letting go of the host travels with the volume row, not the file row: five buttons in a row on a
-        // phone screen is a row where the last one is unreadable.
-        volumeRow.addView(fileButton("Clear") { model.clear() })
-        volumeRow.addView(fileButton("Forget host") { model.forgetNewest() })
-        column.addView(volumeRow)
-
-        playerView = PlayerView(this).apply {
-            useController = true
-            visibility = View.GONE
-        }
-        column.addView(playerView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96)))
+        // The play bar: the desktop's bar - its order, its shapes, its colours, its progress strip - at the
+        // bottom of the window, where a phone's thumb already is, and on the screen in every state the player
+        // is in. There is no `PlayerView` in this app: its controller hides itself, and its surface is a black
+        // box painting a progress line for a file that has no picture in it.
+        playbar = Playbar(this)
+        column.addView(playbar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // The window is the whole screen, and it is a `FrameLayout` saying so. A column given to the activity's
         // content frame on its own is laid out at its content height: the weighted lists then divide up only
@@ -348,21 +308,39 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { action() }
         }
 
-    /** A button on the play bar. The bar's buttons are the same size and the same colour by default. */
-    private fun barButton(label: String, tooltip: String, action: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            textSize = 12f
-            isAllCaps = false
-            tooltipText = tooltip
-            contentDescription = tooltip
-            setBackgroundColor(BAR_BASE)
-            setOnClickListener { action() }
-        }
+    /**
+     * The bar, wired to the player and to the session.
+     *
+     * The bar paints itself from the player's states (`reportPlayback`) and from the queue's states (the
+     * presses below paint shuffle and stop-after), and it is the only thing in the window that presses the
+     * transport at all. The ticker is what keeps the time and the strip honest: Media3 has no "position
+     * changed" callback, so a playing file is read on a beat, the same way a desktop bar's timer does it.
+     */
+    private fun bindPlaybar() {
+        playbar.onPlayPause = { pressPlayPause() }
+        playbar.onPrevious = { pressPrevious() }
+        playbar.onNext = { pressNext() }
+        playbar.onShuffle = { pressShuffle() }
+        playbar.onStopAfter = { pressStopAfter() }
+        playbar.onSeek = { positionMs -> player.exo.seekTo(positionMs) }
+        playbar.onVolume = { percent -> volume.setLevel(percent * volume.maxLevel / 100) }
+        playbar.showProgress(0L, 0L)
+        startTicker()
+    }
 
-    /** Bar buttons share a row evenly; a bigger weight is how the play button gets the desktop's bigger box. */
-    private fun barLayout(weight: Float = 1f): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+    /** The bar's beat: read the player, paint the strip. Stops with the activity. */
+    private fun startTicker() {
+        ticker.removeCallbacksAndMessages(null)
+        val beat = object : Runnable {
+            override fun run() {
+                val exo = player.exo
+                val length = exo.duration
+                playbar.showProgress(exo.currentPosition, if (length < 0L) 0L else length)
+                ticker.postDelayed(this, beatMs)
+            }
+        }
+        ticker.postDelayed(beat, beatMs)
+    }
 
     /** Put a track on the player from the beginning, and stand the session on it. */
     private fun startTrack(track: Track) {
@@ -373,11 +351,11 @@ class MainActivity : ComponentActivity() {
             playerLine.text = "${track.name} is not on the phone yet - Take it first."
             return
         }
-        playerView.visibility = View.VISIBLE
         queue.select(track.name)
         trackList.setItemChecked(queue.index, true)
         playingTrack = track
         finishedTrack = null
+        playbar.showProgress(0L, 0L)
         player.play(file)
         putKeyboardAway()
         // The phone can be muted - its own audio policy ducks and mutes this stream under its own sound - and
@@ -420,22 +398,6 @@ class MainActivity : ComponentActivity() {
         if (player.exo.isPlaying) player.pause() else player.exo.playWhenReady = true
     }
 
-    /** The track from the top. The desktop's Replay, on its own button because a phone screen has room. */
-    private fun pressRestart() {
-        val track = playingTrack
-        if (track == null || finishedTrack != null) {
-            val picked = track ?: selectedTrack()
-            if (picked == null) {
-                playerLine.text = PlaybackWords.nothingPlaying
-                return
-            }
-            startTrack(picked)
-            return
-        }
-        player.exo.seekTo(0L)
-        player.exo.playWhenReady = true
-        playerLine.text = "Restarted ${track.name} from the beginning."
-    }
     private fun pressPrevious() {
         val moved = queue.previous()
         if (moved == null) {
@@ -472,41 +434,25 @@ class MainActivity : ComponentActivity() {
         playerLine.text = queue.stopAfterWords()
     }
 
-    /** The shuffle button says "on" the way the desktop's does - a colour, not a caption. */
+    /** The shuffle control says "on" the way the desktop's does - a field of the accent, no caption. */
     private fun paintShuffle() {
-        shuffleButton.setBackgroundColor(if (queue.shuffled) Color.parseColor("#1E88E5") else BAR_BASE)
+        playbar.paintShuffle(queue.shuffled)
     }
 
     /**
-     * The stop-after button, in its three states.
+     * The square, in its three states.
      *
-     * The caption is the desktop's own square with the desktop's own label, and the colours are the
-     * desktop's own - grey at off, the amber of "this track is the last one", the red of "every track stops
-     * when it ends". A control whose colour is its state is a control that can be read at a glance in a
-     * pocket, which is what a phone screen is for.
+     * The desktop's own square in the desktop's own colours - nothing at off, the amber of "this track is the
+     * last one", the red of "every track stops when it ends" - which is `#stopAfterBtn`'s three rules in
+     * `stylesheet.py`, and the reason the square carries a field and not a caption.
      */
     private fun paintStopAfter() {
-        val state = queue.stopAfter
-        stopAfterButton.text = "\u25A0 " + state.label
-        stopAfterButton.tooltipText = PlaybackWords.stopAfterTooltips.getValue(state)
-        stopAfterButton.setBackgroundColor(
-            when (state) {
-                StopAfter.OFF -> BAR_BASE
-                StopAfter.ONCE -> Color.parseColor("#FF8C00")
-                StopAfter.ALWAYS -> Color.parseColor("#E31E24")
-            },
-        )
+        playbar.paintStopAfter(queue.stopAfter)
     }
 
-    /** The caption and the tooltip that say what pressing the middle button would do. */
+    /** The shape and the tooltip that say what pressing the middle button would do. */
     private fun paintPlayButton(state: Playback) {
-        playButton.text = when (state) {
-            Playback.PLAYING -> "Pause"
-            Playback.ENDED -> "Replay"
-            Playback.PAUSED, Playback.STOPPED, Playback.GETTING_READY -> "Play"
-        }
-        playButton.tooltipText =
-            if (state == Playback.ENDED) "Replay - play this track again from the beginning" else "Play / Pause"
+        playbar.paintPlay(state)
     }
 
     /**
@@ -523,7 +469,6 @@ class MainActivity : ComponentActivity() {
             playerLine.text = if (armed == StopAfter.ALWAYS) PlaybackWords.stoppedAfterAlways
             else PlaybackWords.stoppedAfterOnce
             player.stop()
-            playerView.visibility = View.GONE
             return
         }
         val moved = queue.next()
@@ -538,16 +483,10 @@ class MainActivity : ComponentActivity() {
             // what this phone can play by itself, and saying so is what keeps a session from looking stuck.
             playerLine.text = "${next.name} is not on the phone yet - Take it first."
             player.stop()
-            playerView.visibility = View.GONE
             return
         }
         startTrack(next)
     }
-
-    /** What the bar's buttons are painted with when they have nothing to say. */
-    private val BAR_BASE: Int = Color.parseColor("#D8D8D8")
-
-
 
     /**
      * Put the keyboard away. It is needed for one thing in this window - naming the sync code - and it covers
@@ -561,10 +500,6 @@ class MainActivity : ComponentActivity() {
         manager.hideSoftInputFromWindow(token, 0)
         codeBox.clearFocus()
     }
-
-    /** The volume in the words the bar shows beside it. A dial at 0 is named, because a 0 is silence. */
-    private fun volumeWords(level: Int): String =
-        if (level == 0) "Volume 0/${volume.maxLevel} - muted" else "Volume $level/${volume.maxLevel}"
 
     /** The row picked in the file list, which is all a take or a play needs. */
     private fun selectedTrack(): Track? {

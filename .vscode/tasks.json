@@ -256,6 +256,28 @@
             "detail": "Starts the AVD detached and waits for a device on adb. Says already running when a device is attached."
         },
         {
+            "label": "yt-msd: Harness Emulator Start (windowed)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=emulator", "--console=plain", "--no-daemon"],
+            "options": {
+                "cwd": "${workspaceFolder}\\android",
+                "env": { "YTMSD_EMULATOR_HEADLESS": "false" }
+            },
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "The same start with the window on screen: YTMSD_EMULATOR_HEADLESS=false drops -no-window. Run the window fit beside it if the toolbar is off the desktop."
+        },
+        {
+            "label": "yt-msd: Fit Emulator Window",
+            "type": "shell",
+            "command": "powershell",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\build_dir_cython\\emulator_window_fit.ps1"],
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Moves and resizes the emulator window inside the work area, keeping the 1080x2400 panel's aspect, so the toolbar down the right edge - Back, Home, volume, power, snapshots - is on the screen and pressable."
+        },
+        {
             "label": "yt-msd: Harness Emulator Stop",
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
@@ -274,6 +296,15 @@
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
             "detail": "Needs a device. Installs the debug APK, starts dev.ytmsd.phone, reads its pid and its own logcat tag."
+        },
+        {
+            "label": "yt-msd: Phone Playbar Check",
+            "type": "shell",
+            "command": "powershell",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\build_dir_cython\\tmp\\phone_playbar.ps1"],
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Needs a device. Installs the debug APK, starts the app, lists the window's clickable controls with the desktop's tooltips, taps the play glyph by the coordinates the window reports, and saves build/app_playbar.png."
         }
     ]
 }

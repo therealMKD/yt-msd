@@ -419,6 +419,11 @@ Three things about it are decisions, not consequences:
 
 ### The player bar is the desktop's controls, in the order a phone wants them
 
+> Superseded later the same day by the section at the end of this document. The bar is now the desktop's bar -
+> drawn glyphs from the same codepoints, the desktop's boxes, nothing painted behind a control at rest, and the
+> progress strip under the controls. `Restart` is not a button of its own any more: the play control carries the
+> desktop's replay shape when a file has run out, which was always the desktop's rule for that same button.
+
 `Shuffle` outside left, `Prev` / `Play-Pause` / `Restart` / `Next` across the middle, and one button cycling
 `Stop after current` through `Off`, `Once`, `Always` outside right - one click per state, `Off -> Once -> Always
 -> Off`. The play button says what pressing it would do, the desktop's rule for the same button: `Play` starts a
@@ -653,9 +658,11 @@ the AVD, emulator, device and app this voice note already measured.
 | `emulator` | `emulator 'ytmsd_mvp' already running` - a device was attached, so the harness started nothing and touched nothing - `RESULT: pass - emulator start - already running` |
 | `phone-scratch` | `device emulator-5554`, `apk ... app-debug.apk - 5898194 bytes`, `Performing Streamed Install` / `Success`, `am start -W -n dev.ytmsd.phone/.MainActivity` → `Status: ok`, `LaunchState: COLD`, `TotalTime: 828`, `app running as pid 4302`, the launch's own `START ... cmp=dev.ytmsd.phone/.MainActivity` and `Displayed dev.ytmsd.phone/.MainActivity for user 0: +828ms`, and `the app's own ytmsd lines - 0` - `RESULT: pass - phone scratch probe` |
 
-`emulator stop` and the `avdmanager create avd` path are **not measured**: the first takes this machine's running
-emulator down, the second rebuilds an AVD that works. Nothing measured above depends on either, and the harness
-answers both with the same voice the measured half uses.
+`emulator stop` is measured below, in the section that opens this machine's AVD on the screen - it is the one
+command that is destructive by design, and measuring it means putting down a device somebody was using. The
+`avdmanager create avd` path is **not measured**: it rebuilds an AVD that works, writes to a profile on the
+machine outside the project, and runs a licence acceptance the harness cannot make for a person. Nothing measured
+above depends on it, and the harness answers it with the same voice the measured half uses.
 
 `the app's own ytmsd lines - 0` on a cold start is the truth on this device, not a missing read: the app writes
 under its own tag when it pairs, plays, and moves the volume, and a launch nobody touched did none of those.
@@ -695,4 +702,119 @@ file ended with a duplicated `] }` - and it carries the harness commands as task
 it already had: Harness Help, Doctor, Doctor (AVD), Build AVD, Wire Checks, Sync Handshake, Android Checks,
 Desktop Gate, Emulator Status, Emulator Start, Emulator Stop, Phone Scratch. 24 tasks, read by
 `ConvertFrom-Json` without a complaint.
+
+
+### 28 November 2026 - the AVD on the screen, the toolbar back inside the desktop, and a press that answered
+
+Until now the harness had only been measured against an emulator that was already up and **headless** - the
+process on this machine was `emulator.exe -avd ytmsd_mvp -fixed-scale -no-snapshot-save -no-window
+-no-boot-anim`, so there was no window to press anything on. Opening it is the same `emulator start` with the one
+switch `EmulatorConfig` reads, `YTMSD_EMULATOR_HEADLESS=false`, which exchanges
+`-no-window -no-audio -no-boot-anim -gpu swiftshader_indirect` for `-show-kernel`:
+
+    emulator stop   →  stopped (1 process(es) killed), pid 406720, `adb devices` empty
+    $env:YTMSD_EMULATOR_HEADLESS = 'false'
+    emulator        →  state - ready, device - emulator-5554, process - 313960,
+                       log - build/emulator/emulator-20261128-162315.log
+
+`build/emulator.json` now reads `headless - false` and names the command it launched, and the harness leaves the
+window standing: `close()` is what stops an emulator a run started, and no command calls it - which is the
+difference between a gate that owns its emulator and a person who asked for one on their desktop.
+
+**The toolbar is window chrome, so the window manager is what fixes it.** The window came up 534x1191 at
+(92,100), and `build_dir_cython/emulator_window_fit.ps1` - written for exactly this, the AVD asking a 1080x2400
+panel while this emulator (37.3.x, gfxstream) ignores `-scale` and `emulator-user.ini` - fitted it to 547x1219 at
+(0,0) inside a 2560x1392 work area. The strip down the right edge of the window - Back, Home, Overview, rotate,
+volume, power, snapshots - is on the screen at that size. That is the whole content of "the sidebar buttons
+don't work" when a window is 740 px taller than the desktop it is on: no guest-side setting reaches those
+buttons, because they are not in the guest.
+
+**The bar under the app is a device fact, and it is one command.** `ytmsd_mvp` is a pixel_6 and boots gestural,
+so the on-screen bar is empty; `adb shell cmd overlay enable com.android.internal.systemui.navbar.threebutton`
+with the `...navbar.gestural` disable beside it lands `navigation_mode` at 0, `cmd overlay list` shows
+`[x] ...navbar.threebutton`, and the Back / Home / Overview bar is on the screen and survives a reboot.
+
+`phone-scratch` put the app on the window (install `Success`, `Status: ok`, `LaunchState: COLD`,
+`Displayed dev.ytmsd.phone/.MainActivity for user 0: +928ms`, pid 3013), and a press was read off the window
+itself - the coordinates taken from `uiautomator dump`, and three seconds given to the window before anything is
+read, which is the insets rule written above:
+
+    press SCAN at (933, 434)
+      window before   1 saved host(s), and 1 file(s) on the phone. Press a host to pair with it again.
+      window after    2 host(s) answered.
+      app log         I/ytmsd ( 3013): scan: 2 answer(s) across 508 addresses on 63350 - 10.0.2.2:63350, 10.0.2.2:63350
+
+The saved-host row changed under the press too - `10.0.2.2:63350  Other Playlist  protocol not named  saved`
+before, `10.0.2.2:63350  Other Playlist, Christian  protocol not named` after, which is the beacon's own answer
+arriving on a row this phone remembers. The window exposes sixteen clickable nodes - `SCAN`, `ADD`, `TAKE`,
+`PLAY`, `Shuffle`, `Prev`, `Play`, `Restart`, `Next`, `■ Off`, `CLEAR`, `FORGET HOST`, the sync-code box, the
+host-IP box, the port box, and the list rows - and every one of them sits inside the 1080x2400 panel and above
+the nav bar: `CLEAR` and `FORGET HOST` end at y 2243, and the bar starts there. `build_dir_cython/tmp/` holds the
+three runs - `open_avd_visible.ps1`, `three_button_nav.ps1`, `press_phone_buttons.ps1` - and `build/app_screen.png`
+is the window as it stands.
+
+## 28 November 2026 - the phone's bottom bar is the desktop's play bar, and the icons are the desktop's
+
+Asked for, plainly: the black strip at the bottom of the phone window is replaced by the desktop's play bar - always on the screen, with the playback controls directly above it, the same icons, and no outlines around the buttons. The phone had a Media3 `PlayerView` doing that job, which is the wrong tool for it on three counts: its controller hides itself on a timer, its surface is a black box, and inside that box it paints a progress line for a file that has no picture in it. `PlayerView` is out of the app.
+
+**The desktop's bar was read out of its code, not photographed off its window.** The bar is the desktop's own Qt code and that code is in this repository: `yt_msd/ui/layout.py` builds it under `# Bottom Player`, `yt_msd/ui/stylesheet.py` paints it, `yt_msd/ui/theme.py` names its colours, and `yt_msd/util/timefmt.py` writes its time. A photograph of a running window answers "what does it look like right now, on this machine, with this accent, at this DPI"; the source answers "what is the bar", and the source is what the phone has to match.
+
+The bar as the source states it, and what the phone does with each line:
+
+| the desktop | the value in the source | the phone's bar |
+| --- | --- | --- |
+| row order | `Volume`, the 0-150 dial (100 px), the `volPct` box (50 px), `prev_btn`, `play_btn`, `next_btn`, `shuffle_btn`, `stop_after_btn`, the time label | the same order; the word `Volume` is dropped for width and the dial carries it as its accessibility label |
+| button boxes | `setFixedSize(36,36)`, play `44x44`, square `24x24` with `padding: 0 0 6px 0` | 36 dp, 44 dp, 24 dp, and the square's 6 dp under it |
+| the glyphs | codepoints in the captions: `U+E768` play, `U+E769` pause, `U+E72C` replay, `U+E892`/`U+E893` prev/next, `U+E8B1` shuffle, `U+25A0` square | drawn as paths in `PlaybarGlyphs.kt`, one `Glyph` per codepoint, each KDoc naming its codepoint |
+| the styling | `background-color: transparent`, no `border:` line at all, `border-radius: 6px` (8 on play), glyph in `fg`, the accent field only on `[active="true"]` and `[stop_after_state="once"|"always"]` | `GlyphButton` paints nothing behind a control at rest - no stroke, no Material outline - and a field only in a state |
+| the sliders | `QSlider` groove `height: 4px`, handle `16px` round, sub-page in the accent; the progress bar is `ClickableSlider`, 20 px, 0-10000, click to seek | `BarSlider`: a 4 dp groove, a 16 dp round handle, the fill in the accent, and a press that places the value where the finger landed |
+| the volume | 0-150, orange above 100 and red above 115; `volPct` written in `fg`, and `#FF8C00` bold above 100, `#E31E24` bold above 115 | the phone's own dial as a percent of the phone's maximum, written on the desktop's 0-150 axis with the same thresholds - `volumeColour` for the fill, `volumeWordsColour` and a bold face for the number, `fg` plain below 100 |
+| the time | `0:00 / 0:00` from `_format_audio_duration` - `M:SS`, `H:MM:SS` past an hour | `Playbar.wordsOf`, the same shape |
+| the colours | the dark branch: `bg #1e1e1e`, `frame_bg #2a2a2a`, `fg #ffffff`, `secondary_fg #999999`, `slider_bg #333333`, `btn_hover rgba(255,255,255,0.1)`, the accent from the registry with `#0067c0` as its shipped fallback and `accent_fg` from the `(r*299+g*587+b*114)/1000 > 150` rule | `DesktopPalette.kt`, those values under those names. The phone starts on the desktop's own shipped Blue `#3B8ED0`, because a phone has no registry to read; `Playbar.setAccent` is the door a host can name a colour through |
+
+
+
+**The icons are drawn, and the reason is a font.** The desktop's bar spells its controls as private-use codepoints and Segoe MDL2 Assets turns them into shapes. That font is Microsoft's, it is on no Android device, and it cannot be shipped in this project. A codepoint with no glyph behind it draws a box - the tofu box the desktop itself hit and wrote down twice, once for the stop-after caption (`U+E76A`) and once for a theme chip (`U+E771`). So `Glyph.draw` paints the six shapes in paths: the play triangle, the two pause bars, the circular replay arrow, the bar-and-triangle of prev and its mirror, the two crossed arrows of shuffle with their heads, and the square. Each is drawn in a 24-unit box and scaled to the size the bar asks for, and it takes the colour the bar asks for - which is what a `color:` line does to a glyph on the desktop.
+
+**What the bar is built from.** `DesktopPalette.kt` for the colours, `PlaybarGlyphs.kt` for the shapes and their codepoints, `PlaybarWidgets.kt` for `GlyphButton` and `BarSlider`, `Playbar.kt` for the row, the strip and the paints. `MainActivity` puts the bar at the bottom of the window's own column - above the navigation bar - wires the presses to the player, seeks the file where the strip is pressed, and reads the player on a 250 ms beat: Media3 has no "position changed" callback, so a bar that shows a position has to ask for it, the same way a desktop bar's timer does. The window takes `Theme_Material` before it is given any content, because a light window under a dark bar is two applications in one screenshot. `Clear` and `Forget host` moved to a row of their own, because the row they used to ride on is now the bar's volume.
+
+**What is checked, on this machine** - `gradlew :app:testDebugUnitTest` on 28 Nov 2026: 41 checks across five suites, no failures, twelve of them new (`PlaybarTest`). The bar is on the window before anything has been played and is the last row of the column; the app contains no `PlayerView` in any playback state; the controls are in the desktop's order and carry the desktop's tooltips as their accessibility names, with the play control's 44 dp box among the 36s; `background` is null on every bar button, which is `background-color: transparent` with no `border:` line read literally; the play control carries play, pause and replay as the player's states move; the square rests in `secondary_fg`, wears the accent field with the accent's own foreground at `once` and `#E31E24` with `white` at `always`; the strip seeks from where it is pressed and reports the position that press named; the percent is `fg` at 80 and amber and red past 100 and 115; the time reads `0:00 / 0:00`, `1:05 / 3:12`, `1:02:05 / 1:02:05`; and the palette equals the stylesheet's own hex.
+
+**On the emulator** - `emulator-5554`, the window read with `uiautomator dump`, every press at a coordinate the window itself reported (`build_dir_cython/tmp/phone_playbar.ps1`, `phone_playbar_play.ps1`, and the VS Code task `yt-msd: Phone Playbar Check`):
+
+    Volume  dial                            [52,2066][235,2181]
+    Previous track                          [388,2076][482,2170]
+    Play / Pause                            [482,2066][597,2181]
+    Next track                              [597,2076][691,2170]
+    Shuffle Playback (Toggle)               [691,2076][785,2170]
+    Stop After Current: Off ...             [785,2092][848,2155]
+    Position in the track - press to seek   [52,2181][1028,2233]
+
+Ninety-four pixels is 36 dp at this device's 420 dpi, one hundred fifteen is 44, sixty-three is 24: the desktop's boxes, in the desktop's order, at the bottom of the window and above the navigation bar, with the width that is left given to the time. The bar is the transport -
+
+    pick (G)i-dle - HWAA.mp3  7694 KiB  on the phone   at (540, 1177)
+    press the play glyph                                at (540, 2124)
+      window          Playing.
+      bar reads       0:05 / 3:16  then  0:11 / 3:16
+    press the play glyph again
+      window          Paused. You pressed Pause.
+
+- and with nothing picked the same press answers `Nothing is playing - pick a file, or press Play.`, which is the phone's own sentence and not a silent bar. `build/app_playbar.png` is the bar at rest, `build/app_playbar_playing.png` is the bar mid-file - the glyph between the two bars of pause, the groove filled with its handle moved along it, the `80%` in white - and `build/app_playbar_paused.png` is the bar after the second press.
+
+**What is not true yet.** The bar follows the desktop's shipped Blue until a host names an accent: a phone cannot ask the Windows registry what colour a person chose, so an accent travels on the wire or it does not travel. The volume dial is the phone's own stream - its maximum, and the 30 percent of gain that lives above it (`BoostedAudio`) - written as a percent, and the desktop's 0-150 axis is where that percent is written, not a claim that a phone can push a stream past its ceiling. A scrub paints the bar where the finger is at once and seeks the file where the finger lets go, because seeking on every move of a finger on a network file is a seek storm. The bar has no equaliser and no playlist of its own, and the desktop's bar has neither.
+
+**And the shape of the row, on a phone.** The desktop's row is a metre of window wide; the phone's panel is 411 dp and the row carries a dial, a percent, five controls and a time. The word `Volume` is what came out of it, with the dial carrying the name as its accessibility label - the name a screen reader reads, and the name the window dump prints. That is the one place the phone's bar and the desktop's bar are not the same row, and it is a width, not a style.
+
+
+### The harness reads its exit code now, measured with the accident that hid it
+
+`harness check` counts the XML Gradle writes, and Gradle leaves an earlier run's XML exactly where it was. On 28 Nov 2026 that came apart: `:app:testDebugUnitTest` died with `java.io.IOException: Unable to delete directory ...build/test-results/testDebugUnitTest/binary` - `output.bin` held open by a process, which is what a second Gradle, an IDE, or a stray PowerShell does to a report folder - and the harness printed `android unit tests passed - 41 test(s)` and `RESULT: pass - android unit tests` about a run that had not happened, with `BUILD FAILED in 13s` sitting in the output right above it. A green read out of a folder is the failure this project has been watching for, and the harness had walked into it.
+
+`report` in `Main.kt` reads the exit code before it counts: a non-zero exit answers `RESULT: fail - android unit tests - the test command exited N; the report folders are the last run's, so nothing here is measured`, and the counting only runs on a build that said it finished. Measured both ways on this machine, with `build_dir_cython/tmp/harness_check_locked.ps1`, which holds `binary/output.bin` open, changes the test source so the task cannot be up to date, and runs `:harness:run --args=check`, the inner Gradle died on the locked file - `java.io.IOException: Unable to delete directory ...test-results/testDebugUnitTest/binary`, `BUILD FAILED in 13s` - and the harness answered:
+
+    android unit tests - the test command exited 1; the report folders are the last run's, so nothing here is measured
+    RESULT: fail - android unit tests
+
+Released, the same command answers `android unit tests passed - 41 test(s)` / `RESULT: pass - android unit tests`. The script puts the source line it added back the way it came.
+
 

@@ -89,10 +89,20 @@ private fun check() =
  *
  * `ran == null` means the build itself never ran, which is a failure of its own kind - the tests were not
  * run, so nothing was learned.
+ *
+ * A non-zero exit is the same failure and must be answered as one, and this is the reason: the report folders
+ * Gradle writes are left behind by an earlier run, so a `:app:testDebugUnitTest` that died - a locked
+ * `test-results/.../binary/output.bin`, a compile error, a device that went away - leaves last run's XML
+ * files exactly where they were. Counting them answers `RESULT: pass - android unit tests, 41 test(s)` about
+ * a run that did not happen, which is the green this project cannot use. The exit code is read first, and the
+ * counting is only trusted when the build said it finished.
  */
 private fun report(label: String, ran: Int?, vararg reportDirs: File) {
-    if (ran == null) {
-        println("$label - the Android build is not runnable")
+    if (ran != 0) {
+        println(
+            if (ran == null) "$label - the Android build is not runnable"
+            else "$label - the test command exited $ran; the report folders are the last run's, so nothing here is measured",
+        )
         println("RESULT: fail - $label")
         return
     }
