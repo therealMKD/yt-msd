@@ -266,7 +266,7 @@ All of that happens almost instantly, to give you the suggested title. If you us
 # Settings and Config
 
 # Troubleshooting
-[General Troubleshooting (Both python and exe versions)](#general-troubleshooting)\
+[General Troubleshooting)](#general-troubleshooting)\
 [Known Issues](#known-issues)
 
 > [!WARNING]
