@@ -304,8 +304,7 @@ Before doing ANY of these troubleshooting steps, check for a newer yt-msd versio
 If the instructions listed don't fix the issue, create an issue report in this repository. **Please note that the only supported operating system is Windows 11. Linux, MacOS, and older Windows versions are NOT tested!**
 
 ### Program won't start
-1. If it is the python version, refer to [python troubleshooting](#python-version-specific-troubleshooting).
-2. Uninstall and reinstall, getting the latest version from [releases](https://github.com/therealMKD/yt-msd/releases/latest).
+Uninstall and reinstall, getting the latest version from [releases](https://github.com/therealMKD/yt-msd/releases/latest).
 
 ### Downloading fails (Repeatedly attempts to download)
 Either ffmpeg, or yt-dlp is not installed. 
