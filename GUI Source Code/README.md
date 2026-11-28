@@ -3,7 +3,7 @@
 This is the full readme for the GUI version, with information on every single feature inside of yt-msd. For the CLI readme, go back to the main readme, at the bottom.
 
 >[!WARNING]
->I'm currently in the process of a few minor updates, along with other stuff. Because of that, this readme is not complete, and some information may be subject to change. This warning will be removed once the readme is finished. I'm writing this readme by hand, because I refuse to use AI for my docs (ironic since the program is vibe coded), so bear with me. I'm also currently waiting on my winget package to be accepted (So far it's been a month and counting) and I won't be making any changes to this readme until that happens. This HAS been updated for the 3.5 update. 
+>I'm currently in the process of a few minor updates, along with other stuff. Because of that, this readme is not complete, and some information may be subject to change. This warning will be removed once the readme is finished. I'm writing this readme by hand, because I refuse to use AI for my docs (ironic since the program is vibe coded), so bear with me. I'm also currently waiting on my winget package to be accepted (So far it's been a month and counting). This HAS been updated for the 3.5 update. I'm currently operating under "whenever I feel like it" for README updates. I dislike making readmes, so that's not very often.
 
 ## Table of Contents
 This is the main table of contents, these main sections also have their own tables of contents for subsections.
@@ -264,9 +264,37 @@ All of that happens almost instantly, to give you the suggested title. If you us
 # Yt-msd Sync Chains
 
 # Settings and Config
+This is an overview of the yt-msd settings menu. Most of the stuff is pretty self explanatory, and a lot of it also has explanations beside it in the "i" buttons.
+
+<img width="1963" height="1347" alt="image" src="https://github.com/user-attachments/assets/2bf27f16-0c26-4c28-b07e-cffd4d10d970" />
+
+The settings window is divided into five general categories:
+- **Appearance (White):** This is self explanatory. Light/Dark/System theme, and 10 accent colors. The top left is your system's accent color. I test everything in dark mode, so light mode might look wierd.
+- **Download Settings (Purple):** These settings affect downloads. There are 3 different items in this category:
+  - **Custom yt-dlp Arguments:** By checking this box, you can modify the arguments sent to yt-dlp for downloads. Only change this if you know what you're doing. You can refer to [yt-dlp's docs](https://github.com/yt-dlp/yt-dlp/blob/master/README.md) for more information. You can only type in this field if you've checked the box.
+  - **Parallel Download Threads:** This is the amount of tracks yt-msd will download at the same time. Limited by your internet speed and you CPU threads. I recommend not exceeding your total threads (Task Manager > Performance > CPU > Virtual Cores) otherwise your computer could hang.
+  - **Custom Script on Download Finish:** This lets you put a path in to run a file of your choosing when the download finishes. You can only type in this field if you've checked the box. The program should be able to run pretty much any file type, but to stay safe, I would limit to a .ps1, .bat, .py, or .exe file. Only one file will be run, so that will need to be a launcher if you want multiple things running. On download finish, before running the program, yt-msd will put the download path on your clipboard. You can use the file button on the left side to browse to your file.
+- **General Settings (Blue):** This is various QOL features:
+  - **Run yt-msd on Windows Startup:** Self explanatory. Will run yt-msd on startup, minimized in the tray. (Or at least it *should* start minimized)
+  - **Minimize to System Tray:** Again, very simple. Clicking minimize on the window will collapse to the windows tray, rather than in the taskbar.
+  - **Restore Last Session on Startup:** This will restore your last search, playing track, and open local file on startup. Very useful.
+  - **Local Folder Auto Rescan:** This controls how often yt-msd rescans the open local folder. Various other actions force a rescan, like finishing a download, or closing MP3 Renamer.
+  - **Reset to Default Config:** Restores all values to defaults, removes all saved playlists, local files, download paths, and sync chains.
+  - **Sync Chains Manager:** Opens the [Sync Menu](#yt-msd-sync-chains).
+  - **Export:** Allows you to export your config, as well as some other stuff, as a zip file to move to a different install. The menu is self explanatory. If you just want to move your config file, it's recommended to do it through Sync, as that allows smart importing rather than a bulk overwrite.
+  - **Import:** Allows importing of a zip backup, OR a bare `gui-config.json` file. Importing a bare config will overwrite everything, including sync. Again, it's recommended to use the Sync feature to copy configs.
+- **MP3 Renamer Settings (Red):** Modifies the behavior of the renamer feature. For the full writeup of that, check [MP3 Renamer](mp3-renamer), and [Normalization](#normalization)
+  - **Normalization after download:** Controls normalization after the renamer finishes renaming. On will automatically normalize, Ask will prompt `y/n` every time, No will never normalize and will skip to the end screen.
+  - **Auto Rename without prompts:** Lets you turn on [`AUTO`](#auto-mode) without manually calling it.
+  - **Add the channel name when a title has no artist:** Does what it says on the tin. See [Normalization](#normalization) for more details. (Right under where it talks about AUTO mode)
+  - **Silence padded at end of file:** Lets you put silence on the END of a track, so tracks don't switch immediately. Most music players have an option to add silence during playback, or crossfade. Probably best to use those features instead of this.
+  - **Normalization Threads:** How many files are processed at a time during normalization. I recommend not exceeding your total threads (Task Manager > Performance > CPU > Virtual Cores) otherwise your computer could hang.
+  - **Trim Silence from start and end of file:** Toggles whether the normalizer removes junk silence from both ends of the file. If normalization is turned off, this will not run.
+  - **Loudnorm/EQ override:** Lets you override the normalization commands, and add EQ if you want. Does not override silence trimming (if you have it on). Don't change this unless you know what you're doing. These are [ffmpeg](https://ffmpeg.org/ffmpeg.html) arguments. You can only type in this field if you've checked the box.
+- **Versioning and yt-dlp control (Green):** Shows the information about yt-dlp, and updates. **If you check "Never notify me about yt-dlp updates", yt-msd will MOST LIKELY stop working after a while.** Without yt-dlp updates, yt-msd cannot download, or search properly. Yt-msd checks periodically, but you can also trigger a check manually with "Update with Winget". The bottom right corner shows the yt-msd version. Yt-msd checks for updates every startup. If you click never notify me about yt-msd updates, you will NEVER be notified. The only way to turn it back on is to manually edit the config file.
 
 # Troubleshooting
-[General Troubleshooting (Both python and exe versions)](#general-troubleshooting)\
+[General Troubleshooting)](#general-troubleshooting)\
 [Known Issues](#known-issues)
 
 > [!WARNING]
@@ -276,8 +304,7 @@ Before doing ANY of these troubleshooting steps, check for a newer yt-msd versio
 If the instructions listed don't fix the issue, create an issue report in this repository. **Please note that the only supported operating system is Windows 11. Linux, MacOS, and older Windows versions are NOT tested!**
 
 ### Program won't start
-1. If it is the python version, refer to [python troubleshooting](#python-version-specific-troubleshooting).
-2. Uninstall and reinstall, getting the latest version from [releases](https://github.com/therealMKD/yt-msd/releases/latest).
+Uninstall and reinstall, getting the latest version from [releases](https://github.com/therealMKD/yt-msd/releases/latest).
 
 ### Downloading fails (Repeatedly attempts to download)
 Either ffmpeg, or yt-dlp is not installed. 
