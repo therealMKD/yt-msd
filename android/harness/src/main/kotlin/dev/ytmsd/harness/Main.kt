@@ -1,0 +1,646 @@
+// Open Source Software under the Apache License, Version 2.0
+// Part of the yt-msd desktop system (dev.ytmsd.desktop).
+//
+// The harness: the commands a desktop run of the phone client goes through, in one place.
+//
+// A gate, a voice run, a doctor line, an emulator, an AVD. Each command does its work, prints what it found
+// in a fixed voice, and ends with the `RESULT: pass|fail - what ran` line a caller parses.
+//
+// NOTE ON PROVENANCE: this file was written again on 2026-11-28 after the original `Main.kt` was lost from
+// disk with the rest of this folder (it was untracked in git, and nothing in the repo is tracked that calls
+// it, so there was nothing to restore it from). The command surface, the RESULT line and the checks are the
+// same work the original did; the comments here are written again, not recovered. The rebuild names the
+// tasks this build really has (`:protocol:test`, not a `testDebugUnitTest` on a plain Kotlin/JVM module;
+// `dev.ytmsd.phone`, the app's own package) and runs the desktop gate the desktop suite really has - the ten
+// probes in `GUI Source Code/GUI Test Suite`, the same list `build_dir_cython/android_desktop_suite.ps1`
+// runs. That script is and stays ground truth over this work; where the two disagree, it is right. The run
+// that measured this file is the 28 November section of `docs/voice-2026-11-26-android-client.md`.
+//
+// It is compiled and measured now, not written and left: `:harness` is in `android/settings.gradle.kts`,
+// `:harness:compileKotlin` is BUILD SUCCESSFUL on the JDK 21 this machine has, every command in `help` was run
+// here on 2026-11-28, and the counts each one reported - 45 protocol and app tests, 2 handshake tests, 29 app
+// checks, 1454 gate checks - are the counts in that 28 November section.
+package dev.ytmsd.harness
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/** The commands, in the order `help` prints them. */
+private val commands = listOf(
+    "help" to "this list",
+    "doctor [avd]" to "report what is installed and runnable; `doctor avd` checks only the AVD",
+    "avd" to "build this project's Android AVD",
+    "wire" to "the protocol wire tests - :protocol, and the app's checks over it",
+    "sync" to "the handshake test against the scripted host",
+    "desktop [probe.py]" to "the desktop gate fixtures; name a probe to run that one alone",
+    "check" to "every Android unit test",
+    "emulator [stop|status]" to "start the emulator, put it down, report it",
+    "phone-scratch" to "launch the phone app on the device for a scratch probe",
+)
+
+fun main(args: Array<String>) {
+    when (args.firstOrNull() ?: "help") {
+        "help" -> {
+            commands.forEach { (command, note) -> println("$command - $note") }
+            println("RESULT: pass - help")
+        }
+        "doctor" -> doctor(if ("avd" in args) "avd" else null)
+        "avd" -> avd()
+        "wire" -> wire()
+        "sync" -> sync()
+        "desktop" -> desktop(args)
+        "check" -> check()
+        "emulator" -> emulator(args)
+        "phone-scratch" -> phoneScratch()
+        else -> {
+            println("no such command: ${args.joinToString(" ")}")
+            commands.forEach { (command, note) -> println("$command - $note") }
+            println("RESULT: fail - no such command")
+        }
+    }
+}
+
+/**
+ * `:protocol` is plain Kotlin/JVM, so its tests are `:protocol:test`; `:app` is an Android module, so its
+ * unit checks are `:app:testDebugUnitTest`. A harness that names one task for both modules reports a test
+ * run that Gradle refused to start.
+ */
+private fun wire() =
+    report(
+        "protocol wire tests",
+        gradle(":protocol:test", ":app:testDebugUnitTest"),
+        reportDir("protocol", "test"),
+        reportDir("app", "testDebugUnitTest"),
+    )
+
+/** The M1 acceptance check: the Kotlin client against the host recorded out of the Python session. */
+private fun sync() =
+    report(
+        "sync handshake",
+        gradle(":protocol:test", "--tests", "dev.ytmsd.protocol.PhoneSessionTest"),
+        reportDir("protocol", "test"),
+    )
+
+private fun check() =
+    report("android unit tests", gradle(":app:testDebugUnitTest"), reportDir("app", "testDebugUnitTest"))
+
+/**
+ * The voice every test command ends with: what ran, how many tests, and the line a caller parses.
+ *
+ * `ran == null` means the build itself never ran, which is a failure of its own kind - the tests were not
+ * run, so nothing was learned.
+ */
+private fun report(label: String, ran: Int?, vararg reportDirs: File) {
+    if (ran == null) {
+        println("$label - the Android build is not runnable")
+        println("RESULT: fail - $label")
+        return
+    }
+    val (tests, failures, skipped) = countReports(*reportDirs)
+    if (tests == 0) {
+        println("$label found no test to run")
+        println("RESULT: fail - $label")
+        return
+    }
+    if (failures > 0) {
+        println("$label failed - $tests test(s), $failures failure(s)")
+        println("RESULT: fail - $label")
+        return
+    }
+    println("$label passed - $tests test(s)${if (skipped > 0) ", $skipped skipped" else ""}")
+    println("RESULT: pass - $label")
+}
+
+/**
+ * The test counts Gradle wrote for these report folders.
+ *
+ * A folder with no XML in it is read as zero tests, which `report` answers as a failure: a test run that
+ * reported nothing is a test run that tested nothing, and it is not a pass.
+ */
+private fun countReports(vararg dirs: File): Triple<Int, Int, Int> {
+    var tests = 0
+    var failures = 0
+    var skipped = 0
+    dirs.forEach { dir ->
+        dir.walkTopDown().filter { it.isFile && it.name.endsWith(".xml") }.forEach { file ->
+            val text = runCatching { file.readText() }.getOrDefault("")
+            tests += intAttr(text, "tests")
+            failures += intAttr(text, "failures") + intAttr(text, "errors")
+            skipped += intAttr(text, "skipped")
+        }
+    }
+    return Triple(tests, failures, skipped)
+}
+
+private fun intAttr(text: String, name: String): Int =
+    Regex("""<testsuite[^>]*\b$name="(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+private fun reportDir(module: String, task: String): File =
+    File(File(androidDir(), module), "build/test-results/$task")
+
+
+// One Gradle run, the shell command, and the desktop gate.
+
+/**
+ * Run Gradle over the Android build, answering with its exit code, or `null` when Gradle could not start.
+ *
+ * `--tests` filters are handed straight to Gradle, so a test class name Gradle does not accept is Gradle's
+ * complaint to read, not this harness's guess about it. The SDK is named in the child's environment because
+ * the Android Gradle Plugin wants `ANDROID_HOME`, and a harness started from a shell that has it is not the
+ * same as a harness started by a scheduled task, an IDE, or a CI runner that does not.
+ */
+private fun gradle(vararg tasks: String): Int? {
+    val android = androidDir()
+    val gradlew = File(android, if (isWindows()) "gradlew.bat" else "gradlew")
+    if (!gradlew.exists()) {
+        println("no Gradle wrapper in ${android.absolutePath}")
+        return null
+    }
+    val environment = mutableMapOf<String, String>()
+    sdkDir()?.let {
+        environment["ANDROID_HOME"] = it.absolutePath
+        environment["ANDROID_SDK_ROOT"] = it.absolutePath
+    }
+    return run(
+        listOf(gradlew.absolutePath) + tasks + listOf("--console=plain", "--no-daemon"),
+        android,
+        30L,
+        environment,
+    )
+}
+
+/** Run one command, print what it said, and answer with its exit code, or `null` when it could not start. */
+private fun run(command: List<String>, workingDir: File, minutes: Long): Int? =
+    run(command, workingDir, minutes, null)
+
+private fun run(
+    command: List<String>,
+    workingDir: File,
+    minutes: Long,
+    environment: Map<String, String>?,
+): Int? {
+    val output = runAndCapture(command, workingDir, minutes, environment) ?: return null
+    output.first.lineSequence().filter { it.isNotBlank() }.forEach { println("  $it") }
+    return output.second
+}
+
+/** Run one command, and answer with its output and exit code, or `null` when it could not start. */
+private fun runAndCapture(
+    command: List<String>,
+    workingDir: File,
+    minutes: Long,
+    environment: Map<String, String>? = null,
+): Pair<String, Int>? =
+    runCatching {
+        val builder = ProcessBuilder(command).directory(workingDir).redirectErrorStream(true)
+        environment?.forEach { (key, value) -> builder.environment()[key] = value }
+        val process = builder.start()
+        // Drained on a thread while it runs, and only then waited for. See [sh]: `adb logcat -d` and a long
+        // Gradle report both outwrite a pipe, and a harness that waits before it reads deadlocks on them.
+        var text = ""
+        val reader = Thread { text = String(process.inputStream.readBytes(), Charsets.UTF_8) }
+        reader.isDaemon = true
+        reader.start()
+        reader.join(TimeUnit.MINUTES.toMillis(minutes))
+        if (reader.isAlive) {
+            process.destroy()
+            reader.join(5000)
+            println("  ${command.joinToString(" ")} - timed out after $minutes minute(s)")
+            return null
+        }
+        process.waitFor(30, TimeUnit.SECONDS)
+        text to process.exitValue()
+    }.getOrNull()
+
+/**
+ * Run one command with a typed-in answer, and answer with its exit code.
+ *
+ * `sdkmanager --licenses` and `avdmanager create avd` are interactive batch files: they sit at a prompt, and
+ * the harness is not a terminal. The input is written and then closed, which is the "y" a person would type
+ * and the Enter that ends it.
+ */
+private fun runWithInput(
+    command: List<String>,
+    workingDir: File,
+    minutes: Long,
+    input: String,
+): Int? =
+    runCatching {
+        val process = ProcessBuilder(command).directory(workingDir).redirectErrorStream(true).start()
+        process.outputStream.use { it.write(input.toByteArray()) }
+        val text = String(process.inputStream.readBytes(), Charsets.UTF_8)
+        text.lineSequence().filter { it.isNotBlank() }.toList().takeLast(20).forEach { println("  $it") }
+        if (!process.waitFor(minutes, TimeUnit.MINUTES)) {
+            process.destroy()
+            println("  ${command.joinToString(" ")} - timed out after $minutes minute(s)")
+            return null
+        }
+        process.exitValue()
+    }.getOrNull()
+
+/**
+ * A `sdkmanager`/`avdmanager` argument, wrapped in literal quotes.
+ *
+ * Both tools are `.bat` files, so the harness runs them through `cmd /c`, and `cmd` reads a semicolon as a
+ * separator: `system-images;android-35;google_apis;x86_64` reaches the tool as three arguments. The quotes
+ * are the only thing between this project and the "Package system-images not found" answer a setup script hit
+ * and recorded on 27 Nov 2026.
+ */
+private fun quoted(argument: String): String = "\"$argument\""
+
+/** A `.bat` from the SDK, run the way a batch file has to be run. */
+private fun batch(tool: String, vararg arguments: String): List<String> = listOf("cmd", "/c", tool) + arguments
+
+
+/**
+ * The desktop gate: the ten probes the desktop suite is made of, run the way the suite README runs them -
+ * `python "GUI Test Suite/<probe>"` from `GUI Source Code`, one line per check and a final
+ * `N / N checks passed`, exit 1 when anything failed.
+ *
+ * The probes are the gate the phone protocol is derived from, so a harness that runs the phone's checks and
+ * not them has proved the copy and not the original. `desktop probe_sync.py` runs one probe: the whole gate
+ * is 1454 checks and several minutes, and a change in one module has one probe that owns it.
+ */
+private val gateProbes = listOf(
+    "probe_playback.py",
+    "probe_sync.py",
+    "probe_phone_wire.py",
+    "probe_windows.py",
+    "probe_shell.py",
+    "probe_export.py",
+    "probe_trace.py",
+    "probe_local_pane.py",
+    "check_glyphs.py",
+    "probe_tuning_seam.py",
+)
+
+private fun desktop(args: Array<String>) {
+    val label = "desktop gate"
+    val suite = suiteDir()
+    if (!File(suite, "GUI Test Suite/probe_sync.py").exists()) {
+        println("not a yt-msd desktop source root: $suite")
+        println("RESULT: fail - $label")
+        return
+    }
+    val python = pythonCommand()
+    if (python.isBlank()) {
+        println("no python - `python --version` must answer; the desktop gate is python")
+        println("RESULT: fail - $label")
+        return
+    }
+    val named = args.filter { it.endsWith(".py") }
+    val unknown = named.filter { it !in gateProbes }
+    if (unknown.isNotEmpty()) {
+        println("no such gate probe: ${unknown.joinToString(", ")}")
+        println("the gate is: ${gateProbes.joinToString(", ")}")
+        println("RESULT: fail - $label")
+        return
+    }
+    val chosen = named.ifEmpty { gateProbes }
+    println("$label - ${chosen.size} probe(s), python ${versionLine(python, "--version")}")
+    var checks = 0
+    chosen.forEachIndexed { index, probe ->
+        // The settle is the gap the ground-truth script gets free from writing every check line to a console.
+        // Run straight off the previous probe's process exit, `probe_sync.py` fails its rebuild check `SY-P14`
+        // on this machine - the host socket the check opens is still being torn down by the probe before it -
+        // and a gate that fails a check the suite does not fail is a gate that lies. Measured 2026-11-28:
+        // `probe_sync.py` alone through this command is 257 / 257, and with this settle the whole gate is 1454.
+        if (index > 0) Thread.sleep(2000)
+        val out = runAndCapture(listOf(python, "GUI Test Suite/$probe"), suite, 25L)
+        if (out == null) {
+            println("  $probe - the python run could not start")
+            println("RESULT: fail - $label")
+            return
+        }
+        val passed = checksPassed(out.first)
+        checks += passed
+        if (out.second != 0) {
+            println("  $probe - exit ${out.second}")
+            out.first.lineSequence().filter { it.isNotBlank() }.toList().takeLast(12).forEach { println("  $it") }
+            println("RESULT: fail - $label")
+            return
+        }
+        println("  $probe - $passed checks")
+    }
+    if (checks == 0) {
+        println("$label reported no checks at all")
+        println("RESULT: fail - $label")
+        return
+    }
+    println("$label passed - ${chosen.size} probe(s), $checks checks")
+    println("RESULT: pass - $label")
+}
+
+
+// The doctor line - what is installed, what is runnable, and what a command is going to need.
+
+/** One doctor line: a label padded to a fixed column, then what was found. */
+private fun note(label: String, value: String) {
+    println("  ${label.padEnd(14)} $value")
+}
+
+private fun doctor(only: String?) {
+    val label = if (only == "avd") "doctor avd" else "doctor"
+    val missing = mutableListOf<String>()
+    val sdk = sdkDir()
+    note("root", rootDir().absolutePath)
+    note("android", androidDir().absolutePath)
+    note("suite", suiteDir().absolutePath)
+    note(
+        "android sdk",
+        sdk?.absolutePath ?: "not found - ANDROID_HOME, ANDROID_SDK_ROOT, or sdk.dir in android/local.properties",
+    )
+    if (sdk == null) missing += "the Android SDK - build_dir_cython/android_setup.ps1 installs it"
+    if (only == null) toolchainNotes(missing)
+    avdNotes(missing)
+    deviceNotes(missing)
+    missing.forEach { note("MISSING", it) }
+    println(if (missing.isEmpty()) "RESULT: pass - $label" else "RESULT: fail - $label")
+}
+
+private fun toolchainNotes(missing: MutableList<String>) {
+    note("java", "${System.getProperty("java.version")} in ${System.getProperty("java.home")}")
+    note("JAVA_HOME", System.getenv("JAVA_HOME") ?: "not set - the Android tools need it")
+    val gradlew = File(androidDir(), if (isWindows()) "gradlew.bat" else "gradlew")
+    note("gradle", "wrapper ${gradleWrapperVersion()} at ${gradlew.absolutePath}")
+    if (!gradlew.exists()) {
+        missing += "the Gradle wrapper - gradle wrapper --gradle-version 8.14.8 in android/"
+    }
+    val python = pythonCommand()
+    note("python", if (python.isBlank()) "not found - the desktop gate is python" else versionLine(python, "--version"))
+    if (python.isBlank()) missing += "python on PATH - the desktop gate is python"
+    val probes = File(suiteDir(), "GUI Test Suite/probe_sync.py")
+    note("gate probes", if (probes.exists()) "${gateProbes.size} in ${File(suiteDir(), "GUI Test Suite").absolutePath}" else "not found")
+    if (!probes.exists()) missing += "the gate probes - GUI Source Code/GUI Test Suite"
+    note("fixture", phoneFixture().absolutePath)
+    if (!phoneFixture().exists()) missing += "the recorded session - ${phoneFixture().absolutePath}"
+    val apk = appApk()
+    note("debug APK", if (apk.exists()) "${apk.length()} bytes" else "not built - :app:assembleDebug writes it")
+}
+
+private fun avdNotes(missing: MutableList<String>) {
+    val ini = avdIniFile()
+    note("avd", "${avdName()} at ${ini.absolutePath}")
+    if (!ini.exists()) {
+        missing += "the AVD '${avdName()}' - the harness builds it with `avd`"
+        return
+    }
+    val image = avdSystemImage()
+    note("avd image", image?.absolutePath ?: "${avdPackage()} - not installed")
+    if (image == null) missing += "the system image '${avdPackage()}' - sdkmanager installs it"
+    val emulator = sdkBin("emulator")
+    note("emulator", emulator ?: "not installed")
+    if (emulator == null) {
+        missing += "the emulator - sdkmanager emulator"
+    } else {
+        val accel = sh(emulator, "-accel-check")
+        val line = accel.lines().map { it.trim() }.firstOrNull { it.contains("usable") }
+        note(
+            "accelerator",
+            if (line != null && !line.contains("not")) "usable - $line"
+            else "not usable - ${accel.lines().filter { it.isNotBlank() }.joinToString(" / ")}",
+        )
+    }
+    note(
+        "sdk packages",
+        "platforms " + sdkPackages("platforms").joinToString(", ").ifBlank { "none" } +
+            " - build-tools " + sdkPackages("build-tools").joinToString(", ").ifBlank { "none" },
+    )
+}
+
+private fun deviceNotes(missing: MutableList<String>) {
+    val adb = sdkBin("adb")
+    note("adb", adb ?: "not installed")
+    if (adb == null) missing += "platform-tools (adb) - sdkmanager platform-tools"
+    note("devices", adbDevices().joinToString(", ").ifBlank { "none attached" })
+    val config = EmulatorConfig()
+    note(
+        "record",
+        config.recordFile.absolutePath +
+            (if (config.recordFile.exists()) "" else " - no emulator started by the harness"),
+    )
+    EmulatorState(JsonObject.read(config.recordFile), config).note()
+}
+
+/** The Gradle the wrapper names, read out of the wrapper's own properties file. */
+private fun gradleWrapperVersion(): String =
+    runCatching {
+        File(androidDir(), "gradle/wrapper/gradle-wrapper.properties")
+            .readLines()
+            .firstOrNull { it.startsWith("distributionUrl") }
+            ?.substringAfter("=")
+            ?.substringAfterLast('/')
+            ?.substringBefore("-bin.zip")
+            ?.substringBefore("-all.zip")
+            ?: "unknown"
+    }.getOrDefault("unknown") ?: "unknown"
+
+// The AVD, the emulator, and the app on a device.
+
+/**
+ * Build this project's AVD: the packages it needs, then the AVD itself.
+ *
+ * The AVD is named, the image is named, and the device profile is named, all of them this project's own
+ * (`avd.ps1` built `ytmsd_mvp` from `system-images;android-35;google_apis;x86_64` as `pixel_6`, and
+ * `Emulator.kt` answers only to that name). An AVD a person made by hand in Device Manager is a different
+ * machine with a different screen, and a run on it proves a phone this project does not have.
+ */
+private fun avd() {
+    val label = "avd ${avdName()}"
+    val sdk = sdkDir()
+    if (sdk == null) {
+        println("no Android SDK - ANDROID_HOME, ANDROID_SDK_ROOT, or sdk.dir in android/local.properties")
+        println("RESULT: fail - $label")
+        return
+    }
+    val avdmanager = sdkBin("avdmanager")
+    if (avdmanager == null) {
+        println("no avdmanager under $sdk - sdkmanager \"cmdline-tools;latest\" installs it")
+        println("RESULT: fail - $label")
+        return
+    }
+    val sdkmanager = sdkBin("sdkmanager")
+    val required = listOf("platform-tools", "emulator", avdPackage())
+    val absent = required.filterNot { sdkPackageInstalled(sdk, it) }
+    if (absent.isNotEmpty()) {
+        if (sdkmanager == null) {
+            println("no sdkmanager under $sdk - cannot install ${absent.joinToString(", ")}")
+            println("RESULT: fail - $label")
+            return
+        }
+        println("installing ${absent.joinToString(", ")} into $sdk - the system image is the big download")
+        val licensed = runWithInput(
+            batch(sdkmanager, "--licenses", "--sdk_root=${sdk.absolutePath}"),
+            sdk,
+            15L,
+            "y\n".repeat(80),
+        )
+        if (licensed == null) {
+            println("sdkmanager --licenses - could not start")
+            println("RESULT: fail - $label")
+            return
+        }
+        val installed = runWithInput(
+            batch(sdkmanager, *absent.map { quoted(it) }.toTypedArray(), "--sdk_root=${sdk.absolutePath}"),
+            sdk,
+            60L,
+            "y\n".repeat(20),
+        )
+        if (installed == null || installed != 0) {
+            println("sdkmanager - exit ${installed ?: "could not start"}")
+            println("RESULT: fail - $label")
+            return
+        }
+    }
+    val ini = avdIniFile()
+    val create = batch(
+        avdmanager,
+        "create", "avd",
+        "-n", avdName(),
+        "-k", quoted(avdPackage()),
+        "-d", avdDevice(),
+        "--force",
+    )
+    if (ini.exists()) {
+        println("avd '${avdName()}' already exists at ${ini.absolutePath}")
+        println("  to build it again: ${create.joinToString(" ")}")
+        avdNotes(mutableListOf())
+        println("RESULT: pass - $label")
+        return
+    }
+    val built = runWithInput(create, sdk, 10L, "no\n")
+    if (built == null || built != 0) {
+        println("avdmanager create avd - exit ${built ?: "could not start"}")
+        println("RESULT: fail - $label")
+        return
+    }
+    if (!ini.exists()) {
+        println("avdmanager answered 0 and left no ${ini.absolutePath}")
+        println("RESULT: fail - $label")
+        return
+    }
+    println("avd '${avdName()}' built from ${avdPackage()} as ${avdDevice()} at ${ini.absolutePath}")
+    println("  start it with `emulator` - a first boot cold boots and is slow, the next ones fast boot")
+    println("RESULT: pass - $label")
+}
+
+/** Is this `sdkmanager` package name installed under this SDK, as the folder it unpacks to. */
+private fun sdkPackageInstalled(sdk: File, spec: String): Boolean {
+    val parts = spec.split(";")
+    return when (parts.first()) {
+        "platform-tools" -> File(sdk, "platform-tools").isDirectory
+        "emulator" -> File(sdk, "emulator").isDirectory
+        "cmdline-tools" -> File(sdk, "cmdline-tools").isDirectory
+        "platforms" -> File(sdk, "platforms/${parts.getOrNull(1).orEmpty()}").isDirectory
+        "build-tools" -> File(sdk, "build-tools/${parts.getOrNull(1).orEmpty()}").isDirectory
+        "system-images" -> File(sdk, "system-images/" + parts.drop(1).joinToString("/")).isDirectory
+        else -> false
+    }
+}
+
+/**
+ * The `N` in the `N / N checks passed` line a gate probe ends with, from the last one printed.
+ *
+ * `check_glyphs.py` names what it counted in that line - `14 / 14 glyph checks passed` - so the word between
+ * the number and `checks` is part of the voice, not something to assume away. A probe read as zero checks is a
+ * probe whose work this harness did not see, and the total it reports is a total short of that work.
+ */
+private fun checksPassed(text: String): Int =
+    text.lineSequence().mapNotNull { line ->
+        Regex("""(\d+)\s*/\s*(\d+)\s+(?:\w+\s+)*checks passed""").find(line)?.groupValues?.get(1)?.toIntOrNull()
+    }.lastOrNull() ?: 0
+
+/** `emulator` starts the AVD and waits for a device, `emulator stop` puts it down, `emulator status` reads it. */
+private fun emulator(args: Array<String>) {
+    val config = EmulatorConfig()
+    val state = EmulatorState(JsonObject.read(config.recordFile), config)
+    val verb = args.getOrNull(1) ?: "start"
+    val report = when (verb) {
+        "stop" -> state.stop()
+        "status" -> state.status()
+        "start" -> state.start()
+        else -> null
+    }
+    if (report == null) {
+        println("no such emulator command: ${args.drop(1).joinToString(" ")} - start, stop, status")
+        println("RESULT: fail - emulator $verb")
+        return
+    }
+    report.entries().forEach { (key, value) -> println("  $key - $value") }
+    val how = report.string("state") ?: if (adbDevices().isNotEmpty()) "running" else "no device attached"
+    println("RESULT: ${if (emulatorDidIt(verb, how)) "pass" else "fail"} - emulator $verb - $how")
+}
+
+/**
+ * The rule the two commands that change the emulator answer by.
+ *
+ * `start` is not done when the process exists; it is done when a device answers on `adb`, which is the
+ * difference between "the emulator window opened" and "there is a phone to test on". `stop` is not done when
+ * the kill command returned; it is done when the device is gone.
+ */
+private fun emulatorDidIt(verb: String, how: String): Boolean = when (verb) {
+    "start" -> how == "ready" || how == "already running"
+    "stop" -> how == "stopped"
+    else -> true
+}
+
+/**
+ * Launch the phone app on the device for a scratch probe.
+ *
+ * This is the manual pass the voice note records - the app installed, its window opened, its own log lines
+ * read back - in one command, because the pass is the same four `adb` calls every time and the last of them
+ * is the only evidence.
+ */
+private fun phoneScratch() {
+    val label = "phone scratch probe"
+    val adb = sdkBin("adb")
+    if (adb == null) {
+        println("no adb under the Android SDK - sdkmanager platform-tools installs it")
+        println("RESULT: fail - $label")
+        return
+    }
+    val devices = adbDevices()
+    if (devices.isEmpty()) {
+        println("no device on adb - `emulator` starts one, `emulator status` says what is attached")
+        println("RESULT: fail - $label")
+        return
+    }
+    val device = devices.first()
+    println(
+        "device $device" +
+            if (devices.size > 1) " - ${devices.joinToString(", ")} attached, the probe names the first" else "",
+    )
+    val apk = appApk()
+    if (!apk.exists()) {
+        println("no debug APK at ${apk.absolutePath} - `:app:assembleDebug` writes it")
+        println("RESULT: fail - $label")
+        return
+    }
+    println("apk ${apk.absolutePath} - ${apk.length()} bytes")
+    val installed = run(listOf(adb, "-s", device, "install", "-r", "-t", apk.absolutePath), rootDir(), 5L)
+    // The buffer is cleared before the window is opened, so what comes back after it is this launch's, and
+    // not the history of every launch this emulator has made since it booted.
+    sh(adb, "-s", device, "logcat", "-c")
+    val started = run(
+        listOf(adb, "-s", device, "shell", "am", "start", "-W", "-n", "$PHONE_PACKAGE/$PHONE_ACTIVITY"),
+        rootDir(),
+        3L,
+    )
+    val pid = sh(adb, "-s", device, "shell", "pidof", PHONE_PACKAGE)
+        .lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    println("app ${if (pid.isBlank()) "is not running" else "running as pid $pid"}")
+    val filters = listOf("$PHONE_LOG_TAG:V", "ActivityTaskManager:V")
+    println("logcat -s ${filters.joinToString(" ")}")
+    val dump = sh(adb, "-s", device, "logcat", "-d", "-v", "brief", "-s", *filters.toTypedArray()).lines()
+    val own = dump.filter { it.contains("/$PHONE_LOG_TAG") }
+    val window = dump.filter { it.contains("START ") || it.contains("Displayed ") }
+    println("  the app's own $PHONE_LOG_TAG lines - ${own.size}")
+    own.takeLast(8).forEach { println("  $it") }
+    if (own.isEmpty()) {
+        println("  no $PHONE_LOG_TAG line this launch - the app writes its own tag on a pairing, a play, a volume move")
+    }
+    window.takeLast(4).forEach { println("  $it") }
+    val ok = installed == 0 && started == 0 && pid.isNotBlank() && window.isNotEmpty()
+    println("RESULT: ${if (ok) "pass" else "fail"} - $label")
+}
+

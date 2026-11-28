@@ -586,25 +586,113 @@ Capture the same track at the same volume twice - once with `BoostedAudio.GAIN =
 - and read the two files back with `ffprobe`/`ffmpeg`'s `volumedetect` filter (`-af volumedetect`), comparing
 `max_level` and `mean_volume`. Same file, same dial, same emulator boot, one rebuild between them.
 
-## The harness in `android/harness` is written again, and it is not wired in
+## The harness in `android/harness` is written again, wired into the build, compiled, and measured
 
 `Main.kt` was lost from disk with the rest of that folder on 28 Nov 2026 - the folder is untracked in git, and
 nothing in the repo is tracked that calls it, so there was nothing to restore it from. `Main.kt` and
-`Emulator.kt` here are written again from the work the originals did, with the provenance said in each file's
-header. They are not complete: `Main.kt` has the commands, the Gradle runner, the report voice, the desktop
-gate and the emulator/AVD commands, and it is not compiled, so treat every command in it as unproven.
+`Emulator.kt` are written again from the work the originals did, with the provenance said in each file's
+header, and `Environment.kt` is new: it holds the facts both of them need (the repo root, the Android SDK, the
+AVD this project owns, the python, one way to run a program and read what it said), `internal` and not
+`private`, because `private` in Kotlin is file-wide - a helper written `private` in `Main.kt` is invisible to
+`Emulator.kt`, which is how the first rebuild lost its emulator half.
 
-Two facts about it that matter to anyone using it:
+As of 28 Nov 2026 the harness is in the build and runs:
 
-- `android/settings.gradle.kts` includes `:protocol` and `:app` only. `:harness` is not in the build, so
-  `android/harness/build.gradle.kts` does nothing today, and a broken harness cannot break an app build.
-- The runners that do exist, and are what this session used, are in the gitignored scratch folder:
+- `android/settings.gradle.kts` includes `:harness` beside `:protocol` and `:app`.
+- `android/harness/build.gradle.kts` is a Kotlin/JVM `application` module with the sources in
+  `android/harness/src/main/kotlin/dev/ytmsd/harness/{Main,Emulator,Environment}.kt`. It asks for a **JVM 17
+  target, not a JDK 17 toolchain** - this machine has JDK 21.0.12.1 and no JDK 17, and a toolchain requirement
+  is a download a harness cannot make. `gradlew :harness:compileKotlin` is BUILD SUCCESSFUL. It declares no
+  repositories of its own, because `settings.gradle.kts` is in `FAIL_ON_PROJECT_REPOS` mode.
+- The commands are `help`, `doctor [avd]`, `avd`, `wire`, `sync`, `desktop [probe.py]`, `check`,
+  `emulator [stop|status]`, `phone-scratch`. Each does its work, prints what it found, and ends with the
+  `RESULT: pass|fail - what ran` line a caller parses. Run them from `android/` as
+  `gradlew :harness:run --args=doctor` - and quote the whole `--args` value when it holds a space
+  (`--args="emulator status"`): passed unquoted, `cmd` splits it and Gradle reads the second word as a task
+  name, answering `Task 'probe_sync.py' not found in root project 'yt-msd-phone'`.
+- The tasks it names are the tasks this build has. `:protocol` is plain Kotlin/JVM, so its tests are
+  `:protocol:test`, never `:protocol:testDebugUnitTest`; the app's unit checks are `:app:testDebugUnitTest` in
+  package `dev.ytmsd.phone` - `PhonePlayerTest`, `PlayQueueTest`, `SavedHostsTest`, `SyncViewModelTest`; the
+  handshake test is `dev.ytmsd.protocol.PhoneSessionTest`. `--tests dev.ytmsd.phone.HostFrameReceiverTest`,
+  which is what the first rebuild named, answers `No tests found for given includes`: a harness that names a
+  test class the module does not have reports a test run Gradle refused to start.
+- The desktop gate is the ten probes `GUI Source Code/GUI Test Suite` is made of, in the order the suite README
+  lists them - `probe_playback.py`, `probe_sync.py`, `probe_phone_wire.py`, `probe_windows.py`,
+  `probe_shell.py`, `probe_export.py`, `probe_trace.py`, `probe_local_pane.py`, `check_glyphs.py`,
+  `probe_tuning_seam.py` - run as `python "GUI Test Suite\<probe>"` from `GUI Source Code`, the same ten in the
+  same order the same way as `build_dir_cython/android_desktop_suite.ps1`. Test counts come out of Gradle's own
+  JUnit XML, and gate check counts out of the `N / N … checks passed` line each probe ends with.
+- The runners in the gitignored scratch folder stay ground truth:
   `build_dir_cython/android_desktop_suite.ps1` (toolchain, the 39 phone-wire checks, `:protocol:test`, the
   app's Robolectric checks, `:app:assembleDebug`, the desktop gate) and
   `build_dir_cython/android_build.ps1` (the app build, its unit checks, and the counts read out of Gradle's
-  own XML). Those scripts are ground truth; the harness is a convenience over the same work.
+  own XML). Where the harness and those scripts disagree, the scripts are right.
 
 Last full run of the app's gates on 28 Nov 2026: `:app:check` BUILD SUCCESSFUL - lint clean, 29 Robolectric
 checks (5 player, 13 play queue, 6 saved hosts, 5 sync view-model) with 0 failures - and
 `:app:assembleDebug` producing `app-debug.apk`, which is the APK measured on the emulator above.
+
+### The harness commands, measured on this machine on 28 Nov 2026
+
+Every one run from `android/` as `gradlew :harness:run --args=<command> --console=plain --no-daemon`, against
+the AVD, emulator, device and app this voice note already measured.
+
+| command | what this machine answered |
+| --- | --- |
+| `help` | the nine commands, each with what it does - `RESULT: pass - help` |
+| `doctor` | the root/android/suite folders, SDK at `C:\Users\mason\AppData\Local\Android\Sdk`, `java 21.0.12.1`, wrapper `gradle-8.14.8`, `python Python 3.15.0`, `gate probes 10`, the `phone_session.json` fixture, `debug APK 5898194 bytes`, AVD `ytmsd_mvp` with its `android-35/google_apis/x86_64` image, `accelerator usable - WHPX(10.0.26300) is installed and usable.`, platforms `android-35, android-36, android-37.0` and build-tools `35.0.0, 36.0.0, 37.0.0`, `devices emulator-5554`, and the emulator record line - `RESULT: pass - doctor` |
+| `doctor avd` | the AVD half of that same report - `RESULT: pass - doctor avd` |
+| `avd` | `avd 'ytmsd_mvp' already exists at C:\Users\mason\.android\avd\ytmsd_mvp.ini` and the `avdmanager create avd -n ytmsd_mvp -k "system-images;android-35;google_apis;x86_64" -d pixel_6 --force` it would run if it did not. The SDK's own tools are `.bat` files, so they run through `cmd /c`, and a package spec with `;` in it must reach `cmd` quoted - unquoted, `cmd` keeps the text before the first `;` and the package is not the one asked for - `RESULT: pass - avd ytmsd_mvp` |
+| `sync` | `:protocol:test --tests dev.ytmsd.protocol.PhoneSessionTest` - 2 tests, 0 failures - `RESULT: pass - sync handshake` |
+| `wire` | `:protocol:test` and `:app:testDebugUnitTest` - 45 tests, 2 skipped, 0 failures - `RESULT: pass - protocol wire tests` |
+| `check` | `:app:testDebugUnitTest` - 29 tests, 0 failures, the same 29 the suite script counts - `RESULT: pass - android unit tests` |
+| `desktop probe_phone_wire.py` | 39 checks - `RESULT: pass - desktop gate` |
+| `desktop probe_sync.py` | 257 checks - `RESULT: pass - desktop gate` |
+| `desktop` | 10 probes - 565 + 257 + 39 + 362 + 75 + 70 + 42 + 16 + 14 + 14 = **1454 checks** - `RESULT: pass - desktop gate` |
+| `emulator status` | `avd - ytmsd_mvp`, `headless - true`, `recorded - false` (no record: no emulator started by the harness), `process - 406720`, `devices - emulator-5554` - `RESULT: pass - emulator status - running` |
+| `emulator` | `emulator 'ytmsd_mvp' already running` - a device was attached, so the harness started nothing and touched nothing - `RESULT: pass - emulator start - already running` |
+| `phone-scratch` | `device emulator-5554`, `apk ... app-debug.apk - 5898194 bytes`, `Performing Streamed Install` / `Success`, `am start -W -n dev.ytmsd.phone/.MainActivity` → `Status: ok`, `LaunchState: COLD`, `TotalTime: 828`, `app running as pid 4302`, the launch's own `START ... cmp=dev.ytmsd.phone/.MainActivity` and `Displayed dev.ytmsd.phone/.MainActivity for user 0: +828ms`, and `the app's own ytmsd lines - 0` - `RESULT: pass - phone scratch probe` |
+
+`emulator stop` and the `avdmanager create avd` path are **not measured**: the first takes this machine's running
+emulator down, the second rebuilds an AVD that works. Nothing measured above depends on either, and the harness
+answers both with the same voice the measured half uses.
+
+`the app's own ytmsd lines - 0` on a cold start is the truth on this device, not a missing read: the app writes
+under its own tag when it pairs, plays, and moves the volume, and a launch nobody touched did none of those.
+`adb logcat -d -v brief -s ytmsd:V` on an emulator this session had used first answers
+`I/ytmsd ( 3146): paired with 10.0.2.2:63350 chain Other Playlist: 458 file(s)`. The probe clears the log
+buffer before it opens the window, so what it reports is one launch and not the emulator's whole history - and
+the manual pass this voice note records earlier (the taps on `Saved hosts`, a host added, the volume dial) is
+the one that reads the pairing and volume lines back, because it taps.
+
+### What measuring the harness found
+
+Three things showed up only when the commands were run, and each is written in the harness's own comments:
+
+- **A `powershell -Command` line handed over by a JVM may contain no double quote.** The harness started with
+  `Get-CimInstance Win32_Process -Filter "Name='emulator.exe'" | ...`, which answers nothing once the quotes
+  are eaten on the way in, so `emulator status` reported `process - not running` while pid 406720 was running
+  the AVD. The same query with single quotes only -
+  `Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'emulator.exe' -and ... }` - finds it.
+  `build_dir_cython/tmp/harness_powershell_probe.ps1` runs the two shapes side by side: the one with double
+  quotes is a parser error, the one with single quotes answers `406720`.
+- **Read the pipe while you wait, never after.** `sh` waited for the child and drained its stdout afterwards,
+  which deadlocks the moment a tool prints more than the OS pipe buffer holds. `adb logcat -d` is exactly that
+  tool: 80 ms with a console on its stdout, and it does not exit at all with a pipe on its stdout while its
+  parent waits - `build_dir_cython/tmp/harness_logcat_probe.ps1` measures `elapsed_ms=80 lines=47` against
+  `elapsed_ms=20008 exited=False`. The reading runs on its own thread now and the waiting runs after it, with
+  the timeout the thread's, so a tool that never closes its output is given up on and named rather than
+  hanging a run.
+- **The gate probes need a settle between them.** Run straight off the previous probe's process exit,
+  `probe_sync.py` failed `SY-P14` - `256 / 257 checks passed`, twice in a row - while the same probe run alone
+  is `257 / 257`, and the suite script never sees it because a console spends milliseconds writing
+  `probe_playback.py`'s 565 check lines: the host socket `SY-P14` opens is still being torn down by the probe
+  before it. Two seconds between probes, and the whole gate is 1454. A harness that runs a gate in the suite's
+  order has to run it at the suite's pacing too, or it reports a failure the program does not have.
+
+`.vscode/tasks.json` is valid JSON as of this session - it was not: `tasks[8]` had no comma after it and the
+file ended with a duplicated `] }` - and it carries the harness commands as tasks beside the suite-script tasks
+it already had: Harness Help, Doctor, Doctor (AVD), Build AVD, Wire Checks, Sync Handshake, Android Checks,
+Desktop Gate, Emulator Status, Emulator Start, Emulator Stop, Phone Scratch. 24 tasks, read by
+`ConvertFrom-Json` without a complaint.
 

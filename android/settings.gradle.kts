@@ -28,3 +28,9 @@ dependencyResolutionManagement {
 rootProject.name = "yt-msd-phone"
 include(":protocol")
 include(":app")
+// The harness - `doctor`, `avd`, `wire`, `sync`, `check`, `desktop`, `emulator`, `phone-scratch`. It is a
+// plain JVM module that runs the other two, and it is in the build so that its own compile is the check
+// that it says what it claims to say: a harness that is not compiled is a harness whose every command is
+// unproven, which is what the 28 Nov voice note had to say about it.
+include(":harness")
+

@@ -112,7 +112,7 @@
             ],
             "problemMatcher": [],
             "detail": "JDK, Gradle, the wrapper, the SDK packages, the fixture - what is present and what is not."
-        }
+        },
         {
             "label": "yt-msd: Start AVD (needs an emulator, not a desktop run)",
             "type": "shell",
@@ -153,8 +153,127 @@
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
             "detail": "Tools, phone wire, Kotlin protocol, Android window checks, the debug build, then the full 1454-check gate."
+        },
+        {
+            "label": "yt-msd: Harness Help",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=help", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "problemMatcher": [],
+            "detail": "The harness command list - the same commands every other harness task runs."
+        },
+        {
+            "label": "yt-msd: Harness Doctor",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=doctor", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "group": "test",
+            "problemMatcher": [],
+            "detail": "JDK, Gradle, Python, the SDK, the AVD, the emulator, the accelerator, adb devices, the debug APK, the gate probes."
+        },
+        {
+            "label": "yt-msd: Harness Doctor (AVD)",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=doctor avd", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "problemMatcher": [],
+            "detail": "The AVD, its system image, the emulator and its accelerator, the devices on adb."
+        },
+        {
+            "label": "yt-msd: Harness Build AVD",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=avd", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Reports the AVD when it is there; builds it with sdkmanager/avdmanager when it is not."
+        },
+        {
+            "label": "yt-msd: Harness Wire Checks",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=wire", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "group": "test",
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": ":protocol:test and :app:testDebugUnitTest, counted out of Gradle's own test XML."
+        },
+        {
+            "label": "yt-msd: Harness Sync Handshake",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=sync", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "group": "test",
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "dev.ytmsd.protocol.PhoneSessionTest - the Kotlin client against the recorded Python session."
+        },
+        {
+            "label": "yt-msd: Harness Android Checks",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=check", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "group": "test",
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Every Robolectric check the app module has."
+        },
+        {
+            "label": "yt-msd: Harness Desktop Gate",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=desktop", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "group": "test",
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "The ten gate probes in GUI Source Code, in order. Name one - --args=desktop probe_sync.py - for that one alone."
+        },
+        {
+            "label": "yt-msd: Harness Emulator Status",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=emulator status", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "problemMatcher": [],
+            "detail": "The AVD, the record file, the emulator process, the devices on adb. Changes nothing."
+        },
+        {
+            "label": "yt-msd: Harness Emulator Start",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=emulator", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Starts the AVD detached and waits for a device on adb. Says already running when a device is attached."
+        },
+        {
+            "label": "yt-msd: Harness Emulator Stop",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=emulator stop", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Puts the emulator down - this machine's running emulator included. Answers stopped off adb."
+        },
+        {
+            "label": "yt-msd: Harness Phone Scratch",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=phone-scratch", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android" },
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Needs a device. Installs the debug APK, starts dev.ytmsd.phone, reads its pid and its own logcat tag."
         }
-    ]
-}
     ]
 }
