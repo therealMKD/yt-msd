@@ -3,7 +3,7 @@
 This is the full readme for the GUI version, with information on every single feature inside of yt-msd. For the CLI readme, go back to the main readme, at the bottom.
 
 >[!WARNING]
->I'm currently in the process of a few minor updates, along with other stuff. Because of that, this readme is not complete, and some information may be subject to change. This warning will be removed once the readme is finished. I'm writing this readme by hand, because I refuse to use AI for my docs (ironic since the program is vibe coded), so bear with me. I'm also currently waiting on my winget package to be accepted (So far it's been 2 weeks) and I won't be making any changes to this readme until that happens. This HAS been updated for the 3.5 update. 
+>I'm currently in the process of a few minor updates, along with other stuff. Because of that, this readme is not complete, and some information may be subject to change. This warning will be removed once the readme is finished. I'm writing this readme by hand, because I refuse to use AI for my docs (ironic since the program is vibe coded), so bear with me. I'm also currently waiting on my winget package to be accepted (So far it's been a month and counting) and I won't be making any changes to this readme until that happens. This HAS been updated for the 3.5 update. 
 
 ## Table of Contents
 This is the main table of contents, these main sections also have their own tables of contents for subsections.
@@ -41,6 +41,87 @@ If something isn't working, check [Troubleshooting](#troubleshooting).
 Reference the [Plugin's Readme](https://github.com/therealMKD/yt-msd/tree/main/MusicBee%20Plugin#readme) 
 
 # Youtube Search and Download Features
+
+[Search](#search)\
+[YouTube Streaming](#youtube-streaming)\
+[Download](#download)
+
+The main feature of yt-msd is obviously the fact that it can download music from youtube, as well as search youtube inside the app. Yt-msd also has the ability to play youtube videos (or youtube audio, to be precise) from inside the app as well. This means you don't need to download your music if you don't want to, you can play from a youtube playlist if you want. 
+
+As is said in many other places though, yt-msd is not an advanced music player. It can change the volume, shuffle (with history so you don't get repeats), and stop after current. However, a real music player can do so much more, like equalization, local playlists, advanced tagging, album covers, etc, etc. I recommend MusicBee as your normal music player, it's what I personally use and yt-msd has a plugin to integrate with MusicBee. 
+
+## Search
+The main section of the window, right in the center, is where search results show up. Directly below that, is the search bar.
+
+<img width="1127" height="633" alt="image" src="https://github.com/user-attachments/assets/22375c66-6b57-4828-8114-ebe395119c4f" />
+
+Referring to the image I've so beautifully highlighted, you can see the four following things:
+- **Red:** This is the results area. It is the only un-collapsible pane in the app. This is where your search results show up, and where you can add videos to the download queue, or play them.
+- **Blue:** This is the search bar. You can either put search terms in here to search Youtube, as you can see I've done, you can put a video link here (Which will return that video only), and you can also put a **public or unlisted** playlist link here.
+- **Green:** This is the playlists button. Any playlist you've searched will be saved here, for future use. You can paste a link inside the menu to save it, and that link will be automatically parsed to the playlist's name. Note that Google recently changed things and yt-dlp can now only fetch 100 videos at a time. Playlists longer than 100 videos will take longer to fetch, because they have to be fetched in batches of 100. **A 400 song playlist will take 4 times longer than a 100 song playlist. This delay is normal.**
+- **Purple:** These are the Youtube link buttons. The one at the very top will open the Youtube search, or the playlist, on Youtube. The ones by each video will open that video on youtube.
+
+**If youtube search fails, try again. If it still fails, check [Troubleshooting.](#troubleshooting)**
+
+Common things that can cause it to fail (Summary of what you'll find in troubleshooting):
+
+Low system resources can cause search to take a long time. This can be either low hardware resources, like low ram or low available CPU. It can also be low internet bandwidth, if you're downloading something in the background.\
+Age restricted searches will cause a `Search Failed. Check your internet connection` error. Yt-msd browses youtube like a guest, so it can't see anything a non-age-verified account can't see. Modify your search terms, take out any mature words.\
+Searches with too many key words, or single, obscure key words will often return 0 results. Try adding the artist's name, or deleting any words you don't absolutely need.\
+Occasionally, Youtube will hand yt-dlp a video that doesn't have a duration, or a video that results in a 404 page. Yt-msd has handling for this, and will automatically fetch a video to replace it, showing `Result without channel detected - Re-fetching...`. This has become more common recently, it's not a yt-msd error.
+
+## YouTube Streaming
+Yt-msd has the ability to stream Youtube audio without needing to download anything. This uses the same playback controls as local files, and doesn't save anything permanently on your computer.
+
+<img width="1124" height="800" alt="image" src="https://github.com/user-attachments/assets/55b5827f-5ae8-479c-b480-c63d064a41eb" />
+
+Again, referring to the highlighted image:
+- **Blue:** This is the thumbnail for the video. Clicking anywhere on this thumbnail will fetch the video's audio stream and start playing it. Hovering over this thumbnail will cause a play button to appear, but I can't get windows to screenshot it so you'll just have to imagine it's in the picture.
+- **Green:** This is the currently playing video, and as you can see, it has a green border around the thumbnail. Pausing the stream will turn that border yellow, and the border disappears when the stream finishes.
+- **Red:** This is the volume bar, going from 0% to 150%. It controls the volume. You can type in the number area to put a specific value in. Double-clicking on the volume will reset it to 100%. The slight delay you might hear when changing the volume is due to VLC being slow, I can't do anything about it.
+- **Purple:** These are the playback controls. The centered button is Pause/Play. When a track finishes, it turns into a restart button, which restarts the ended track from the beginning.\
+  On either side of that are the previous/next track buttons. As it says on the tin, they either go back or forward tracks.\
+  The second from the right is the shuffle button. This toggles shuffle, or random play, on and off. Yt-msd saves the previously played tracks so you can go back while shuffling, and also not get duplicate tracks when shuffling.\
+  The far right button is the stop after current button. It has 3 states, which are switched through by clicking on it.
+  - Off is when it is not highlighted at all. It doesn't do anything in this state.
+  - Once is when it is highlighted in grey. It stops the currently playing track, then turns off.
+  - Always is what is shown in the screenshot: highlighted in red. It always stops the playing track.
+- Not highlighted, but also important, is the status bar. This is the text right below the MP3 renamer toggle, and above the volume bar. This tells you everything yt-msd is doing: What stream it's playing, what it's fetching, download progress, and sync actions. The currently playing stream will ALWAYS be shown closest to the left of the status bar.
+
+Yt-msd will prefetch the next track when the current track has 30 seconds or less remaining. This will remove any fetching wait time, but only applies to the next track. Manually switching tracks will cancel this. This does not apply to shuffle.
+
+If you have a track paused for a long time, it's stream will expire, and yt-msd will lose the playing progress. When that happens, the status will show "Re-fetching". It will re-fetch the stream and continue from the previously paused point.
+
+**If youtube fetch fails, try again. If it still fails, check [Troubleshooting.](#troubleshooting)**
+
+Common things that can cause it to fail (Summary of what you'll find in troubleshooting):
+
+Low system resources can cause stream fetching to take a long time. This can be either low hardware resources, like low ram or low available CPU. It can also be low internet bandwidth, if you're downloading something in the background.\
+Age restricted videos will not play, and will cause a `Search Failed. Check your connection or URL` error. Yt-msd browses youtube like a guest, so it can't see anything a non-age-verified account can't see. You'll have to find a different video.\
+Yt-msd relies on VLC to play streams. VLC is annoyingly slow, mostly due to Windows Defender. On startup, you'll often see `Starting the player, please wait...` when you try to fetch a stream. I can't do anything about this, you just have to wait. 
+
+## Download
+The main feature of yt-msd, and the original reason I made it, is obviously to download music from Youtube. Being able to queue up downloads and have threaded downloading is nice, but the real time saver happens in the [MP3 Renamer](#mp3-renamer).
+
+<img width="1122" height="710" alt="image" src="https://github.com/user-attachments/assets/a365edbd-6e7b-4ee0-ae9f-401d5f6796ed" />
+
+Another highlighted image:
+- **Yellow:** This is where you select videos to be added to the download queue (Red). You can click "Queue All" at the very top to select an entire playlist, like I have. Searching something else keeps whatever you've added to the download queue.
+- **Red:** This is the download queue. It stores every track you're going to download, and shows it's status when you're downloading. Each entry has a delete button on the right side, to remove it from queue. You can also click "Clear" (Purple) to clear all tracks if you haven't downloaded any, or all downloaded tracks FIRST, then all un-downloaded tracks, if you've started a download. Tracks will be downloaded in the order listed, top to bottom. As tracks are downloaded, they'll lose their grey border, and get a check beside them.
+- **Purple:** These are the download control buttons. "Download All" downloads all. When a download is in progress, it changes to a cancel button, which will stop running downloads. Note that this will leave download residue, and any already finished tracks. "Clear" has been described above.
+- **White:** This is the download path, where your tracks will be downloaded. The left folder button opens File Explorer, so you can browse to a location instead of pasting a path. The right folder button opens this path in File Explorer, so you can do things to your files. This path is also a dropdown menu, with recent paths saved for quick access.
+- **Blue:** This is the format options, and the MP3 renamer toggle. Format can either be MP3 or M4A, and downloaded files will match that format. Bitrate is how high quality the audio is. Keep in mind that this is youtube, so the files are already compressed. Bitrates over 128 don't make a difference. For information about the renamer, check out [MP3 Renamer](#mp3-renamer)
+- **Green:** This is where the download status will show up. Progress on tracks will show up here, with the percentage of completion.
+
+Yt-msd supports parallel downloading, limited only by your internet and your CPU. This can be changed in settings, as you can see.
+
+<img width="976" height="661" alt="image" src="https://github.com/user-attachments/assets/13075191-077f-4b32-98ab-ed61f805379e" />
+
+The red highlighted option controls how many songs will be downloaded at the same time. If your internet is slow, this might not be any faster than downloading one at a time. I would recommend not exceeding the amount of threads your CPU has. You can see this number by going into Task Manager and looking for "Virtual Cores" in the Performance > CPU tab. In my case, I have a 13900K, so I wouldn't want to exceed 32 threads. 
+
+High end CPUs can probably handle higher values better than low end CPUs, so this is just a recommendation rather than a hard cap. 
+
+Also important is the blue box, "Add the channel name when a title has no artist". This detects when a video doesn't have the artist in the title, and adds the channel name to compensate. This saves a lot of time in renaming, but if you aren't careful with what videos you pick, it will cause more work for you. If it's causing problems, you can turn it off here.
 
 # MP3 Renamer
 
@@ -91,10 +172,10 @@ The second state is the "Complete Title" state. This is when the algorithm CAN f
 <img width="957" height="152" alt="image" src="https://github.com/user-attachments/assets/87ae148c-df2c-45cf-8ca0-0f74baf7f554" />
 
 As you can see, the algorithm successfully stripped all excess off the title, and gave a clean Artist - Title. To continue from here, you can just press enter to accept. Additionally, you can:\
-Input `f` to flip the artist and title (Linkin Park does this a lot, with their videos being named "In the End - Linkin Park", for example)
-`s` to skip (Again, skipped songs will be repeated at the end)
-`prev` to go back one song, if you fat fingered it
-and `AUTO` to turn on auto mode.
+- Input `f` to flip the artist and title (Linkin Park does this a lot, with their videos being named "In the End - Linkin Park", for example)
+- `s` to skip (Again, skipped songs will be repeated at the end)
+- `prev` to go back one song, if you fat fingered it
+- `AUTO` to turn on auto mode.
 
 Once you've reached the end of the files to be renamed, you will be given the option to redo skipped songs: 
 
@@ -102,7 +183,9 @@ Once you've reached the end of the files to be renamed, you will be given the op
 
 If a song errors, and renaming fails for some reason, that song will be considered skipped, and will also show up here. If you don't want to redo the skipped files, you can just enter `n` to this prompt.
 
-Once you've completed all the songs, and redone (or skipped) any skipped songs, you will be asked if you want to run normalization and silence trimming. Normalization changes the volume of all tracks to be the same. It does NOT edit any actual sound, it just applies a decibel correction across the entire track. This IS a lossy change, but the actual song is unchanged, it just changes volume. Silence trimming removes silence from both sides of the song.
+Once you've completed all the songs, and redone (or skipped) any skipped songs, you will be asked if you want to run normalization and silence trimming. Normalization changes the volume of all tracks to be the same. It does NOT edit any actual sound, it just applies a gain correction across the entire track. This IS a lossy change, but the actual song is unchanged apart from it's volume. Silence trimming removes silence from both sides of the song.
+
+**NOTE: Because normalization only applies a trackwide gain, based on a whole track LUFS measurement, there will still be tracks that will sound louder than one another. This is because every song is different, and loudness normalization only equalizes the AVERAGE sound over the whole track. To make every song sound truly the same, I would have to implement an actual waveform adjustment, which would change the underlying music's sound. The current implementation is "as good as it gets" without making the music sound different. In theory I could do some fancy multizone gain adjustment, but this would be very complicated to make good, and would also be a lot of work for a relatively small improvement.**
 
 If you do not want any of this, you can turn it off in settings:
 
@@ -207,13 +290,15 @@ Yt-dlp is outdated.
 1. Because yt-msd automatically updates yt-dlp, first go into settings, and click "Update with Winget" (In the lower right corner). If no updates are found,
 2. Wait for yt-dlp to update. Google periodically updates youtube and breaks yt-dlp, and it's usually 24 hours before a new release is pushed. Don't bother trying to use the nightly version, because yt-msd will only use `yt-dlp.yt-dlp` for stability reasons, and will completely ignore `yt-dlp.yt-dlp.nightly`.
 
+### When trying to play a video, the queue constantly skips down and tries to play the next video until it hits the bottom
+Yt-dlp is outdated. You're probably on an unsupported legacy version. Update yt-dlp. If you're on an exe version before `RELEASE-3.0`, update to at least 3.0, where yt-dlp is no longer packaged with the program.
+
 ### Program freezes, or crashes (After successfully starting)
-1. If it's the python version, refer to [python troubleshooting](#python-version-specific-troubleshooting). 99% of problems on the python version are due to missing dependencies. Since the issue occurs after start, my recommendation is to follow step 4, opening the program in terminal. Do whatever it takes to crash or freeze the program, and look at the error that is generated.
-2. If it's the exe version, it will attempt to generate a `yt-msd-crash.log` file in the same directory as the exe. It will also attempt to create a dialogue box detailing the error. This log will only keep the newest crashes. When you make an error report, include the contents of this log, if one is generated. 
-3. The exe version can be run with `--console` to show errors in the background. (Run it by opening terminal in the same folder and using `.\yt-msd-gui.exe --console`)
-4. As of 3.5, you can also add the `--trace` tag (You can use both or just one, either way works the same `.\yt-msd-gui.exe --trace` or `.\yt-msd-gui.exe --console --trace`) which shows non-error details. This probably won't help with many issues though, since `--console` already shows errors.
-5. No dialog, no log entry, and no traceback means the copy died before it could write one - which probably means yt-msd itself isn't the issue, and something else is the problem. Windows records those events in Event Viewer (Windows Logs > Application, look for an "Application Error" entry for `yt-msd-gui.exe` at that time). If you don't have a log file, look for that entry and put that in your issue report. 
-6. Uninstall, redownload, and reinstall if the log points at yt-msd itself, and make sure yt-dlp is updated (follow the instructions in [Youtube Search or playback fails](#youtube-search-or-playback-fails)).
+1. If it's the exe version, it will attempt to generate a `yt-msd-crash.log` file in the same directory as the exe. It will also attempt to create a dialogue box detailing the error. This log will only keep the newest crashes. When you make an error report, include the contents of this log, if one is generated. 
+2. The exe version can be run with `--console` to show errors in the background. (Run it by opening terminal in the same folder and using `.\yt-msd-gui.exe --console`)
+3. As of 3.5, you can also add the `--trace` tag (You can use both or just one, either way works the same `.\yt-msd-gui.exe --trace` or `.\yt-msd-gui.exe --console --trace`) which shows non-error details. This probably won't help with many issues though, since `--console` already shows errors.
+4. No dialog, no log entry, and no traceback means the copy died before it could write one - which probably means yt-msd itself isn't the issue, and something else is the problem. Windows records those events in Event Viewer (Windows Logs > Application, look for an "Application Error" entry for `yt-msd-gui.exe` at that time). If you don't have a log file, look for that entry and put that in your issue report. 
+5. Uninstall, redownload, and reinstall if the log points at yt-msd itself, and make sure yt-dlp is updated (follow the instructions in [Youtube Search or playback fails](#youtube-search-or-playback-fails)).
 
 ### Renamer errors
 If you rename a file, and get a syntax error or similar (Not a `a file named [name] already exists` error), the original video title, or your new title, has an illegal character. Reminder: `?*<>":/\|` are illegal characters for filenames in windows. If the video title has an illegal character, yt-dlp changes it into a different UTF encoding, that looks the same, but doesn't cause a windows error.
@@ -223,7 +308,7 @@ For example, the normal question mark, `U+003F` is illegal, but the fullwidth qu
 ### Normalization Errors
 It's somewhat common to have errors while normalizing, I think it has something to do with filenames. You can ignore them, because the normalization still completes like it should. (Errors are only important if the end screen shows errors)
 
-If the end screen reports an error, it's probably the file itself. Try a different video, redownload the file, or use a different format. Note that over the past 6 months, I have run almost ten thousand files through the normalizer, and I have never seen a single error, so if you find one, make an issue report, because I have no idea how to troubleshoot an error I've never actually had.
+If the end screen reports an error, it's probably the file itself. Try a different video, redownload the file, or use a different format. Note that over the past 6 months, I have run over ten thousand files through the normalizer, and I have never seen a single error, so if you find one, make an issue report, because I have no idea how to troubleshoot an error I've never actually had.
 
 ### Normalizing freezes the entire computer
 You put too many threads for normalization in settings. If the renamer is using your entire CPU, the rest of your computer can't use it, and your pc freezes. Always use 2 less threads than you have. (For example, my 13900K has 32 threads, I wouldn't want to use more than 30.)
@@ -254,17 +339,14 @@ This is either two things:
 2. The video is age restricted. Yt-msd is basically browsing YouTube as a guest, and just like a guest, it cannot fetch or play age restricted videos. Find a different video of the song that isn't age restricted.
 
 ### Search returns 0 results.
-Your search terms are age restricted. Modify your search terms so that they aren't. 
+Your search terms are age restricted. Modify your search terms so that they aren't. This can also happen with bad search terms, or too many search terms.
 
 ### Search Failed. Check your connection or URL
 If this is on a search, your internet temporarily dropped. Run the search again. If this is on a URL, check your URL by putting it into a browser. It's probably a 404 page. If this is on a playlist, your playlist is private, and yt-msd cannot see it. Playlists have to be either public or unlisted.
 
+### Searches or stream fetches are slow
+Your internet is slow, (are you downloading something?) or your computer lacks resources (Check your RAM and CPU utilization).
+
 ## Known Issues
 
-These are things that are either not easily reproduceable (so I can't easily figure out the cause) or things that might seem like bugs, but are features (heh)
-
-### Youtube streams won't start immediately after startup
-LibVLC is what handles the stream playing, and before that can start, it has to load its plugins. This is 363 files, that get initialized on a cold start and will remain running in the background for about 10 ish minutes after the program stops. There isn't really anything I can do about this. Windows DOES keep them cached for a while, which is why only cold starts are slow. 
-
-### Channel names and/or duration badges disappear on certain search terms
-This is a very rare issue that will consistently happen on the same search terms, regardless of restarting, or searching something else. It's very hard to reproduce, and eventually the search term will work fine again. If this is happening to you, make an issue report and give me your EXACT search terms. It usually goes away after a couple of hours, it might be related to a specific video in the results. Terms I've seen it happen on (neither will reproduce the error anymore): "Aura AND2BLE" and "Potion AND2BLE". Versions after 3.4 have an attempted fix for this problem, but because I can't reproduce it consistently, I can't verify the fix. I'm about 90% sure it's a YouTube problem, and not my fault.
+Currently, there's nothing here. I've resolved anything that was previously listed in this category.
