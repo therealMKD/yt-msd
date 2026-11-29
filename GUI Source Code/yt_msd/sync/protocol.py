@@ -16,6 +16,7 @@ that needs nothing but the standard library. A new endpoint is written against t
 Nothing here is read off a wire, and nothing here decides what a chain does: it names things and answers
 questions about versions. The behaviour stays where it has always been.
 """
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 
@@ -235,5 +236,69 @@ def answered_protocol_version(message: Optional[Dict[str, Any]]) -> Optional[int
     return value if value > 0 else None
 
 
+
+
+# ---------------------------------------------------------------------------
+# The shape a file is sent in
+#
+# A phone mirroring a whole library cannot hold that library at full bitrate, so a client may ask a
+# host for the same recording small. The words for that are a field on `PULL_FILE` and the name the
+# bytes arrive under, and both belong here for the same reason every other word in an exchange does:
+# a phone cannot read a Python module's control flow, only a list of names it has to agree with.
+#
+# The field is optional and its absence is the whole story. A client that names no profile gets the
+# file as it lies in the hosted folder - exactly the bytes, the size and the checksum every build since
+# 3.0 has been sent - so this is a field added, not a dialect changed, and `PROTOCOL_VERSION` above
+# does not move.
+# ---------------------------------------------------------------------------
+
+PULL_PROFILE_KEY = "profile"                   # on a PULL_FILE request, echoed on the SENDING answer
+PULL_PROFILE_RAW = ""                          # the bytes as they lie in the hosted folder - no profile
+
+# The small copies a host is asked to be able to make, in the order a settings box lists them. These
+# are MP3 bitrates, and MP3 is the shape both ends can always agree on: it is what this program writes
+# when its Output format box says mp3, and it is what Media3 has decoded on every Android release this
+# phone app has run.
+TRANSCODE_PROFILES = ("128k", "96k")
+
+# The bitrate each profile names, as ffmpeg 8.0.1 takes it (`-b:a`), measured on 2026-11-29.
+TRANSCODE_BITRATES = {"128k": "128k", "96k": "96k"}
+
+# A conversion is keyed on the source file's size and date as well as its name (see
+# `transcode.cache_path_for`); this is the part of the phone's name for it that a person reads.
+TRANSCODE_SUFFIX = "-phone"
+
+
+def normalize_pull_profile(requested) -> str:
+    """The profile this host will answer, out of whatever a client named.
+
+    A missing key, an empty string, a name that is not a profile, and a name with spaces or capitals in
+    it all answer the raw file. That is not a shrug, it is the compatibility rule: a client asking a
+    host built before this field existed for a small copy must get the file it has always got, and a
+    client that names a profile this host does not have must not be sent a file that is not what it
+    asked for.
+    """
+    name = str(requested or "").strip().lower()
+    return name if name in TRANSCODE_PROFILES else PULL_PROFILE_RAW
+
+
+def transcode_bitrate_for(profile: str) -> str:
+    """The `-b:a` value `profile` names. The raw file has no bitrate, and asks for none."""
+    return TRANSCODE_BITRATES.get(normalize_pull_profile(profile), "")
+
+
+def transcoded_filename(filename, profile: str) -> str:
+    """What a phone calls `filename` when it is holding the `profile` copy of it.
+
+    The name is in the specification and not inside the host for the same reason the statuses are: the
+    phone decides what it already has by looking for this name, and the host must name the bytes it
+    sends with it. `title.mp3` at 128k is `title-128k-phone.mp3`. The raw file is called by its own
+    name, because the raw file is the file.
+    """
+    profile = normalize_pull_profile(profile)
+    source = Path(str(filename or ""))
+    if not profile:
+        return source.name
+    return f"{source.stem}-{profile}{TRANSCODE_SUFFIX}{source.suffix.lower() or '.mp3'}"
 
 

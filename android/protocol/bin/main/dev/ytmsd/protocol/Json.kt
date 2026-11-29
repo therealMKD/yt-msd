@@ -82,6 +82,17 @@ object FrameRead {
 
     /** The object under a key: a host's settings, a chain description. */
     fun obj(frame: JsonElement?, key: String): JsonObject? = (frame as? JsonObject)?.get(key) as? JsonObject
+
+    /**
+     * A truth under a key: a chain's `visible`, an offer's state. Absent is [fallback].
+     *
+     * A host writes these as JSON booleans, which is what `hello_reply` does with `visible`; a frame
+     * that writes text where a truth belongs is read as [fallback], the same way the Python host's
+     * `.get(key, default)` reads a key it does not have.
+     */
+    fun flag(frame: JsonElement?, key: String, fallback: Boolean = false): Boolean =
+        ((frame as? JsonObject)?.get(key) as? JsonPrimitive)?.booleanOrNull ?: fallback
+
 }
 
 /** Building the frames a client sends. */

@@ -341,8 +341,8 @@ class WireClient:
 
     # -- taking a file (PY: pull, the only way a phone gets a track) ------------------------------
 
-    def pull(self, filename: str, target_path, progress_cb: Optional[Callable[[int, int], None]] = None
-             ) -> Tuple[bool, str]:
+    def pull(self, filename: str, target_path, progress_cb: Optional[Callable[[int, int], None]] = None,
+             profile: str = "") -> Tuple[bool, str]:
         """Ask for one file from the host's folder, and write it here.
 
         The host answers `SENDING` with the size and the checksum it is about to send, and the bytes follow
@@ -354,8 +354,21 @@ class WireClient:
         in a `.tmp_sync` beside it, and only a file that hashes to what was promised takes the name. A phone
         that ends up with a half file with a track's name on it is a phone whose library lies to it, and the
         receiver below is what stops that.
+
+        `profile` is the shape asked for - `""`, `"128k"`, `"96k"` - and it changes the request in one
+        direction only. A client that names none sends the frame every host has always been sent, key for
+        key, so a desktop pulling a full copy and a phone built before small copies existed are unaffected;
+        a client that names one sends the key, and the host answers with the small copy's own filename,
+        size and checksum. The name the host answers with is the name the bytes are, which is why it is the
+        name written in the note - the file that landed is that file and not the one that was asked for.
+        Callers name the target themselves (`protocol.transcoded_filename` is the one place the shape is
+        spelled), so nothing here has to guess where the bytes belong.
         """
-        self._send({"cmd": protocol.CMD_PULL_FILE, "filename": str(filename)})
+        request = {"cmd": protocol.CMD_PULL_FILE, "filename": str(filename)}
+        wanted = protocol.normalize_pull_profile(profile)
+        if wanted:
+            request[protocol.PULL_PROFILE_KEY] = wanted
+        self._send(request)
         answer = self._recv(self.socket_timeout) or {}
         if answer.get("status") != protocol.STATUS_SENDING:
             return False, str(answer.get("reason") or f"the host would not send {filename}")
@@ -367,7 +380,7 @@ class WireClient:
         target.parent.mkdir(parents=True, exist_ok=True)
         if not recv_file_from_socket(self.sock, target, size, promised, progress_cb):
             return False, f"{filename} did not arrive whole"
-        return True, f"{filename} received"
+        return True, f"{answer.get('filename') or filename} received"
 
     # -- sending files, which a rebuild and a push both do, in the same order --------------------
 

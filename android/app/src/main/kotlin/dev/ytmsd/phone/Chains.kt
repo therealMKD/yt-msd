@@ -1,0 +1,328 @@
+// Open Source Software under the Apache License, Version 2.0
+// Part of the yt-msd phone client (dev.ytmsd.phone).
+//
+// The chains this phone follows, kept on the phone, with the two gates the desktop keeps over its
+// client chains - a pause and a Wi-Fi binding - and the interval the phone syncs on.
+//
+// A desktop that has paired with a chain knows that chain exists even when the PC is asleep, and the
+// person opening it expects the same chain on the screen the next time. A phone that forgets on every
+// start forces a scan, and on a network with a firewall, a VPN, a hotspot, or a subnet bigger than the
+// scan's budget, a scan is the part that fails. So the address, the port, the code, the names, the
+// quality, the pause and the binding are written down on a successful chain and read back on the next
+// start.
+//
+// The words are the desktop's own words for the same things, because a person who uses both is one
+// person looking at two screens: `paused_until` with -1 meaning "until the person says otherwise", a
+// `wifi_ssid` binding that gates the timed syncs and not the presses, an auto-sync interval defaulting
+// to 30 minutes, and a chain named for the folder it lives in carrying the host's own name beside it.
+// The desktop's file-copy `deletion_mode` has one value on a phone - mirror, always - so the phone
+// stores no mode and has nothing to be inconsistent with. See [ChainSync].
+package dev.ytmsd.phone
+
+import android.content.Context
+import dev.ytmsd.protocol.Protocol
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * One chain this phone follows.
+ *
+ * [name] is this phone's name for the chain - what its card is titled, and what the person typed when
+ * the chain was added. [hostChainName] is what the host calls it, as its `AUTH` answered. The desktop
+ * keeps the same pair of names for the same reason (see `host_chain_name` in
+ * `GUI Source Code/yt_msd/sync/config.py`): the two names are not the same name, and a chain that shows
+ * only one of them leaves a person guessing which machine they are looking at.
+ *
+ * [pausedUntil] and [wifiSsid] mean what [ChainStore.PAUSED_FOREVER] and [SyncGate] say they mean,
+ * which is what the desktop's `is_client_chain_paused` and `_chain_can_sync_now` say they mean.
+ */
+data class PhoneChain(
+    val ip: String,
+    val port: Int,
+    val code: String,
+    val name: String,
+    val hostChainName: String = "",
+    val quality: String = Protocol.PULL_PROFILE_RAW,
+    val pausedUntil: Long = 0L,
+    val wifiSsid: String = "",
+    val lastSynced: Long = 0L,
+    val protocolVersion: Int? = null,
+    val lastSeen: Long = 0L,
+) {
+    /** The address, in the words a window prints. */
+    val address: String get() = "$ip:$port"
+
+    /** The one key a chain is known by. One code on two machines is two chains, so the address is in it. */
+    val key: String get() = "$ip:$port:$code"
+
+    /** The app's own folder for this chain's files - one folder per chain, as the desktop's is. */
+    fun folderName(): String = (hostChainName.ifEmpty { name }.ifEmpty { code })
+        .replace(FolderNameChars, "_").ifEmpty { code }
+
+    /** Is this chain's sync paused right now? -1 is forever, a future time is a timed pause. */
+    fun isPausedAt(nowMillis: Long): Boolean = pausedUntil == ChainStore.PAUSED_FOREVER || pausedUntil > nowMillis
+
+    /** The pause in the words a card shows, mirroring the desktop's "Paused until …" / "Paused Forever". */
+    fun pauseWords(nowMillis: Long): String = when {
+        pausedUntil == ChainStore.PAUSED_FOREVER -> "Paused forever"
+        pausedUntil > nowMillis -> "Paused until " + ClockWords.time(pausedUntil)
+        else -> ""
+    }
+
+    /** When this chain last finished a sync, in the words a card shows. Zero is "never". */
+    fun lastSyncedWords(): String = if (lastSynced <= 0L) "never" else ClockWords.time(lastSynced)
+
+    /** The copy this phone keeps, in the words a card shows. */
+    fun qualityWords(): String = ChainSync.qualityWords(quality)
+
+    /**
+     * The host's protocol, in the words a card shows.
+     *
+     * The desktop's client card's last line is exactly this (`[client_chain_protocol_words]` in
+     * `sync/dialogs.py`): the version a host answered with is the fact a person checks when a chain that
+     * should work does not, and it is the only line on a phone's card that comes from the host rather than
+     * from what the phone wrote down.
+     */
+    fun protocolWords(): String = when {
+        protocolVersion == null -> "Sync host: " + ip
+        protocolVersion == Protocol.VERSION -> "Host protocol: " + protocolVersion
+        protocolVersion < Protocol.VERSION ->
+            "Host protocol: $protocolVersion - older than this phone's " + Protocol.VERSION
+        else -> "Host protocol: $protocolVersion - newer than this phone's " + Protocol.VERSION
+    }
+
+    private companion object {
+        val FolderNameChars = Regex("[^A-Za-z0-9._ -]")
+    }
+}
+
+/** The words the desktop's cards use for the same facts, in the shape a phone can print. */
+object ClockWords {
+    /** A wall-clock time, short enough for a card. The desktop's `Last Synced` line is the same idea. */
+    fun time(millis: Long): String =
+        java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d yyyy h:mm a"))
+}
+
+
+/**
+ * The two gates a timed sync passes through, in the desktop's order.
+ *
+ * `GUI Source Code/yt-msd-gui.pyw`'s `_chain_can_sync_now` reads a paused chain and a chain bound to
+ * another network, and skips it; `_sync_single_client_chain` - the card's Sync Now - checks nothing.
+ * The phone copies both: a press is an order, a timer is a request.
+ */
+object SyncGate {
+
+    /** Can this chain's timed sync run right now, and if not, what to say about it on its card. */
+    fun reasonToSkip(chain: PhoneChain, nowMillis: Long, currentSsid: String): String? = when {
+        chain.isPausedAt(nowMillis) -> chain.pauseWords(nowMillis)
+        chain.wifiSsid.isNotEmpty() && !ssidMatches(chain.wifiSsid, currentSsid) ->
+            if (currentSsid.isBlank())
+                "Wi-Fi: " + chain.wifiSsid + " - the phone cannot read this network's name"
+            else
+                "Wi-Fi: " + chain.wifiSsid + " - the phone is on " + currentSsid
+        else -> null
+    }
+
+    /** The desktop compares bindings case-insensitively; a phone reads its SSID from a phone, so same. */
+    fun ssidMatches(bound: String, current: String): Boolean =
+        bound.isNotBlank() && bound.trim().equals(current.trim(), ignoreCase = true)
+}
+
+/**
+ * The phone's own list of chains.
+ *
+ * `SharedPreferences` is used rather than a file because it is the one store on a phone that is written
+ * synchronously and is guaranteed to be there for the next start of the same app, and because records
+ * this small have no reason to need a parser of their own: what goes in is a JSON array of the fields
+ * above, and what comes out of a store somebody has tampered with is an empty list, never a crash.
+ *
+ * A record written by the build before chains existed - a saved host, with no name, no quality, no
+ * pause, no binding - is read as a chain with those fields at their defaults, and a chain with no
+ * quality is the full copy, which is what the files that build left on the phone are. Nothing is
+ * thrown away, and the older file is left where it is.
+ */
+class ChainStore(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    private val legacy = context.getSharedPreferences(LEGACY_PREFERENCES, Context.MODE_PRIVATE)
+
+    /** Every chain this phone follows, the newest one first. */
+    fun all(): List<PhoneChain> = read()
+
+    /**
+     * Write a chain down. The newest goes first, and a chain already written down is updated in place
+     * rather than duplicated - a phone that syncs with the same PC forty times a day is a phone with a
+     * chain list nobody can read - and the list is kept short for the same reason.
+     */
+    fun save(chain: PhoneChain): List<PhoneChain> {
+        val records = read().toMutableList()
+        records.removeAll { it.key == chain.key }
+        records.add(0, chain)
+        write(records.take(MAX_CHAINS))
+        return read()
+    }
+
+    /**
+     * Cross a chain off. The files it pulled stay on the phone - the desktop's `_delete_chain` says the
+     * same in its own confirmation - and the phone is left with no reason to ask that host again.
+     */
+    fun remove(key: String): List<PhoneChain> {
+        val records = read().filterNot { it.key == key }
+        write(records)
+        return records
+    }
+
+    /** The chain a card is about, read back from the store - the store is the truth, not the card. */
+    fun find(key: String): PhoneChain? = read().firstOrNull { it.key == key }
+
+    /** How often the phone asks its chains to sync, in minutes. Zero is "only when pressed". */
+    fun intervalMinutes(): Int = prefs.getInt(KEY_INTERVAL, ChainSettings.DEFAULT_INTERVAL_MINUTES)
+
+    fun setIntervalMinutes(minutes: Int): Int {
+        val bounded = minutes.coerceIn(ChainSettings.MIN_INTERVAL_MINUTES, ChainSettings.MAX_INTERVAL_MINUTES)
+        prefs.edit().putInt(KEY_INTERVAL, bounded).apply()
+        return bounded
+    }
+
+    /** Forget every chain. */
+    fun clear() {
+        prefs.edit().remove(KEY_CHAINS).apply()
+    }
+
+    // -- the store ------------------------------------------------------------------------
+
+    private fun read(): List<PhoneChain> {
+        val text = prefs.getString(KEY_CHAINS, null)
+        if (text.isNullOrEmpty()) return legacyRecords()
+        val parsed = try {
+            Json.parseToJsonElement(text)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val entries = parsed as? JsonArray ?: return emptyList()
+        return entries.mapNotNull { record(it as? JsonObject) }
+    }
+
+    /**
+     * The chains a build before this one wrote down, read as chains.
+     *
+     * The older record has no name, no quality, no pause and no binding, and each of those has a default
+     * that is true of the phone it is being read on: a chain with no quality is the full copy, because
+     * that is what that build pulled; a chain with no pause is not paused; a chain with no binding is
+     * not bound. The name is the name the host answered with, which is the only name that build knew.
+     */
+    private fun legacyRecords(): List<PhoneChain> {
+        val text = legacy.getString(LEGACY_KEY, null)
+        if (text.isNullOrEmpty()) return emptyList()
+        val parsed = try {
+            Json.parseToJsonElement(text)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val entries = parsed as? JsonArray ?: return emptyList()
+        val moved = entries.mapNotNull { entry ->
+            record(entry as? JsonObject)?.let { it.copy(name = it.hostChainName) }
+        }
+        if (moved.isNotEmpty()) write(moved)
+        return moved
+    }
+
+    private fun record(entry: JsonObject?): PhoneChain? {
+        val record = entry ?: return null
+        val ip = text(record[KEY_IP]) ?: return null
+        val port = number(record[KEY_PORT]) ?: return null
+        return PhoneChain(
+            ip = ip,
+            port = port.toInt(),
+            code = text(record[KEY_CODE]).orEmpty(),
+            name = text(record[KEY_NAME]).orEmpty(),
+            hostChainName = text(record[KEY_HOST_CHAIN]).orEmpty(),
+            quality = Protocol.normalizePullProfile(text(record[KEY_QUALITY])),
+            pausedUntil = number(record[KEY_PAUSED]) ?: 0L,
+            wifiSsid = text(record[KEY_WIFI]).orEmpty(),
+            lastSynced = number(record[KEY_LAST_SYNCED]) ?: 0L,
+            protocolVersion = number(record[KEY_VERSION])?.toInt(),
+            lastSeen = number(record[KEY_SEEN]) ?: 0L,
+        )
+    }
+
+    private fun write(chains: List<PhoneChain>) {
+        val array = JsonArray(chains.map { chain ->
+            JsonObject(
+                mapOf<String, JsonElement>(
+                    KEY_IP to JsonPrimitive(chain.ip),
+                    KEY_PORT to JsonPrimitive(chain.port),
+                    KEY_CODE to JsonPrimitive(chain.code),
+                    KEY_NAME to JsonPrimitive(chain.name),
+                    KEY_HOST_CHAIN to JsonPrimitive(chain.hostChainName),
+                    KEY_QUALITY to JsonPrimitive(chain.quality),
+                    KEY_PAUSED to JsonPrimitive(chain.pausedUntil),
+                    KEY_WIFI to JsonPrimitive(chain.wifiSsid),
+                    KEY_LAST_SYNCED to JsonPrimitive(chain.lastSynced),
+                    KEY_VERSION to (chain.protocolVersion?.let { JsonPrimitive(it) } ?: JsonNull),
+                    KEY_SEEN to JsonPrimitive(chain.lastSeen),
+                ),
+            )
+        })
+        prefs.edit().putString(KEY_CHAINS, array.toString()).apply()
+    }
+
+    private fun text(element: JsonElement?): String? =
+        (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun number(element: JsonElement?): Long? =
+        (element as? JsonPrimitive)?.let { it.content.trim().toLongOrNull() }
+
+    companion object {
+        /** The preferences file. Named for the app, so a reset of the app's settings is a reset of this. */
+        const val PREFERENCES = "ytmsd-chains"
+
+        /** The preferences file the build before chains used. Read, and never written to. */
+        const val LEGACY_PREFERENCES = "ytmsd-hosts"
+
+        const val KEY_CHAINS = "chains"
+        const val LEGACY_KEY = "hosts"
+        const val KEY_INTERVAL = "auto_sync_interval_mins"
+
+        const val KEY_IP = "ip"
+        const val KEY_PORT = "port"
+        const val KEY_CODE = "code"
+        const val KEY_NAME = "name"
+        const val KEY_HOST_CHAIN = "hostChain"
+        const val KEY_QUALITY = "quality"
+        const val KEY_PAUSED = "pausedUntil"
+        const val KEY_WIFI = "wifiSsid"
+        const val KEY_LAST_SYNCED = "lastSynced"
+        const val KEY_VERSION = "version"
+        const val KEY_SEEN = "seen"
+
+        /** How many chains a phone follows. Ten is more than a person has PCs. */
+        const val MAX_CHAINS = 10
+
+        /** What `PhoneChain.pausedUntil` holds when a chain is paused until the person says otherwise. */
+        const val PAUSED_FOREVER = -1L
+    }
+}
+
+/**
+ * The phone's own sync settings, in the one place the Settings page writes.
+ *
+ * The desktop keeps `auto_sync_interval_mins` in its shared config file, defaulting to 30 and offered
+ * on a spin box from 1 to 1440; this is the same number, with zero added, because a phone's radio is
+ * not a desktop's always-on machine and "only when I press it" is a setting a person asks for.
+ */
+object ChainSettings {
+    const val DEFAULT_INTERVAL_MINUTES = 30
+    const val MIN_INTERVAL_MINUTES = 0
+    const val MAX_INTERVAL_MINUTES = 1440
+
+    /** The interval in the words the Settings page and the status line use. */
+    fun words(minutes: Int): String =
+        if (minutes <= 0) "only when pressed" else "every $minutes minute(s)"
+}

@@ -38,6 +38,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import socket
 import sys
 import threading
@@ -51,6 +52,7 @@ if SRC_DIR not in sys.path:
 
 from yt_msd.sync import host as host_mod
 from yt_msd.sync import protocol
+from yt_msd.sync import transcode
 from yt_msd.sync import wire
 
 RECORD = "--record" in sys.argv
@@ -116,6 +118,41 @@ for _n, _body in enumerate([b"pushed from the phone, first", b"pushed from the p
                             b"pushed from the phone, third", b"pushed from the phone, fourth"], 1):
     audio_file(PUSH_SOURCE, f"new {_n}.mp3", _body, FIXED_MTIME + _n)
 
+# PW40 - PW47: the small copies a host is asked to make. A conversion is a program this machine has to
+# have, so the fixture's real recording is made with it and the two checks that prove a refusal prove it
+# without it. Everything the checks measure is in a folder of its own, on a chain of its own, so the
+# session recorded above, the index above and the golden fixture above are the bytes they have always been.
+TRANSCODE_FOLDER = FIXTURE_ROOT / "host library with a real recording"
+TRANSCODE_FOLDER.mkdir(parents=True, exist_ok=True)
+PHONE_COPIES = FIXTURE_ROOT / "phone copies"
+PHONE_COPIES.mkdir(parents=True, exist_ok=True)
+FFMPEG = transcode.ffmpeg_path()
+
+
+def make_recording(folder, name, bitrate, seconds=3, frequency=440, mtime=FIXED_MTIME):
+    """A real recording, made by this machine's ffmpeg at a named bitrate.
+
+    The other fixture files are bytes with an audio suffix on them, which is enough for every check that
+    counts, hashes and streams them. A conversion is not a count, a hash or a stream - it is a decoder
+    reading the file - so the checks below need a file that decodes, and the only honest way to get one is
+    to make one with the program that will be asked to convert it.
+    """
+    path = Path(folder) / name
+    subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "lavfi",
+                    "-i", f"sine=frequency={frequency}:duration={seconds}",
+                    "-ac", "1", "-b:a", bitrate, "-f", "mp3", str(path)], check=True)
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+if FFMPEG:
+    make_recording(TRANSCODE_FOLDER, "song.mp3", "320k")
+    # A container with audio in it that is not an MP3, which is the shape a host refuses to convert.
+    subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "lavfi",
+                    "-i", "sine=frequency=300:duration=2", "-ac", "1",
+                    "-c:a", "aac", "-f", "adts", str(TRANSCODE_FOLDER / "clip.aac")], check=True)
+    os.utime(TRANSCODE_FOLDER / "clip.aac", (FIXED_MTIME, FIXED_MTIME))
+
 # The settings the host hands a client that asks. Plain keys of its own - the phone's own rules about
 # which of them describe it are proved in probe_windows against a settings file of its own.
 HOST_SETTINGS = {"format": "m4a", "bitrate": "192", "mode": "Light", "accent": "Teal", "volume": 60,
@@ -134,13 +171,17 @@ CHAINS = [
      "push_trusted_ips": ["127.0.0.1"], "max_pushed_files": 5},
     {"sync_code": "7304", "name": "Push Test", "folder_path": str(PUSH2_FOLDER),
      "push_trusted_ips": [], "max_pushed_files": 3},
+    # The chain the small-copy checks run against. Private, so the discovery answers the checks above read
+    # are the answers they have always read.
+    {"sync_code": "7305", "name": "Small Copy Test", "folder_path": str(TRANSCODE_FOLDER), "visible": False},
 ]
 
 SERVER = host_mod.SyncHostServer(
     lambda: CHAINS,
     on_client_activity_cb=lambda code, ip, note: HOST_ACTIVITY.append((code, note)),
     on_restore_event_cb=lambda code, ip, event, note: RESTORE_EVENTS.append((code, event, note)),
-    get_config_cb=lambda: dict(HOST_SETTINGS))
+    get_config_cb=lambda: dict(HOST_SETTINGS),
+    phone_copy_root=str(PHONE_COPIES))
 
 
 class LoopbackHost:
@@ -653,6 +694,112 @@ check("PW38 the index a client sends has exactly the six facts the host judges a
       all(set(row) == set(protocol.INDEX_ENTRY_KEYS) for row in wire.library_index(PHONE_FOLDER))
       and len(wire.library_index(PHONE_FOLDER)) == 5,
       wire.library_index(PHONE_FOLDER)[:1])
+
+def copy_pull(profile, name="song.mp3", target=None):
+    """Open a session on the small-copy chain, pull `name` at `profile`, and hand back the answer.
+
+    Returns `(ok, note, path, sending_frame)`, and the frame is read out of this exchange's own trace -
+    the frames the client spoke and heard, which is the only record of what the host announced. Each call
+    lands its bytes under a name of its own, because a check that compares the size of a file two pulls
+    wrote over each other is a check of the last pull only.
+    """
+    trace: List[dict] = []
+    client = wire.WireClient("127.0.0.1", HOST.port, "7305", client_ip="192.168.1.77",
+                             socket_timeout=30.0, handshake_timeout=20.0, trace=trace)
+    client.connect()
+    client.authenticate()
+    landing = PHONE_FOLDER / "received" / (target or protocol.transcoded_filename(name, profile))
+    ok, note = client.pull(name, landing, profile=profile)
+    answer = next((entry["frame"] for entry in reversed(trace)
+                   if entry.get("frame", {}).get("status") == protocol.STATUS_SENDING), {})
+    client.close()
+    return ok, note, landing, answer
+
+
+RAW = copy_pull("", target="song-raw.mp3")
+check("PW40 a pull that names no shape is answered as it was always answered - no profile key, the hosted file's own name, size and checksum",
+      RAW[0] is True
+      and RAW[3].get("status") == "SENDING"
+      and protocol.PULL_PROFILE_KEY not in RAW[3]
+      and RAW[3].get("filename") == "song.mp3"
+      and RAW[3].get("filesize") == (TRANSCODE_FOLDER / "song.mp3").stat().st_size
+      and RAW[2].read_bytes() == (TRANSCODE_FOLDER / "song.mp3").read_bytes(), RAW[3])
+
+check("PW41 a request that names no shape sends the frame every host has always been sent, key for key",
+      RAW[3].get("filename") == "song.mp3"
+      and {k for k in RAW[3] if k not in ("status", "filename", "filesize", "sha256")} == set(),
+      RAW[3])
+
+if FFMPEG:
+    SMALL128 = copy_pull("128k", target="song-128k-first.mp3")
+    check("PW42 a 128k pull is answered with the small copy's own name, a new size and a new checksum, and the bytes that land hash to what was announced",
+          SMALL128[0] is True
+          and SMALL128[3].get("filename") == "song-128k-phone.mp3"
+          and SMALL128[3].get(protocol.PULL_PROFILE_KEY) == "128k"
+          and SMALL128[3].get("filesize") == SMALL128[2].stat().st_size
+          and SMALL128[2].stat().st_size < (TRANSCODE_FOLDER / "song.mp3").stat().st_size
+          and hashlib.sha256(SMALL128[2].read_bytes()).hexdigest() == SMALL128[3].get("sha256"),
+          SMALL128[3])
+
+    check("PW43 the note a small copy lands with names the file that landed, and the host said it was sending that file",
+          "song-128k-phone.mp3" in SMALL128[1]
+          and any("song.mp3 as song-128k-phone.mp3" in note for _c, note in HOST_ACTIVITY),
+          (SMALL128[1], HOST_ACTIVITY[-2:]))
+
+    SMALL96 = copy_pull("96k", target="song-96k.mp3")
+    check("PW44 a 96k pull is the same recording in a smaller shape, named for the shape it is",
+          SMALL96[0] is True
+          and SMALL96[3].get("filename") == "song-96k-phone.mp3"
+          and SMALL96[2].stat().st_size < SMALL128[2].stat().st_size,
+          (SMALL96[3], SMALL128[2].stat().st_size))
+
+    SECOND = copy_pull("128k", target="song-128k-second.mp3")
+    check("PW45 the second small copy of a recording that has not changed is the file the host already made, and not a second conversion",
+          SECOND[0] is True
+          and SECOND[2].stat().st_size == SMALL128[2].stat().st_size
+          and len(list(PHONE_COPIES.glob("*-128k-*.mp3"))) == 1
+          and transcode.cache_path_for(TRANSCODE_FOLDER / "song.mp3", "128k").is_file(),
+          (SECOND[2].stat().st_size, list(PHONE_COPIES.glob("*.mp3"))))
+
+    # The recording changes under the host: a new conversion, in a new file, with the new bytes' stamp in
+    # its name. A cache that answered the old copy here would send a phone a recording that song is not.
+    make_recording(TRANSCODE_FOLDER, "song.mp3", "320k", seconds=5, frequency=500, mtime=FIXED_MTIME + 60)
+    MOVED = copy_pull("128k", target="song-128k-moved.mp3")
+    check("PW46 a recording that has changed is converted again: the cache keeps both stamps, and the copy that arrives is the new bytes",
+          MOVED[0] is True
+          and len(list(PHONE_COPIES.glob("*-128k-*.mp3"))) == 2
+          and MOVED[2].stat().st_size != SMALL128[2].stat().st_size,
+          (MOVED[2].stat().st_size, list(PHONE_COPIES.glob("*-128k-*.mp3"))))
+
+    REFUSAL = copy_pull("128k", name="clip.aac", target="clip-128k-phone.mp3")
+    check("PW47 a recording that is not an MP3 is refused, and the refusal names what a host can convert",
+          REFUSAL[0] is False
+          and "MP3" in REFUSAL[1]
+          and not (PHONE_FOLDER / "received" / "clip-128k-phone.mp3").exists(),
+          REFUSAL[:2])
+
+    check("PW48 a shape no host has a bitrate for is answered as the full copy, because the full copy is what a host always has",
+          protocol.normalize_pull_profile("92k") == protocol.PULL_PROFILE_RAW
+          and protocol.normalize_pull_profile("nonsense") == protocol.PULL_PROFILE_RAW
+          and protocol.normalize_pull_profile("128K") == "128k"
+          and protocol.transcoded_filename("song.mp3", "") == "song.mp3"
+          and protocol.transcoded_filename("song.mp3", "128k") == "song-128k-phone.mp3",
+          protocol.normalize_pull_profile("92k"))
+
+    NO_FFMPEG = transcode.ffmpeg_path
+    transcode.ffmpeg_path = lambda: ""
+    try:
+        NEEDLESS = copy_pull("128k", name="song.mp3", target="song-128k-phone-needless.mp3")
+        check("PW49 a host with no ffmpeg says so, in the words a person holding a phone can act on, and sends nothing",
+              NEEDLESS[0] is False
+              and "ffmpeg" in NEEDLESS[1]
+              and not (PHONE_FOLDER / "received" / "song-128k-phone-needless.mp3").exists(),
+              NEEDLESS[:2])
+    finally:
+        transcode.ffmpeg_path = NO_FFMPEG
+else:
+    check("PW42-PW49 the small-copy checks need this machine's ffmpeg", False,
+          "ffmpeg not found; these checks are not run without it")
 
 HOST.stop()
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)

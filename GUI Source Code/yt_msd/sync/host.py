@@ -13,6 +13,7 @@ from yt_msd.constants import AUDIO_EXTENSIONS
 from yt_msd.deps import FileSystemEventHandler, Observer, _WATCHDOG_AVAILABLE
 from yt_msd.sync.config import client_is_push_trusted, host_chain_is_visible, push_file_limit
 from yt_msd.sync import protocol
+from yt_msd.sync import transcode
 from yt_msd.sync.lan import (DISCOVERY_APP_NAME, MAX_CONFIG_PAYLOAD_BYTES, RESTORE_CODE_ALPHABET,
                              RESTORE_CODE_LENGTH, SYNC_PORT_END, SYNC_PORT_START,
                              SYNC_RESTORE_CODE_TIMEOUT, SYNC_RESTORE_HANDSHAKE_TIMEOUT,
@@ -373,7 +374,8 @@ class SyncHostServer:
     def __init__(self, get_hosted_chains_cb: Callable[[], List[dict]],
                  on_client_activity_cb: Optional[Callable[[str, str, str], None]] = None,
                  on_restore_event_cb: Optional[Callable[[str, str, str, str], None]] = None,
-                 get_config_cb: Optional[Callable[[], Optional[dict]]] = None):
+                 get_config_cb: Optional[Callable[[], Optional[dict]]] = None,
+                 phone_copy_root: Optional[str] = None):
         self.get_hosted_chains_cb = get_hosted_chains_cb
         self.on_client_activity_cb = on_client_activity_cb
         # Called as (sync_code, client_ip, event, note) at each point of a rebuild or a push the window
@@ -391,6 +393,10 @@ class SyncHostServer:
         # server built without one - a test harness, a probe, an older caller - answers that request
         # with a refusal and carries on serving everything else it always served.
         self.get_config_cb = get_config_cb
+        # Where this host keeps the small copies it makes for phones. Named by the window that owns the
+        # folders on this machine (MainApp passes its app-data folder); left alone, `yt_msd.sync.transcode`
+        # answers where it keeps them when no program is running to say.
+        self.phone_copy_root = phone_copy_root
         self.server_sock: Optional[socket.socket] = None
         self.active_port: int = 0
         self._running = False
@@ -623,11 +629,40 @@ class SyncHostServer:
                 elif cmd == 'PULL_FILE':
                     filename = req.get('filename', '')
                     target_file = folder_path / filename
+                    # The shape the client asked for. A client that named none - every build of this
+                    # program, and every phone built before the small copies existed - gets the branch
+                    # below, which is the branch it has always got, byte for byte.
+                    profile = protocol.normalize_pull_profile(req.get(protocol.PULL_PROFILE_KEY))
                     if self.is_restoring(sync_code):
                         send_json_msg(sock, {'status': 'ERROR', 'reason': 'This host is being rebuilt from another PC'})
                     elif not target_file.is_file() or target_file.suffix.lower() not in AUDIO_EXTENSIONS:
                         send_json_msg(sock, {'status': 'ERROR', 'reason': 'File not found or not an audio file'})
-
+                    elif profile:
+                        small, why = self._phone_copy(target_file, profile)
+                        if small is None:
+                            send_json_msg(sock, {'status': 'ERROR', 'reason': why})
+                        else:
+                            # The name is the phone's name for this recording (`title-128k-phone.mp3`),
+                            # not the hosted file's, because it is the name the phone will look for when
+                            # it decides next time whether it already has this file. The size and the
+                            # checksum are of the bytes about to be sent, as always - the conversion is
+                            # finished before it is announced, which is what keeps the promise the
+                            # `SENDING` frame makes a promise about these bytes and not about another file.
+                            send_json_msg(sock, {
+                                'status': 'SENDING',
+                                'filename': protocol.transcoded_filename(filename, profile),
+                                'filesize': small.stat().st_size,
+                                'sha256': transcode.phone_copy_sha256(small),
+                                protocol.PULL_PROFILE_KEY: profile
+                            })
+                            if self.on_client_activity_cb:
+                                # The name the phone is being handed, not the name the conversion is filed
+                                # under: this note is what a person reading the host's screen while a phone
+                                # is taking a chain reads, and the two names are the same file.
+                                self.on_client_activity_cb(sync_code, client_ip,
+                                                           f'Sending {filename} as '
+                                                           f'{protocol.transcoded_filename(filename, profile)}')
+                            stream_file_to_socket(sock, small)
                     else:
                         size = target_file.stat().st_size
                         sha = compute_file_sha256(target_file)
@@ -891,6 +926,25 @@ class SyncHostServer:
                 sock.close()
             except Exception:
                 pass
+
+    def _phone_copy(self, target_file: Path, profile: str) -> Tuple[Optional[Path], str]:
+        """The small copy of `target_file` to send a phone, and what to say when there is none.
+
+        `(path, "")` when there is a conversion to send - the one made now, or the one the cache already
+        holds - and `(None, the reason)` when there is not, in the words the person holding the phone has
+        to act on. `yt_msd.sync.transcode` is where the conversion, the cache and the refusals live; this
+        is the host's own doorway to it, and the reason it is a method on the host is the copy folder: a
+        program that keeps its own folders (the app, a probe, a test) names one for its host through
+        `phone_copy_root`, and a host with no such program running leaves `transcode` on its own default.
+
+        The folder is applied on every call rather than once at startup because a host is built by its
+        program and a probe builds hosts of its own, in the same process, and names a folder of its own
+        for each: a conversion cache that outlived the host that made it would be a cache in a folder
+        whose test had already been deleted.
+        """
+        if self.phone_copy_root:
+            transcode.set_phone_copy_root(self.phone_copy_root)
+        return transcode.phone_copy(target_file, profile)
 
     def _restore_shortlist(self, folder_path: Path, offered: List[dict]) -> Tuple[List[str], int]:
         """Which of the client's files this folder still needs, and how many it already holds.

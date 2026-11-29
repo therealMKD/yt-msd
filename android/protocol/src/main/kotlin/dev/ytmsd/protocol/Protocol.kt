@@ -169,5 +169,59 @@ object Protocol {
 
     /** Is this string shaped like a sync code? Four digits, as text, never as a number. */
     fun isSyncCode(text: String): Boolean = text.length == SYNC_CODE_LENGTH && text.all { it.isDigit() }
+    // -- the shape a file is sent in ---------------------------------------------------------
+    //
+    // A phone mirroring a whole library cannot hold that library at full bitrate, so a client may ask a
+    // host for the same recording small. `PULL_PROFILE_KEY` names the shape on the request and the host
+    // echoes it on the answer; `transcodedName` is the name the phone gives such a file, and the name it
+    // looks for when it decides whether it already holds one. The field is optional and its absence is
+    // the whole story: a client that names no profile gets the file as it lies in the hosted folder,
+    // which is what every build of this program has been sent, so `PROTOCOL_VERSION` does not move.
+    // Mirrors `protocol.py`'s block of the same names.
+
+    const val PULL_PROFILE_KEY = "profile"
+    const val PULL_PROFILE_RAW = ""
+    const val PULL_PROFILE_128K = "128k"
+    const val PULL_PROFILE_96K = "96k"
+    const val TRANSCODE_SUFFIX = "-phone"
+
+    /** The small copies a host is asked to be able to make, in the order a settings box lists them. */
+    val PULL_PROFILES = listOf(PULL_PROFILE_128K, PULL_PROFILE_96K)
+
+    /** The bitrate each profile names, as ffmpeg 8.0.1 takes it (`-b:a`), measured 2026-11-29. */
+    val TRANSCODE_BITRATES = mapOf(PULL_PROFILE_128K to PULL_PROFILE_128K, PULL_PROFILE_96K to PULL_PROFILE_96K)
+
+    /**
+     * The profile this host will answer, out of whatever a client named. A missing key, an empty string,
+     * a name that is not a profile and a name with spaces or capitals in it all answer the raw file -
+     * the compatibility rule, the same one the desktop's `normalize_pull_profile` follows.
+     */
+    fun normalizePullProfile(requested: String?): String {
+        val name = (requested ?: "").trim().lowercase()
+        return if (name in PULL_PROFILES) name else PULL_PROFILE_RAW
+    }
+
+    /** The `-b:a` value [profile] names. The raw file has no bitrate, and asks for none. */
+    fun transcodeBitrateFor(profile: String): String = TRANSCODE_BITRATES[normalizePullProfile(profile)] ?: ""
+
+    /**
+     * What the phone calls [filename] when it is holding the [profile] copy of it: `title.mp3` at 128k is
+     * `title-128k-phone.mp3`. The raw file is called by its own name, because the raw file is the file.
+     *
+     * This is in the protocol layer and not in the window because both ends must name a small copy the
+     * same way: the host names the bytes it sends with it, and the phone decides what it already has by
+     * looking for it.
+     */
+    fun transcodedName(filename: String, profile: String): String {
+        val wanted = normalizePullProfile(profile)
+        if (wanted.isEmpty()) return filename.substringAfterLast('/')
+        val slash = filename.lastIndexOf('/')
+        val name = if (slash >= 0) filename.substring(slash + 1) else filename
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val suffix = if (dot > 0) name.substring(dot).lowercase() else ".mp3"
+        return "$stem-$wanted$TRANSCODE_SUFFIX${suffix.ifEmpty { ".mp3" }}"
+    }
+
 }
 

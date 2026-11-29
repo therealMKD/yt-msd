@@ -222,30 +222,56 @@ class WireClient(
      * `.tmp_sync` beside it, and only a file that hashes to what was promised takes the name. A phone that
      * ends up with a half file with a track's name on it is a phone whose library lies to it.
      */
-    fun pull(filename: String, target: File, onProgress: ((Long, Long) -> Unit)? = null): PullResult {
+    /**
+     * Ask for one file from the host's folder, and write it here.
+     *
+     * The host answers `SENDING` with the size and the checksum it is about to send, and the bytes follow
+     * that answer on the same socket - so the size and checksum that decide whether the file arrived come
+     * from the host's answer and not from the index that named the file. A host is reading its own disk at
+     * the moment it answers, and a file can have changed between the two.
+     *
+     * Nothing is written at [target] until every byte is down and the checksum matches: the bytes land in a
+     * `.tmp_sync` beside it, and only a file that hashes to what was promised takes the name. A phone that
+     * ends up with a half file with a track's name on it is a phone whose library lies to it.
+     *
+     * [profile] is the shape asked for - the raw file, or one of the small copies
+     * [Protocol.PULL_PROFILES] names - and it is named on the request only when one is asked for. That is
+     * the compatibility rule of `docs/sync-protocol.md` section 2.1 in the frame itself: the request a
+     * client with no profile sends is the request every build of this program has sent, so a host built
+     * before the field existed answers it exactly as it always answered it, and the protocol version does
+     * not move. A host that does have the field answers with the size, the checksum and the name of the
+     * small copy it has already finished writing, and the name it answers with is the phone's name for the
+     * file (`title-128k-phone.mp3`), so [PullResult.filename] is that answer and not the name asked for -
+     * the name a phone files it under and looks for next time.
+     */
+    fun pull(filename: String, target: File, profile: String = Protocol.PULL_PROFILE_RAW,
+             onProgress: ((Long, Long) -> Unit)? = null): PullResult {
         speak(buildJsonObject {
             put("cmd", Protocol.CMD_PULL_FILE)
             put("filename", filename)
+            if (profile.isNotEmpty()) put(Protocol.PULL_PROFILE_KEY, profile)
         })
         val answer = answer()
         if (FrameRead.status(answer) != Protocol.STATUS_SENDING) {
             return PullResult(false,
                 FrameRead.reason(answer).ifEmpty { "the host would not send $filename" }, filename)
         }
+        val sentAs = FrameRead.text(answer, "filename").ifEmpty { filename }
         val size = FrameRead.long(answer, "filesize", 0L)
         val promised = FrameRead.text(answer, "sha256")
         if (size <= 0 || promised.length != Protocol.SHA256_HEX_LENGTH) {
-            return PullResult(false, "the host named no size or no checksum for $filename", filename)
+            return PullResult(false, "the host named no size or no checksum for $filename", sentAs)
         }
         target.parentFile?.mkdirs()
         val arrived = Transfer.receive(wire().stream(), target, size, promised, onProgress)
         trace?.recordBytes(
-            "recv_bytes", filename,
+            "recv_bytes", sentAs,
             if (target.exists()) target.length() else -1L,
             if (target.exists()) Transfer.sha256Hex(target) else "",
         )
-        return PullResult(arrived, if (arrived) "$filename received" else "$filename did not arrive whole", filename)
+        return PullResult(arrived, if (arrived) "$sentAs received" else "$sentAs did not arrive whole", sentAs)
     }
+
 
     // -- keeping a connection warm while a person reads a code off a screen ----------------
 
