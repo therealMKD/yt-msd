@@ -374,8 +374,7 @@ class SyncHostServer:
     def __init__(self, get_hosted_chains_cb: Callable[[], List[dict]],
                  on_client_activity_cb: Optional[Callable[[str, str, str], None]] = None,
                  on_restore_event_cb: Optional[Callable[[str, str, str, str], None]] = None,
-                 get_config_cb: Optional[Callable[[], Optional[dict]]] = None,
-                 phone_copy_root: Optional[str] = None):
+                 get_config_cb: Optional[Callable[[], Optional[dict]]] = None):
         self.get_hosted_chains_cb = get_hosted_chains_cb
         self.on_client_activity_cb = on_client_activity_cb
         # Called as (sync_code, client_ip, event, note) at each point of a rebuild or a push the window
@@ -394,9 +393,16 @@ class SyncHostServer:
         # with a refusal and carries on serving everything else it always served.
         self.get_config_cb = get_config_cb
         # Where this host keeps the small copies it makes for phones. Named by the window that owns the
-        # folders on this machine (MainApp passes its app-data folder); left alone, `yt_msd.sync.transcode`
-        # answers where it keeps them when no program is running to say.
-        self.phone_copy_root = phone_copy_root
+        # folders on this machine - MainApp names its app-data folder here the way it names the hosted
+        # chains and the settings file - and read once per copy, so a window that changes where it keeps
+        # things needs no restart. Left at None, `yt_msd.sync.transcode` answers where it keeps them when
+        # no program is running to say, which is a folder under the system temp folder.
+        #
+        # An attribute and not an argument of this constructor on purpose: `get_config_cb` is the last
+        # argument this constructor has had since the settings answer was added, and the check that holds
+        # that (`SY-S17` in `GUI Test Suite/probe_sync.py`) exists because a caller written before a new
+        # argument was added must keep meaning what it meant.
+        self.phone_copy_root: Optional[str] = None
         self.server_sock: Optional[socket.socket] = None
         self.active_port: int = 0
         self._running = False
@@ -743,6 +749,16 @@ class SyncHostServer:
                             # in this moment - and not after that work - whether the code it typed was
                             # the one on this screen. The report of the screen goes out first, for the
                             # reason every report of a screen goes out first.
+                            #
+                            # And the folder is marked as rebuilding in that same moment, before the
+                            # answer goes out. `_receive_restore` marks it when it starts, which leaves
+                            # the whole of the time a client spends adding up its library - the time
+                            # between this answer and its index - as a window in which this chain answers
+                            # an index, a file and a second rebuild from a folder that is about to be
+                            # rewritten. Marked here, `_receive_restore` marks it again (the same pair),
+                            # and its own `finally` is what clears it.
+                            with self._restoring_lock:
+                                self._restoring[sync_code] = client_ip
                             self._restore_event('started', sync_code, client_ip, granted['code'])
                             send_json_msg(sock, {'status': 'CODE_ACCEPTED',
                                                  'chain_name': matching_chain.get('name', 'Audio Playlist')})

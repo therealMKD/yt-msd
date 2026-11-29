@@ -1,1 +1,4 @@
-test/
+# Nothing under here is ignored. The checks in `test/` are part of the repo on purpose - the app's
+# behaviour contract is written in them, the same as the desktop's ten probes - and an ignore rule here
+# hides a check from `git status` while it is running green, which is how `SyncPageTest.kt` ended up
+# tracked by nothing.

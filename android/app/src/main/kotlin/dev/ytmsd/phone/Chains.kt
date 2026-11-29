@@ -60,7 +60,14 @@ data class PhoneChain(
     val key: String get() = "$ip:$port:$code"
 
     /** The app's own folder for this chain's files - one folder per chain, as the desktop's is. */
-    fun folderName(): String = (hostChainName.ifEmpty { name }.ifEmpty { code })
+    /**
+     * The folder this chain's files live in.
+     *
+     * The phone's own title comes first and never the host's, because the host's name for the chain is only
+     * learned from a host - a folder named after it would move under a person's feet the first time a sync
+     * answered, and the files pulled before that answer would be left in the folder the phone used before.
+     */
+    fun folderName(): String = name.ifEmpty { hostChainName.ifEmpty { code } }
         .replace(FolderNameChars, "_").ifEmpty { code }
 
     /** Is this chain's sync paused right now? -1 is forever, a future time is a timed pause. */

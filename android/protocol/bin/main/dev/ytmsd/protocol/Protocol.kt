@@ -80,6 +80,18 @@ object Protocol {
         STATUS_PUSHING, STATUS_RESTORE_CLOSED, STATUS_PUSH_CLOSED,
     )
 
+    // -- the words a phone reads when the other end said nothing ---------------------------------
+
+    /**
+     * What a host that closed the connection without answering is called.
+     *
+     * This lives here, and not inside the client that notices it, because the phone's sync reads these
+     * words to decide that a press is worth making again on a fresh connection: a name the two halves
+     * share, and not a sentence one end can reword on its own without the other end reading it as
+     * something else.
+     */
+    const val NO_ANSWER_WORDS = "the host closed the connection without answering"
+
     // -- the UDP discovery frames, which carry a "type" and not a "cmd" ------------------------
 
     const val TYPE_BEACON = "BEACON"

@@ -51,6 +51,16 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
 
     private var client: WireClient? = null
 
+    /**
+     * The address this phone names on `AUTH`, in place of the one the socket has.
+     *
+     * A phone names its own LAN address, which is what [Lan.localIp] gives it. A check on this machine names
+     * the address the recorded session was made from: the acceptance recording is a recording of frames, and
+     * an `AUTH` that names a different address is a different frame, so a check that let the phone name its
+     * own address would be a check that fails for the address of the machine it happens to run on.
+     */
+    var clientIpForChecks: String = ""
+
     /** The key of the chain this phone's connection is open to, if it is open to one. */
     var connectedKey: String? = null
         private set
@@ -152,7 +162,8 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
     fun open(chain: PhoneChain): Pair<Boolean, String> {
         if (connectedKey == chain.key && client?.isConnected == true) return true to ""
         close()
-        val wire = WireClient(hostIp = chain.ip, port = chain.port, syncCode = chain.code)
+        val wire = WireClient(hostIp = chain.ip, port = chain.port, syncCode = chain.code,
+                              clientIp = clientIpForChecks.ifEmpty { Lan.localIp() })
         return try {
             wire.connect()
             val answer = wire.authenticate()
@@ -270,20 +281,52 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
     fun take(chain: PhoneChain, file: HostFile, onProgress: ((Long, Long) -> Unit)? = null): Triple<Boolean, String, File> {
         val (opened, why) = open(chain)
         if (!opened) return Triple(false, why, folderFor(chain))
-        val wire = client
-            ?: return Triple(false, "the phone has no chain open to ask", folderFor(chain))
         val target = File(folderFor(chain), Protocol.transcodedName(file.name, chain.quality))
+        val first = pullOnce(file, target, chain.quality, onProgress)
+        if (first.first || !hostClosedTheWire(first.second)) return first
+
+        // The half minute a person spent reading the list is exactly the half minute a host's command read
+        // times out in, and a phone cannot see the host close its side. So the socket the press was made on
+        // is thrown away, the chain is opened again, and the file is asked for once more: a host that is
+        // hosting still takes the press, and a host that has gone answers in seconds with the words a
+        // person can act on, which is the second press a person was going to make anyway.
+        close()
+        val (again, reason) = open(chain)
+        if (!again) return Triple(false, first.second + "  " + reason, target)
+        val second = pullOnce(file, target, chain.quality, onProgress)
+        return if (second.first) second else Triple(false, first.second + "  " + second.second, target)
+    }
+
+    /** One `PULL_FILE` on the connection this phone has open, with the words to show for it. */
+    private fun pullOnce(
+        file: HostFile,
+        target: File,
+        quality: String,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): Triple<Boolean, String, File> {
+        val wire = client
+            ?: return Triple(false, "the phone has no chain open to ask", target)
         wire.stopWarm()
         return try {
-            val arrived = wire.pull(file.name, target, chain.quality, onProgress)
-            Triple(arrived.ok, arrived.note, target)
+            val arrived = wire.pull(file.name, target, quality, onProgress)
+            val landed = File(target.parentFile, File(arrived.filename).name)
+            if (arrived.ok && landed.path != target.path) {
+                if (landed.exists()) landed.delete()
+                target.renameTo(landed)
+            }
+            Triple(arrived.ok, arrived.note, if (arrived.ok) landed else target)
         } catch (problem: Exception) {
-            Triple(false, "The host closed the connection while sending " + file.name + ": " +
+            Triple(false, "The host closed the connection while sending ${file.name}: " +
                 (problem.message ?: problem.javaClass.simpleName), target)
         } finally {
             if (wire.isConnected) wire.startWarm()
         }
     }
+
+    /** Did these words say the host stopped answering, which is the one failure a press can undo? */
+    private fun hostClosedTheWire(words: String): Boolean =
+        words.contains(Protocol.NO_ANSWER_WORDS, ignoreCase = true) ||
+            words.contains("protocol down", ignoreCase = true)
 
     /** The pings sent to keep this phone's one connection warm. A warmer that sent none is a warmer that
      *  only looks like it is working, which is what a check reads. */

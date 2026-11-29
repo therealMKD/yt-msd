@@ -68,7 +68,7 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : ComponentActivity() {
 
-    private val model: SyncViewModel by viewModels()
+    internal val model: SyncViewModel by viewModels()
 
     private lateinit var player: PhonePlayer
     private lateinit var volume: PhoneVolume
@@ -675,6 +675,23 @@ class MainActivity : ComponentActivity() {
             else -> super.onBackPressed()
         }
     }
+
+    // -- what the window checks read -------------------------------------------------------
+
+    /**
+     * Put a chain on the store the way the Add Chain page puts one there, so a check can walk the cards from
+     * a chain it made itself instead of a chain only a live host can answer with.
+     */
+    internal fun addChainForTest(name: String, ip: String, code: String) {
+        model.addChain(name, ip, code)
+        rebuildCards()
+    }
+
+    /** The number the Settings page's box is showing, which is not necessarily the number saved. */
+    internal fun shownIntervalMinutes(): Int = intervalBox.text.toString().toIntOrNull() ?: -1
+
+    /** The number of chain cards the sync page is standing. */
+    internal fun chainCardCountForTest(): Int = chainCards.childCount
 
     // -- the player's presses -------------------------------------------------------------
 

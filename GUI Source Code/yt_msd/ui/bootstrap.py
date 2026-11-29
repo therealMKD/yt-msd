@@ -420,6 +420,11 @@ class BootstrapMixin:
             # there, and not here.
             get_config_cb=self._config_payload_for_host
         )
+        # The small copies this host makes for phones are kept under this window's own folder, named here
+        # the way the hosted chains and the settings file are named: `SyncHostServer` is the protocol end of
+        # a chain and knows nothing about where a program keeps its things, and a conversion cache that
+        # lived under the system temp folder would be a cache a person cannot find, size, or clear.
+        self.sync_host_server.phone_copy_root = os.path.join(str(self.config_dir), "phone-copies")
         self.udp_beacon = UDPBeaconBroadcaster(
             lambda: self.sync_config_manager.hosted_chains,
             lambda: self.sync_host_server.active_port,

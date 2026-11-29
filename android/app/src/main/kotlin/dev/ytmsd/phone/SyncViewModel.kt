@@ -245,10 +245,19 @@ class SyncViewModel : ViewModel() {
         work.submit {
             try {
                 val outcome = phone.syncChain(chain) { message -> _status.value = message }
-                val synced = chain.copy(
-                    hostChainName = phone.openedChainName.ifEmpty { chain.hostChainName },
-                    protocolVersion = phone.openedVersion ?: chain.protocolVersion,
-                    lastSynced = if (outcome.ok) System.currentTimeMillis() else chain.lastSynced,
+                // The record this cycle started with is as old as the cycle. A person who changed the
+                // quality, paused the chain, or bound it to a network while the cycle was running
+                // changed the stored chain; writing this older copy over the top of it would undo what
+                // they did - which is how a phone that paused a chain, and left the phone alone for the
+                // cycle to finish, found the card saying the chain was not paused and kept the full
+                // copy. A cycle owns the fields a cycle learns. The rest of the record is whatever the
+                // chain is when the cycle says it is done.
+                val current = store.find(chain.key) ?: chain
+
+                val synced = current.copy(
+                    hostChainName = phone.openedChainName.ifEmpty { current.hostChainName },
+                    protocolVersion = phone.openedVersion ?: current.protocolVersion,
+                    lastSynced = if (outcome.ok) System.currentTimeMillis() else current.lastSynced,
                     lastSeen = System.currentTimeMillis(),
                 )
                 _chains.value = store.save(synced)
@@ -430,9 +439,18 @@ class SyncViewModel : ViewModel() {
     /** The host's list the player is showing, so a quality change can re-name its rows. */
     private var lastHost: List<HostFile> = emptyList()
 
-    /** Rebuild the player's rows from the chain it is showing and the shape that chain keeps. */
+    /**
+     * Rebuild the player's rows from the chain it is showing and the shape that chain keeps.
+     *
+     * The record is read back out of the store and not taken from the window's own copy: a card's row is a
+     * snapshot of a chain from the moment the window drew it, and a shape change writes a new record, so a
+     * rebuild that used the snapshot would rename nothing and the list would go on naming files the next
+     * sync is not going to pull.
+     */
     private fun refreshPlaying() {
-        val chain = _playing.value ?: return
+        val shown = _playing.value ?: return
+        val chain = store?.find(shown.key) ?: shown
+        _playing.value = chain
         _tracks.value = lastHost.map { file ->
             Track(file.name, file.size, file.sha256, Protocol.transcodedName(file.name, chain.quality))
         }
@@ -487,6 +505,16 @@ class SyncViewModel : ViewModel() {
     fun warmPings(): Long = sync?.warmPings() ?: 0L
 
     /**
+     * The address the phone names on `AUTH`, for a check that speaks against the recorded session.
+     *
+     * See [PhoneSync.clientIpForChecks]: the recording is a recording of frames, and a frame that names
+     * this machine's address is not the frame the recording has.
+     */
+    internal fun nameClientIpForChecks(address: String) {
+        sync?.clientIpForChecks = address
+    }
+
+    /**
      * The network this phone is on, in the words a chain's binding is typed from.
      *
      * Empty is the honest answer on the Android versions that will not tell an app without a location
@@ -509,7 +537,11 @@ class SyncViewModel : ViewModel() {
         val store = store ?: return
         val wanted = Protocol.normalizePullProfile(quality)
         defaultQuality = wanted
-        store.all().forEach { chain -> store.save(chain.copy(quality = wanted)) }
+        // Written in the opposite order on purpose: `ChainStore.save` puts the chain it writes at the head
+        // of the list, so a pass that walked the cards in order moved each chain to the front as it went and
+        // the whole list came back reversed - a person pressing 128k in Settings had their chain cards
+        // shuffled under them for no reason.
+        store.all().reversed().forEach { chain -> store.save(chain.copy(quality = wanted)) }
         _chains.value = store.all()
         _status.value = "Chains keep " + ChainSync.qualityWords(wanted) + ". Force Sync pulls that " +
             "shape and removes the rest."
@@ -534,6 +566,17 @@ class SyncViewModel : ViewModel() {
      */
     fun setInterval(minutes: Int) {
         armAutoSync(minutes)
+    }
+
+    /**
+     * Put the timers, the connection and the threads away.
+     *
+     * `onCleared` is the lifecycle's own call and is protected, so a check that ends a view-model - which is
+     * what every check in `SyncViewModelTest` has to do, because a view-model holds a thread and a socket -
+     * needs a way in that is not a subclass.
+     */
+    internal fun shutdown() {
+        onCleared()
     }
 
     override fun onCleared() {

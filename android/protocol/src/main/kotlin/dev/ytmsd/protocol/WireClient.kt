@@ -115,18 +115,31 @@ class WireClient(
             // drive hashing a library, a chain being rebuilt - and this is the one case a client keeps its
             // connection for. The desktop client reads a timeout as no answer and carries on; a phone that
             // hung up on a host for being slow would have to pair with it again for no reason.
-            return FrameWrite.empty
+            return noAnswer
         } catch (_: Exception) {
             // A read the socket refuses - an aborted connection, a reset - is the same host that is gone,
             // told a different way.
             close()
-            return FrameWrite.empty
+            return noAnswer
         }
         if (frame == null) {
             close()
-            return FrameWrite.empty
+            return noAnswer
         }
         return frame
+    }
+
+    /**
+     * The answer of a host that answered nothing.
+     *
+     * A frame of nothing at all and a host that has gone away have to be told apart by the client, because
+     * the words a person reads are made from this frame: "the host would not send song.mp3" is something a
+     * host said, and a host that closed the connection said nothing at all - which is the difference
+     * between a person checking the code they typed and checking the PC.
+     */
+    private val noAnswer: JsonObject = buildJsonObject {
+        put("status", Protocol.STATUS_ERROR)
+        put("reason", Protocol.NO_ANSWER_WORDS)
     }
 
     /**
@@ -305,6 +318,7 @@ class WireClient(
             socket.soTimeout = previous
         }
     }
+
 }
 
 /**

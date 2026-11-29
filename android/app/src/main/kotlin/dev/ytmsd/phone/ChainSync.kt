@@ -101,7 +101,20 @@ class ChainSync(private val folder: File, val quality: String = Protocol.PULL_PR
             wire.stopWarm()
             try {
                 val result = wire.pull(file.name, target, quality)
-                if (result.ok) pulled++ else failed += file.name
+                if (result.ok) {
+                    // The name the host answered with is the name this phone files the file under, because
+                    // that is the name it looks for next time it decides whether it already holds this file.
+                    // A host with no ffmpeg answers the full copy to a phone that asked for a small copy; a
+                    // phone that filed those bytes under the small copy's name would read a full copy as the
+                    // small copy it is missing on every sync after that - asking for the same file forever,
+                    // with its storage full of the file it was trying to stop having.
+                    val landed = File(folder, File(result.filename).name)
+                    if (landed.path != target.path) {
+                        if (landed.exists()) landed.delete()
+                        target.renameTo(landed)
+                    }
+                    pulled++
+                } else failed += file.name
             } catch (problem: Exception) {
                 // A take that threw is a file the phone does not have, which is what a failed pull is.
                 // It is named, and the files it is not standing between are left where they are.

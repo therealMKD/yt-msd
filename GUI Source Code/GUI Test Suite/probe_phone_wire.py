@@ -14,6 +14,10 @@ moves is driven here against a real `SyncHostServer` over a real socket.
   PW32 - PW36  a Push, with a code and without one, and the host keeping its own copy of a name it holds
   PW37 - PW39  the recorded session compared with `fixtures/protocol/phone_session.json`, the shapes the
                wire promises, and the fixture folders gone again
+  PW40 - PW49  a pull that names no shape, answered key for key as it was always answered, and the small
+               copies a host with ffmpeg makes for a phone: the 128k and 96k shapes with their own names,
+               sizes, checksums and bytes, the host's conversion cache, the refusals, and what a host with
+               no ffmpeg says
 
 Recipe, and it is the one suite in this folder that is different: this suite does not copy
 `GUI Source Code/yt-msd-gui.pyw` and does not use `harness_seam.py`. A phone speaks to the `yt_msd`
@@ -180,8 +184,10 @@ SERVER = host_mod.SyncHostServer(
     lambda: CHAINS,
     on_client_activity_cb=lambda code, ip, note: HOST_ACTIVITY.append((code, note)),
     on_restore_event_cb=lambda code, ip, event, note: RESTORE_EVENTS.append((code, event, note)),
-    get_config_cb=lambda: dict(HOST_SETTINGS),
-    phone_copy_root=str(PHONE_COPIES))
+    get_config_cb=lambda: dict(HOST_SETTINGS))
+# The window that owns the folders names where its host keeps the small copies it makes. A suite of checks
+# owns its own folder, and says so the way the running program does - on the server, after it is built.
+SERVER.phone_copy_root = str(PHONE_COPIES)
 
 
 class LoopbackHost:
