@@ -191,7 +191,18 @@ class ChainSync(
         var pulled = 0
         val failed = mutableListOf<String>()
         val fullCopies = mutableListOf<String>()
-        plan.pull.forEachIndexed { index, file ->
+        var index = 0
+        while (index < plan.pull.size) {
+            val file = plan.pull[index]
+            if (!wire.isConnected) {
+                // The socket is gone - a Cancel Sync, a PC that hung up, a phone that walked out of range.
+                // The files after this one are not coming over a socket that is not there, and a loop that
+                // asks for them anyway calls every one of them a failure in the time it takes to fail: a
+                // sync that says a hundred files are missing is a sync that is describing the one thing
+                // that happened, badly. They are named, once, and the sync stops.
+                failed += plan.pull.drop(index).map { it.name }
+                break
+            }
             // The host's own name, and nothing added to it. The host's `SENDING` answer names the copy it
             // made (`title-96k-phone.mp3`), which is that copy's name in the host's own phone-copy folder
             // and no name this phone has a use for: the bytes land on the plain name, which is the name
@@ -226,6 +237,7 @@ class ChainSync(
             } finally {
                 if (wire.isConnected) wire.startWarm()
             }
+            index++
         }
         var deleted = 0
         if (failed.isEmpty()) {

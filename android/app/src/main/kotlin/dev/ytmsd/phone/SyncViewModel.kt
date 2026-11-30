@@ -33,11 +33,27 @@ import kotlinx.coroutines.flow.asStateFlow
  * folder and a suffix on a copy is a second name for a recording the person can already see on the PC.
  * It is computed from [ChainSync.phoneName] rather than remembered, because the name is a rule, and a row
  * that remembered a name would be a row that could be out of date with it.
+ *
+ * [heldBytes] is what this phone is holding for the host's file at the moment the row was built: the
+ * phone's own bytes, and `0` when the phone is not holding it at all. It is in the row, and not read by
+ * the window off the disk at paint time, because a row is the list's state: a sync that got three files
+ * down has three rows with bytes in them, and the list that says so is the list the window paints. A
+ * window that read the disk while painting was a window that painted what it last felt like - a list that
+ * fills up row by row needed the row to carry the fact.
  */
-data class Track(val name: String, val size: Long, val sha256: String, val local: String) {
+data class Track(
+    val name: String,
+    val size: Long,
+    val sha256: String,
+    val local: String,
+    val heldBytes: Long = 0L,
+) {
 
     /** Is this track's copy on this phone right now? */
     fun isOnPhone(folder: File): Boolean = File(folder, local).isFile
+
+    /** Is the copy on this phone, as the row that was built from the phone's folder knows it? */
+    val isOnPhone: Boolean get() = heldBytes > 0L
 }
 
 /** A chain a scan answered, as the Add Chain page lists it. */
@@ -157,7 +173,7 @@ class SyncViewModel : ViewModel() {
     private fun localRows(chain: PhoneChain): List<Track> {
         val phone = sync ?: return emptyList()
         return phone.localFiles(chain).map { file ->
-            Track(file.name, file.length(), "", file.name)
+            Track(file.name, file.length(), "", file.name, file.length())
         }
     }
 
@@ -225,8 +241,11 @@ class SyncViewModel : ViewModel() {
         if (host.isEmpty()) return localRows(chain)
         val wanted = host.map { ChainSync.phoneName(it.name) }
         val named = (host.map { it.name } + wanted).toSet()
+        val folder = folderFor(chain)
         val rows = host.mapIndexed { position, file ->
-            Track(file.name, file.size, file.sha256, wanted[position])
+            val local = wanted[position]
+            val held = File(folder, local)
+            Track(file.name, file.size, file.sha256, local, if (held.isFile) held.length() else 0L)
         }
         val extras = localRows(chain).filter { it.name !in named }.sortedBy { it.name }
         return rows + extras
@@ -389,7 +408,12 @@ class SyncViewModel : ViewModel() {
             try {
                 val outcome = phone.syncChain(
                     chain,
-                    onProgress = { message -> _status.value = message },
+                    // A progress line is the sync's voice. Once a cancel has answered, the sync has no
+                    // voice: "Downloading [8/8]" said over a "Sync canceled" is a screen that says the
+                    // press did not work, to a person who watched the press happen.
+                    onProgress = { message ->
+                        if (pass == syncPass.get()) _status.value = message
+                    },
                     // Every file a sync keeps lands on the file page the moment it lands, because the file
                     // page is a list of the files on the phone and a person watching a sync of a hundred
                     // files is a person watching a list. The host's list of this sync is read by now, so
@@ -424,6 +448,11 @@ class SyncViewModel : ViewModel() {
                 if (pass == syncPass.get()) {
                     _status.value = outcome.words + " - " + title + " (" + chain.address + ")" +
                         if (outcome.ok) "" else "  Nothing was deleted."
+                } else {
+                    // The sync ran to an answer after the press, on a socket the press closed. Its words
+                    // do not go on the screen; they go in the log, where the number of files it got down
+                    // before the socket went is the thing worth knowing about a canceled sync.
+                    Log.i("yt-msd", "sync ${synced.key}: canceled mid-pull, pulled=" + outcome.pulled)
                 }
                 Log.i("yt-msd", "sync ${synced.key}: ok=" + outcome.ok + " pulled=" + outcome.pulled +
                     " deleted=" + outcome.deleted + " failed=" + outcome.failed.size)

@@ -32,6 +32,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -1202,17 +1203,18 @@ class MainActivity : ComponentActivity() {
         playbar.paintShuffle(queue.shuffled)
 
         val chain = model.playingChain.value
-        val folder = chain?.let { model.folderFor(it) }
+        // The row carries what the phone is holding; the window says what the row says. Painting a row by
+        // reading the disk at paint time is a paint that cannot be told about a file that just landed -
+        // a list is a value, a value that has not changed is not sent again, and a window that reads the
+        // disk on paint is a window that paints when it feels like it.
         val rows = tracks.map { track ->
-            val held = folder?.let { File(it, track.local) }
-            if (held != null && held.isFile) {
-                val bytes = held.length()
+            if (track.isOnPhone) {
                 val full = FileSize.isFullCopyOf(
-                    askedAsSmallCopy = chain.quality.isNotEmpty() && track.sha256.isNotEmpty(),
-                    heldBytes = bytes,
+                    askedAsSmallCopy = chain != null && chain.quality.isNotEmpty() && track.sha256.isNotEmpty(),
+                    heldBytes = track.heldBytes,
                     hostBytes = track.size,
                 )
-                track.name + "  (" + FileSize.words(bytes) + " on the phone" +
+                track.name + "  (" + FileSize.words(track.heldBytes) + " on the phone" +
                     if (full) ", the host's full copy" else "" + ")"
             } else {
                 track.name + "  - not on the phone  (" + FileSize.words(track.size) + " on the host)"
@@ -1220,6 +1222,8 @@ class MainActivity : ComponentActivity() {
         }
         trackAdapter.clear()
         rows.forEach { trackAdapter.add(it) }
+        Log.i("yt-msd", "rows " + rows.size + " for " + (chain?.name ?: "no chain") + ": " +
+            rows.joinToString(", ") { it.substringBefore("  ") })
         // The row the session is standing on is the row the list shows checked, and not the row the list
         // last showed checked: a tab switch moves the rows under the check.
         trackList.clearChoices()

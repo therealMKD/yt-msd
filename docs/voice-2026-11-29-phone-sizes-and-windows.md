@@ -114,3 +114,64 @@ that is answered with the host's file keeps *nothing* (`landed.isEmpty()`, `pull
 Settings page and **are** on the chain's card, and a new check presses a shape on one of two cards and
 asserts the other chain keeps its own shape.
 
+## A row carries the bytes the phone is holding
+
+`Track` has `heldBytes`, and the player's list paints from it. The window used to read the disk while it
+painted a row — "is `files/…/title.mp3` there, and how big" — and a list is not a disk, it is a value: a
+list of rows whose names and sizes have not changed is the *same value*, and a StateFlow does not send a
+value that has not changed. A sync that got eight files down changed nothing about the host's list, so the
+list was never sent again, so a window that painted from the disk painted eight files' worth of "not on the
+phone" over a phone that had them. A row that carries the bytes the phone was holding when the row was
+built is a row that *changes* when a file lands, which is the only way a list fills up row by row.
+`ChainSync.run`'s `onLanded` publishes the rows on every file, and the row's `heldBytes` is the phone's own
+number — `FileSize.words(heldBytes) + " on the phone"`, and `FileSize.isFullCopyOf` gets the host's number
+from `track.size`.
+
+## A sync whose socket is gone stops where it stands
+
+`ChainSync.run` checks `wire.isConnected` before each pull. A socket that is not there answers every ask
+with a throw, and a loop that walks the remaining hundred files asking for them calls every one a failure
+in the time it takes to fail — a sync that reports a hundred missing files is a sync describing one Cancel
+press badly. The files past the dead socket are named once (`failed += the rest`) and the sync stops;
+`ChainSyncTest`'s `a sync whose socket is gone stops where it stands, and names the files it stopped
+without` asserts the host was asked for **one** file, the landed folder is the one file, and the two it
+stopped without are named.
+
+A canceled sync also loses its voice: `syncChain`'s `onProgress` writes the status line only while its pass
+number is the current one, so `Downloading [8/8]` cannot be said over a `Sync canceled.` A mid-pull cancel
+that came to an answer (files pulled, socket closed) keeps its numbers in the log —
+`sync <chain>: canceled mid-pull, pulled=n` — and off the screen.
+
+## The phone, on an emulator, against a host on this desk
+
+`tmp/run_phone_host.py` hosts `tmp/host-run/library` on `127.0.0.1:63351` with chain code `9142`, making the
+small copies with the same `transcode.py` the desktop uses; the emulator reaches it as `10.0.2.2:63351`.
+`tmp/avd.ps1` drives the app on `emulator-5554` (`dump` / `tap` / `type` / `clearbox` / `shot` / `files` /
+`log`), which is how the presses below were pressed and the screens below were read.
+
+- A chain added at **96k copies** pulled the host's four recordings as `song one.mp3` (144,866 bytes),
+  `song two.mp3` (108,817), `song three.mp3` (84,680), `song four.mp3` (60,857) — 30 % of the hosted
+  482,786 / 362,622 / 282,165 / 202,753, under the host's own names, with no `-96k-phone` on any of them.
+  The host's own phone-copy folder keeps its own names (`song one-96k-1796002466-482786.mp3`), byte for byte
+  the same files.
+- Cancel Sync pressed at `Downloading [3/8] long take 12.mp3`: the host sent two files more and then the
+  connection closed (`[done] 127.0.0.1 after 15.9s`); the phone's folder ended with the six plain names it
+  had got down, with no part-file and no `.tmp_sync` left; the card kept `6 file(s) on the phone` and its
+  old `Last Synced`; the status line read `Sync canceled.` and stayed that way. The log says
+  `ok=false pulled=2 … failed=6` for that sync — the files it stopped without, named once.
+- A sync of eight new files, watched on the chain's own tab: `long take 45.mp3 - not on the phone
+  (1.6 MB on the host)` and `long take 46.mp3 - not on the phone (1.6 MB on the host)` at
+  `Downloading [7/8] long take 45.mp3`, and both `(480 KB on the phone)` six seconds later.
+- The card's own shape presses are the chain's: the card went `128k copies + Mirror` →
+  `96k copies + Mirror`, and only that chain's record moved.
+- The player's tabs are the chains plus `YouTube search`; no `Take` button is anywhere on any page.
+- The host made every one of those copies with **no window on the host's screen** (`-nostdin` on the
+  calls, `CREATE_NO_WINDOW` in `transcode.run_transcode`).
+
+`:app:testDebugUnitTest` on the build those screens came off is **95 tests, 0 failures** —
+`ChainSyncTest` 13, `SyncViewModelTest` 21, `SyncPageTest` 16, `PlayQueueTest` 16, `PlaybarTest` 12,
+`PlayerTabsTest` 6, `RowTapsTest` 6, `PhonePlayerTest` 5 — and `:protocol:test` is **17 tests, 0
+failures**. `ChainSyncTest`'s new check is the dead socket one; `SyncViewModelTest`'s live-list check
+now reads the rows themselves (`isOnPhone`, `heldBytes`) and not the disk under them, which is the
+difference between a check on a list and a check on a folder.
+

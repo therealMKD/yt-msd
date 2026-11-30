@@ -314,4 +314,27 @@ class ChainSyncTest {
         assertEquals("a name that is not a shape is kept as a shape the wire has: 192k",
             Protocol.PULL_PROFILE_RAW, Protocol.normalizePullProfile("192k"))
     }
+
+    @Test
+    fun `a sync whose socket is gone stops where it stands, and names the files it stopped without`() {
+        val scene = Transcoding("socket-gone", mapOf("a.mp3" to 2_000, "b.mp3" to 2_000, "c.mp3" to 2_000))
+        val outcome = ChainSync(scene.folder, Protocol.PULL_PROFILE_96K, Protocol.PULL_PROFILE_96K).run(
+            scene.phone,
+            scene.files,
+            // The first file is down, and the person presses Cancel Sync. Cancel stops a sync by hanging up
+            // the socket the sync is reading, so the phone is out of a connection with two files to go.
+            onLanded = { scene.phone.close() },
+        )
+        assertEquals("the phone kept pulling from a socket that was closed: " +
+            scene.host.asked.joinToString(", ") { FrameRead.text(it, "filename") },
+            1, scene.host.asked.size)
+        assertEquals("the file that was down before the socket went is not the file the phone is holding",
+            listOf("a.mp3"), scene.landed())
+        assertEquals("the files a stopped sync did not pull are not named:",
+            listOf("b.mp3", "c.mp3"), outcome.failed.sorted())
+        assertEquals("a sync whose socket went away counted itself as pulling the files it never asked for",
+            1, outcome.pulled)
+        assertFalse("a sync whose socket went away says the chain is in sync", outcome.fullyInSync)
+        scene.close()
+    }
 }

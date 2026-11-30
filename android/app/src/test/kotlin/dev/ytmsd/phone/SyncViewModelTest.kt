@@ -759,11 +759,18 @@ class SyncViewModelTest {
             // Take the files back off the phone, so the next sync has files to land, and read the file page
             // while it runs - the way a person watching a sync of a hundred files reads a list filling up.
             names.forEach { File(folder, it).delete() }
+            // The rows a person is looking at are the rows the last sync painted, and they carry the bytes
+            // the phone was holding when they were painted. Take the files out from under them and repaint,
+            // so the list the sync has to fill up starts as the host's list with nothing on the phone.
+            scene.model.selectTab(chain.key)
+            assertTrue("the rows did not start as a list of files the phone is not holding: " +
+                scene.model.tracks.value.map { it.local to it.heldBytes },
+                scene.model.tracks.value.all { !it.isOnPhone })
             scene.model.forceSync(chain)
             val until = System.currentTimeMillis() + 25_000
             while (System.currentTimeMillis() < until) {
                 val rows = scene.model.tracks.value.map { row ->
-                    row.name + if (row.isOnPhone(folder)) "=on" else "=off"
+                    row.name + if (row.isOnPhone) "=on" else "=off"
                 }
                 if (seen.lastOrNull() != rows) seen += rows
                 if (rows.count { it.endsWith("=on") } == names.size) break
@@ -779,6 +786,15 @@ class SyncViewModelTest {
             assertTrue("a row names a file the phone is not holding under the host's own name: " +
                 scene.model.tracks.value.map { it.local },
                 scene.model.tracks.value.map { it.local }.sorted() == names.sorted())
+            val rows = scene.model.tracks.value
+            assertTrue("a row says it is on the phone without carrying the bytes it is on the phone as: " +
+                rows.map { it.local to it.heldBytes },
+                rows.filter { it.isOnPhone }.all { row ->
+                    row.heldBytes > 0L && File(folder, row.local).length() == row.heldBytes
+                })
+            assertTrue("a row says it is not on the phone and carries bytes: " +
+                rows.map { it.local to it.heldBytes },
+                rows.filter { !it.isOnPhone }.all { it.heldBytes == 0L })
             assertEquals("the chain's folder is not the host's folder, name for name",
                 names.sorted(), scene.model.filesForChain(chain).map { it.name }.sorted())
         } finally {
