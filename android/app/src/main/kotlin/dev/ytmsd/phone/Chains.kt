@@ -116,7 +116,19 @@ data class PhoneChain(
     }
 
     private companion object {
-        val FolderNameChars = Regex("[^A-Za-z0-9._ -]")
+        /**
+         * The characters a chain's folder name is built from: letters and numbers of any script, the dot,
+         * the space and the dash a person types in a name. Everything else - a slash, a colon, a quote,
+         * an emoji, a fullwidth question mark - becomes an underscore, because a chain's files land in a
+         * folder and a name a filesystem refuses is a chain with nowhere to land.
+         *
+         * Letters, and not `A-Za-z`. A chain is named for the folder a person named, and the names in a
+         * music library are the names the recordings carry. Measured on this desk's library - `ADÉLA`,
+         * `Dawid Podsiadło`, `Grimes - 4ÆM`, `IVE - 섬찟` - a rule that read only the ASCII letters filed
+         * a person's chains as `AD_LA`, `Dawid Podsiad_o`, `Grimes - 4_M` and `IVE - __`: the card said
+         * one name and the disk held another.
+         */
+        val FolderNameChars = Regex("[^\\p{L}\\p{N}._ -]")
     }
 }
 

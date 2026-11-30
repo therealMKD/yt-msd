@@ -24,7 +24,46 @@ python "GUI Test Suite\probe_local_pane.py"    # 16 local-folder-pane checks: ho
 python "GUI Test Suite\check_glyphs.py"        # 14 icon-caption checks. Paints into bitmaps, never shows a window, writes captions.png.
 python "GUI Test Suite\probe_tuning_seam.py"   # 14 checks that the settings seam carries across module boundaries.
 python "GUI Test Suite\measure_changeover.py"  # optional dev tool: where the time at a real track change goes. Touches the network.
+python "GUI Test Suite\run_suite.py"            # all ten at once, in one command - the gate in a minute, not in seven; see 'Running it at once'.
+
 ```
+
+## Running it at once
+
+`run_suite.py` is the gate in one command: it starts all ten scripts at once, one per core, waits for each
+to finish, and prints one line per script - its check count, its seconds, its answer - and the total. It is
+a runner and not a twelfth suite: it imports nothing of the program, runs each script exactly the way the
+list above runs it (`python "GUI Test Suite\<script>"` from `GUI Source Code`), and the line per check still
+comes from the script itself, in `copy/logs/<script>.log`, with a failing script's last lines printed beside
+its summary line here.
+
+Running them at once is safe because they touch nothing each other touches: each copies the entry point to a
+module of its own name (`yt_msd_under_test.py`, `yt_msd_sync_under_test.py`, ...), each keeps its fixtures in
+a folder of its own (`copy/sync_fixture/`, `copy/windows_fixture/`, ...), the sockets are loopback on port 0,
+`winreg` is a `partial_module` stand-in, the single-instance local pipe belongs to `probe_shell.py` alone,
+and `check_glyphs.py` writes `captions.png` and nothing else. No two of them can see each other, so the gate
+takes as long as its slowest script rather than as long as all ten: measured 2026-11-30 on 32 threads, 61
+script-seconds of work landed in 37 wall seconds - 1465 checks, exit 0.
+
+Three of them do reach for the same thing, and they are kept apart by a lock between them: `probe_sync.py`,
+`probe_phone_wire.py` and `probe_windows.py` all bind loopback sockets in the sync range 63350-63370, and
+`WN-J7` asks the program which port it found free - a question about the whole machine, answered by which of
+the three is holding what at that moment. Those three never run at the same moment as each other; the other
+seven run beside them. A script that fails while the other nine are on the machine is run a second time with
+all of them finished, and its line says how many runs it took: a check that passes alone was broken by the
+load, and a check that fails alone failed.
+
+`--only probe_sync.py probe_windows.py` (short names work too: `--only sync windows`) runs a piece of the
+gate, `--jobs 4` leaves cores for the rest of the machine, `--serial` runs the ten one after the other in the
+order this file lists them - the way to measure what running at once saved - and `--machine` prints
+`GATE <script> exit=<code> checks=<n>` per script plus a `GATE TOTAL CHECKS = <n>  NONZERO EXITS = <n>`
+line, which is the shape `build_dir_cython\run_gate.ps1` writes to `gate-protocol.log`. It exits 0 only when
+every script ran and every check passed, so it is safe to chain. It is what the three wrappers that used to
+loop over the ten scripts now call: `run_gate.ps1`, `android_desktop_suite.ps1 -Task gate`, and the harness's
+`desktop` command (`android\harness\src\main\kotlin\dev\ytmsd\harness\Main.kt`), whose 2 s settle between
+probes - the gap `probe_sync.py`'s `SY-P14` needed while the socket the probe before it was tearing down -
+went away with the serial loop, because nothing runs before a probe any more.
+
 
 Every regression script prints one line per check and a final `N / N checks passed`, and exits 1 when
 anything fails, so they are safe to chain. Those ten are the gate - 1454 checks, measured on 26 Nov 2026 -

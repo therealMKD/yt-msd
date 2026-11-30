@@ -41,11 +41,20 @@ class TrackRowAdapter(
     private val rowPaddingPx: Int,
 ) : ArrayAdapter<TrackRow>(context, android.R.layout.simple_list_item_activated_1, ArrayList()) {
 
-    /** The background a picked row wears, read out of the theme the window is standing in. */
-    private val pickedRowBackground: android.graphics.drawable.Drawable? = runCatching {
+    /**
+     * The background a picked row wears, read out of the theme the window is standing in.
+     *
+     * Stored as the `ConstantState` — the immutable template behind the drawable — and not as the drawable
+     * itself, because a `Drawable` is stateful: its state (activated, checked, pressed, …) is a field on the
+     * instance. Every row built from the same instance shares that field, so a `ListView` that activates one
+     * row changes the state of every row that shares it, and the window shows half its list as checked —
+     * exactly the "randomly highlighting a bunch of tracks" the list was showing. Each row is given its own
+     * drawable from the same template, so activating one row touches only that row.
+     */
+    private val pickedRowBackgroundState: android.graphics.drawable.Drawable.ConstantState? = runCatching {
         val taken = context.theme.obtainStyledAttributes(intArrayOf(android.R.attr.activatedBackgroundIndicator))
         try {
-            taken.getDrawable(0)
+            taken.getDrawable(0)?.constantState
         } finally {
             taken.recycle()
         }
@@ -56,7 +65,7 @@ class TrackRowAdapter(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(sidePaddingPx, rowPaddingPx, sidePaddingPx, rowPaddingPx)
-            background = pickedRowBackground
+            background = pickedRowBackgroundState?.newDrawable(context.resources)?.mutate()
             val label = TextView(context).apply {
                 id = LABEL_ID
                 textSize = labelSizeSp

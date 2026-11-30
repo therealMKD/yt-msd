@@ -309,7 +309,7 @@ class MainActivity : ComponentActivity() {
             labelSizeSp = 14f,
             durationSizeSp = 12f,
             sidePaddingPx = dp(4),
-            rowPaddingPx = dp(12),
+            rowPaddingPx = dp(14),
         )
         trackList.adapter = trackAdapter
         // One tap stands on the row; two taps on it take the file and play it, which is a press a thumb
@@ -1128,7 +1128,7 @@ class MainActivity : ComponentActivity() {
                 val row = super.getView(position, convertView, parent) as TextView
                 row.apply {
                     textSize = 14f
-                    setPadding(dp(4), dp(12), dp(4), dp(12))
+                    setPadding(dp(4), dp(14), dp(4), dp(14))
                     maxLines = 2
                 }
                 return row

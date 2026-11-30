@@ -32,7 +32,7 @@ private val commands = listOf(
     "avd" to "build this project's Android AVD",
     "wire" to "the protocol wire tests - :protocol, and the app's checks over it",
     "sync" to "the handshake test against the scripted host",
-    "desktop [probe.py]" to "the desktop gate fixtures; name a probe to run that one alone",
+    "desktop [probe.py]" to "the whole desktop gate, ten probes at once; name probes to run those alone",
     "check" to "every Android unit test",
     "emulator [stop|status]" to "start the emulator, put it down, report it",
     "phone-scratch" to "launch the phone app on the device for a scratch probe",
@@ -268,13 +268,22 @@ private fun batch(tool: String, vararg arguments: String): List<String> = listOf
 
 
 /**
- * The desktop gate: the ten probes the desktop suite is made of, run the way the suite README runs them -
- * `python "GUI Test Suite/<probe>"` from `GUI Source Code`, one line per check and a final
- * `N / N checks passed`, exit 1 when anything failed.
+ * The desktop gate: the ten probes the desktop suite is made of, run by the runner the suite owns -
+ * `python "GUI Test Suite/run_suite.py"` from `GUI Source Code`, which starts all ten at once and prints
+ * one `GATE <probe> exit=<code> checks=<n>` line per probe and a `GATE TOTAL CHECKS = ...` line at the end.
  *
  * The probes are the gate the phone protocol is derived from, so a harness that runs the phone's checks and
  * not them has proved the copy and not the original. `desktop probe_sync.py` runs one probe: the whole gate
- * is 1454 checks and several minutes, and a change in one module has one probe that owns it.
+ * is 1454 checks, and a change in one module has one probe that owns it.
+ *
+ * BUILD PERFORMANCE: one probe per process, ten processes at once. They touch nothing each other touches -
+ * each copies the entry point to a module of its own name (`yt_msd_under_test.py`,
+ * `yt_msd_sync_under_test.py`, ...), keeps its fixtures in a folder of its own (`copy/sync_fixture/`, ...),
+ * binds loopback sockets on port 0 and stands the registry in with a mock - so the gate takes as long as its
+ * slowest probe (measured 2026-11-30: `probe_sync.py` at 28 s) instead of as long as all ten, which is the
+ * several minutes this command used to take. The 2 s settle this function used to sleep between probes - the
+ * gap `probe_sync.py`'s `SY-P14` needed while the socket the previous probe opened was being torn down - is
+ * gone with the serial loop: nothing is torn down by a probe that ran before, because nothing runs before.
  */
 private val gateProbes = listOf(
     "probe_playback.py",
@@ -292,7 +301,7 @@ private val gateProbes = listOf(
 private fun desktop(args: Array<String>) {
     val label = "desktop gate"
     val suite = suiteDir()
-    if (!File(suite, "GUI Test Suite/probe_sync.py").exists()) {
+    if (!File(suite, "GUI Test Suite/run_suite.py").exists()) {
         println("not a yt-msd desktop source root: $suite")
         println("RESULT: fail - $label")
         return
@@ -311,38 +320,31 @@ private fun desktop(args: Array<String>) {
         println("RESULT: fail - $label")
         return
     }
-    val chosen = named.ifEmpty { gateProbes }
-    println("$label - ${chosen.size} probe(s), python ${versionLine(python, "--version")}")
-    var checks = 0
-    chosen.forEachIndexed { index, probe ->
-        // The settle is the gap the ground-truth script gets free from writing every check line to a console.
-        // Run straight off the previous probe's process exit, `probe_sync.py` fails its rebuild check `SY-P14`
-        // on this machine - the host socket the check opens is still being torn down by the probe before it -
-        // and a gate that fails a check the suite does not fail is a gate that lies. Measured 2026-11-28:
-        // `probe_sync.py` alone through this command is 257 / 257, and with this settle the whole gate is 1454.
-        if (index > 0) Thread.sleep(2000)
-        val out = runAndCapture(listOf(python, "GUI Test Suite/$probe"), suite, 25L)
-        if (out == null) {
-            println("  $probe - the python run could not start")
-            println("RESULT: fail - $label")
-            return
-        }
-        val passed = checksPassed(out.first)
-        checks += passed
-        if (out.second != 0) {
-            println("  $probe - exit ${out.second}")
-            out.first.lineSequence().filter { it.isNotBlank() }.toList().takeLast(12).forEach { println("  $it") }
-            println("RESULT: fail - $label")
-            return
-        }
-        println("  $probe - $passed checks")
-    }
-    if (checks == 0) {
-        println("$label reported no checks at all")
+    // One run of the runner, the whole gate with it and the named probes alone with it; `--machine` for the
+    // lines this prints, so a gate that started ten processes reports each one the way the serial loop did.
+    val command = mutableListOf(python, "GUI Test Suite/run_suite.py", "--machine")
+    if (named.isNotEmpty()) command.addAll(listOf("--only") + named)
+    println("$label - ${(named.ifEmpty { gateProbes }).size} probe(s) at once, " +
+        "python ${versionLine(python, "--version")}")
+    // The whole gate on one machine doing other things: the runner caps each probe at 20 minutes, and this
+    // waits over that, because a harness that gives up at 25 minutes on a 20-minute cap reports a timeout
+    // as a gate that passed nothing.
+    val out = runAndCapture(command, suite, 25L)
+    if (out == null) {
+        println("  the python run could not start")
         println("RESULT: fail - $label")
         return
     }
-    println("$label passed - ${chosen.size} probe(s), $checks checks")
+    out.first.lineSequence().filter { it.isNotBlank() }.forEach { println("  $it") }
+    // The runner's own total, and the probe counts summed by hand when a run ended before it printed one.
+    val checks = Regex("""GATE TOTAL CHECKS = (\d+)""").find(out.first)?.groupValues?.get(1)?.toIntOrNull()
+        ?: checksPassed(out.first)
+    if (out.second != 0 || checks == 0) {
+        println("$label failed - exit ${out.second}, $checks checks")
+        println("RESULT: fail - $label")
+        return
+    }
+    println("$label passed - ${(named.ifEmpty { gateProbes }).size} probe(s), $checks checks")
     println("RESULT: pass - $label")
 }
 

@@ -75,6 +75,8 @@ Every invocation point must set `GRADLE_USER_HOME` to
 | Cold full build (`:app:assembleDebug`) | ~7 min | ~60-90 s |
 | Incremental (1 file changed) | ~6 min | ~15-25 s |
 | `:protocol:test` only | ~4 min | ~10-15 s |
+| Desktop gate (the 10 python probes, 1465 checks) | ~7 min | ~40 s (see the gate section below) |
+
 | `gradlew help` (sync only) | ~30 s | ~5-10 s |
 
 ## The one rule that must not be broken
@@ -82,3 +84,34 @@ Every invocation point must set `GRADLE_USER_HOME` to
 **Never put build output back under the OneDrive tree.** If a `build/` folder
 appears inside `android/app/` or `android/protocol/`, a `layout.buildDirectory`
 redirect has been removed and builds will slow to 7 minutes again.
+
+## The desktop gate: ten python probes, run at once (2026-11-30)
+
+The gate is ten python scripts and 1465 checks in `GUI Source Code/GUI Test Suite`, and it is the slow
+thing a desktop wave pays for. Three places ran it, all ten scripts in a serial loop:
+`build_dir_cython/run_gate.ps1` (which writes `gate-protocol.log`),
+`build_dir_cython/android_desktop_suite.ps1 -Task gate` (the VS Code default test task), and this
+project's own harness, `android/harness/.../Main.kt`'s `desktop` command - which also slept 2 s between
+probes, because `probe_sync.py`'s `SY-P14` fails when it opens its host socket onto the teardown of the
+probe before it. Measured 2026-11-30: `playback` 18.7 s, `sync` 27.6 s, `windows` 4.9 s, the other seven
+under 2 s each - 61 script-seconds of work, which on a OneDrive tree with AV scanning and one core per
+script is the seven minutes.
+
+**The fix:** `GUI Source Code/GUI Test Suite/run_suite.py` starts all ten at once and prints one line per
+script, the counts, the seconds, the answer, and the total. The probes touch nothing each other touches -
+each copies the entry point to a module of its own name, keeps its fixtures in a folder of its own, binds
+loopback sockets on port 0, and stands `winreg` in with a mock - so they cannot interfere, except for
+`sync`, `phone_wire` and `windows`, which all bind loopback sockets in the 63350-63370 sync range and are
+given a lock between themselves. A script that fails with the other nine on the machine is run again with
+all of them finished, which is the run that separates a check the load broke from a check that is broken.
+
+| Scenario | Before | After (measured 2026-11-30) |
+|----------|--------|---------------------------|
+| `run_suite.py` (whole gate, 1465 checks) | ~7 min serial | 37 s wall (61 script-seconds) |
+| `gradlew :harness:run --args=desktop` | ~7 min + 20 s of settle sleeps | 57 s wall, gate included |
+| `run_gate.ps1` (writes `gate-protocol.log`) | ~7 min | 29 s, same log lines |
+
+Nothing about the checks changed: same scripts, same order of checks, same exit codes, same
+`GATE <script> exit=<code> checks=<n>` log lines. `-P`/`--only` naming runs one probe alone; `--jobs 4`
+leaves cores for the rest of the machine; `--serial` runs the ten the old way, which is how the numbers
+above were compared. Documented in `GUI Test Suite/Test Suite README.md`, section 'Running it at once'.

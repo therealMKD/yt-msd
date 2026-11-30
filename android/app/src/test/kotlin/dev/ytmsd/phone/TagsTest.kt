@@ -1,0 +1,191 @@
+// Open Source Software under the Apache License, Version 2.0
+// Part of the yt-msd phone client (dev.ytmsd.phone).
+//
+// What a file's own tag says, read from its bytes. The phone's row takes its words from the tags, and the
+// framework reads an MP3's ID3v2 text in Latin-1 whatever the tag declares - `ADÉLA` written in UTF-8 comes
+// back `ADÃ‰LA` on the phone measured 2026-11-30. So the words are read here, with the encoding each frame
+// names, and these checks build the tag bytes by hand: no fixture file in the tree, and every shape of tag an
+// MP3 arrives with is spelled out in bytes a person can read.
+package dev.ytmsd.phone
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import org.junit.Test
+
+class TagsTest {
+
+    @JvmField
+    @Rule
+    val files = TemporaryFolder()
+
+    /** Four bytes carrying a number in their seven low bits each, the way a tag block counts itself. */
+    private fun synchsafe(n: Int): ByteArray = byteArrayOf(
+        ((n shr 21) and 0x7F).toByte(),
+        ((n shr 14) and 0x7F).toByte(),
+        ((n shr 7) and 0x7F).toByte(),
+        (n and 0x7F).toByte(),
+    )
+
+    /** Four ordinary big-endian bytes, the way a frame in a v2.3 tag counts itself. */
+    private fun plain(n: Int): ByteArray = byteArrayOf(
+        (n shr 24).toByte(), (n shr 16).toByte(), (n shr 8).toByte(), n.toByte(),
+    )
+
+    /** A v2.3 or v2.4 tag: the ten-byte header, then each frame with its two flag bytes. */
+    private fun tag(
+        version: Int,
+        frames: List<Triple<String, ByteArray, Int>>,
+        unsync: Boolean = false,
+        flags: Int = 0,
+    ): ByteArray {
+        val body = ByteArrayOutputStream()
+        for ((id, data, frameFlags) in frames) {
+            body.write(id.toByteArray())
+            body.write(if (version == 4) synchsafe(data.size) else plain(data.size))
+            body.write(byteArrayOf((frameFlags shr 8).toByte(), (frameFlags and 0xFF).toByte()))
+            body.write(data)
+        }
+        val bytes = body.toByteArray()
+        val head = byteArrayOf(
+            'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), version.toByte(), 0,
+            ((if (unsync) 0x80 else 0) or flags).toByte(),
+        )
+        return head + synchsafe(bytes.size) + bytes
+    }
+
+    /** A v2.2 tag: a ten-byte header carrying its size in one byte, three-letter frame ids, no flags. */
+    private fun tag22(frames: List<Pair<String, ByteArray>>): ByteArray {
+        val body = ByteArrayOutputStream()
+        for ((id, data) in frames) {
+            body.write(id.toByteArray())
+            body.write(byteArrayOf((data.size shr 16).toByte(), (data.size shr 8).toByte(), data.size.toByte()))
+            body.write(data)
+        }
+        val bytes = body.toByteArray()
+        val head = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 2, 0, 0, bytes.size.toByte())
+        return head + ByteArray(3) + bytes
+    }
+
+    private fun utf8(text: String): ByteArray = byteArrayOf(3) + text.toByteArray() + 0
+
+    private fun latin1(text: String): ByteArray =
+        byteArrayOf(0) + text.toByteArray(Charsets.ISO_8859_1) + 0
+
+    private fun utf16(text: String): ByteArray =
+        byteArrayOf(1, 0xFF.toByte(), 0xFE.toByte()) + text.toByteArray(Charsets.UTF_16LE) + byteArrayOf(0, 0)
+
+    private fun fileOf(name: String, bytes: ByteArray): File =
+        File(files.newFolder(), name).apply { writeBytes(bytes) }
+
+    @Test
+    fun `a v24 tag's UTF-8 words are read as the letters they mean`() {
+        // The phone's own copy of `ADÉLA - Ain't In LA.mp3` carries this artist frame: 03 41 44 C3 89 4C 41 00.
+        val artist = byteArrayOf(3, 0x41, 0x44, 0xC3.toByte(), 0x89.toByte(), 0x4C, 0x41, 0)
+        val file = fileOf(
+            "tagged.mp3",
+            tag(4, listOf(Triple("TPE1", artist, 0), Triple("TIT2", utf8("Ain't In LA"), 0))),
+        )
+        val tags = id3TextTags(file)!!
+        assertEquals("ADÉLA", tags.artist)
+        assertEquals("Ain't In LA", tags.title)
+        // The trap these bytes fall into - the framework's Latin-1 answer, printed on the phone as `ADÃ‰LA`.
+        assertEquals("ADÃLA", String(artist, 1, 6, Charsets.ISO_8859_1))
+    }
+
+    @Test
+    fun `a v23 tag's UTF-16 words are read with the byte-order mark`() {
+        val file = fileOf(
+            "tagged.mp3",
+            tag(3, listOf(Triple("TPE1", utf16("ADÉLA"), 0), Triple("TIT2", utf16("Ain't In LA"), 0))),
+        )
+        val tags = id3TextTags(file)!!
+        assertEquals("ADÉLA", tags.artist)
+        assertEquals("Ain't In LA", tags.title)
+    }
+
+    @Test
+    fun `a Latin-1 tag is read as Latin-1`() {
+        val file = fileOf(
+            "tagged.mp3",
+            tag(3, listOf(Triple("TPE1", latin1("ADÉLA"), 0), Triple("TIT2", latin1("Marijuana"), 0))),
+        )
+        val tags = id3TextTags(file)!!
+        assertEquals("ADÉLA", tags.artist)
+        assertEquals("Marijuana", tags.title)
+    }
+
+    @Test
+    fun `a v22 tag with three-letter frame ids is read`() {
+        val file = fileOf("tagged.mp3", tag22(listOf("TP1" to latin1("ADÉLA"), "TT2" to utf16("MałGoś"))))
+        val tags = id3TextTags(file)!!
+        assertEquals("ADÉLA", tags.artist)
+        assertEquals("MałGoś", tags.title)
+    }
+
+    @Test
+    fun `a v24 frame carrying a data length indicator is read past it`() {
+        // The frame flag promises four bytes counting the words before them.
+        val data = synchsafe(utf8("ADÉLA").size) + utf8("ADÉLA")
+        val file = fileOf("tagged.mp3", tag(4, listOf(Triple("TPE1", data, 0x1000))))
+        assertEquals("ADÉLA", id3TextTags(file)!!.artist)
+    }
+
+    @Test
+    fun `an unsynchronised tag is read with its filler taken out`() {
+        // `aÿb` in Latin-1 is 61 FF 62; unsynchronisation writes a 00 after the FF.
+        val filled = byteArrayOf(0, 0x61, 0xFF.toByte(), 0, 0x62)
+        val file = fileOf("tagged.mp3", tag(3, listOf(Triple("TPE1", filled, 0)), unsync = true))
+        assertEquals("aÿb", id3TextTags(file)!!.artist)
+    }
+
+    @Test
+    fun `an album artist stands in for an artist the file does not name`() {
+        val file = fileOf(
+            "tagged.mp3",
+            tag(3, listOf(Triple("TPE2", latin1("ADÉLA"), 0), Triple("TIT2", latin1("Marijuana"), 0))),
+        )
+        assertEquals("ADÉLA", id3TextTags(file)!!.artist)
+    }
+
+    @Test
+    fun `a tag behind an extended header is read past it`() {
+        val frames = tag(3, listOf(Triple("TPE1", latin1("ADÉLA"), 0)))
+        val body = frames.copyOfRange(10, frames.size)
+        val extended = plain(4) + ByteArray(4) // a v2.3 extended header counts itself out
+        val head = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0x40)
+        val file = fileOf("tagged.mp3", head + synchsafe(extended.size + body.size) + extended + body)
+        assertEquals("ADÉLA", id3TextTags(file)!!.artist)
+    }
+
+    @Test
+    fun `a file carrying no tag is a file whose words come from elsewhere`() {
+        val file = fileOf("plain.mp3", byteArrayOf(0xFF.toByte(), 0xFB.toByte()) + ByteArray(64))
+        assertNull(id3TextTags(file))
+    }
+
+    @Test
+    fun `a tag carrying no words leaves the row the file's own name`() {
+        val file = fileOf("tagged.mp3", tag(4, listOf(Triple("TCON", utf8("Other"), 0))))
+        val tags = id3TextTags(file)!!
+        assertEquals("", tags.artist)
+        assertEquals("", tags.title)
+        assertEquals(0L, tags.durationMs)
+        assertEquals("ADÉLA - Marijuana", tags.label("ADÉLA - Marijuana.mp3"))
+    }
+
+    @Test
+    fun `the words read from a file's own bytes follow the renamer's rule`() {
+        // An artist tag and no title tag: the renamer asks the name for the title, and the row says both.
+        val file = fileOf("tagged.mp3", tag(4, listOf(Triple("TPE1", utf8("ADÉLA"), 0))))
+        val tags = mediaTagSource.read(file)!!
+        assertEquals("ADÉLA", tags.artist)
+        assertEquals("", tags.title)
+        assertEquals("ADÉLA - Ain't In LA", tags.label("ADÉLA - Ain't In LA.mp3"))
+        // What the framework's Latin-1 answer would have shown on the row, from these very bytes.
+        assertEquals("ADÃ‰LA - Ain't In LA", FileTags("ADÃ‰LA", "Ain't In LA").label("ADÉLA - Ain't In LA.mp3"))
+    }
+}

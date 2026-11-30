@@ -532,6 +532,54 @@ class SyncViewModelTest {
     }
 
     @Test
+    fun `a row whose file carries half its tags takes the rest from the file's own name`() {
+        // The desktop's renamer's rule, in the phone's row: the tags are the first answer, and the name is
+        // asked only for a title the file does not carry - and only out of the ` - ` that says a name is an
+        // artist and a title. (`_split_artist_title` in `util/text.py`, read by `rename_from_metadata_dialog`
+        // in `ui/dialogs.py`.) The files are this desk's own: ADÉLA's carry an ID3v2.3 UTF-16 `TPE1`.
+        assertEquals("an artist tag and a name carrying a title did not answer with the title",
+            "ADÉLA - Ain't In LA", FileTags(artist = "ADÉLA").label("ADÉLA - Ain't In LA.mp3"))
+        assertEquals("a file carrying no tags at all was not named by the artist and title in its name",
+            "ADÉLA - Ain't In LA", FileTags().label("ADÉLA - Ain't In LA.mp3"))
+        assertEquals("the name is cut at its first ' - ' and not at its last",
+            "ADÉLA - Ain't In LA - 192k", FileTags().label("ADÉLA - Ain't In LA - 192k.mp3"))
+        assertEquals("a title tag was answered with help from the name, which the desktop asks for no title",
+            "Marijuana", FileTags(title = "Marijuana").label("ADÉLA - Marijuana.mp3"))
+        assertEquals("an artist with a name carrying no separator has no title to be shown with",
+            "A2O LITE", FileTags(artist = "A2O LITE").label("A2O LITE.mp3"))
+        assertEquals("the tags are the first answer and the name is never the first",
+            "ADÉLA - Hypnosis", FileTags(artist = "ADÉLA", title = "Hypnosis").label("IVE - 섬찟.mp3"))
+    }
+
+    @Test
+    fun `a chain's folder keeps the letters of the name the person gave the chain`() {
+        // The name on the card is the name on the disk. A chain named for the folder a person named gets a
+        // folder carrying that name - the accents, the strokes, the ligatures and the syllables all of them,
+        // and an underscore for the characters no folder can hold.
+        fun folder(name: String, host: String = "") = PhoneChain(
+            ip = "127.0.0.1", port = 63350, code = "4821", name = name, hostChainName = host,
+        ).folderName()
+        assertEquals("a chain named with an accent was filed without it",
+            "ADÉLA", folder("ADÉLA"))
+        assertEquals("a chain named with a stroke through the l was filed without it",
+            "Dawid Podsiadło", folder("Dawid Podsiadło"))
+        assertEquals("a chain named with a ligature was filed without it",
+            "Grimes - 4ÆM", folder("Grimes - 4ÆM"))
+        assertEquals("a chain named in syllables was filed as underscores",
+            "IVE - 섬찟", folder("IVE - 섬찟"))
+        assertEquals("a character a folder cannot carry is not kept in one",
+            "Nico B. - Why_s this dealer_", folder("Nico B. - Why's this dealer？"))
+        assertEquals("a name carrying a path separator cannot become one",
+            "kitchen_pc_..", folder("kitchen/pc:.."))
+        assertEquals("the host's name is used only when the phone named no name of its own",
+            "ADÉLA", folder("", host = "ADÉLA"))
+        assertEquals("a chain with no name anywhere at all is named by its code",
+            "4821", folder(""))
+    }
+
+
+
+    @Test
     fun `crossing a chain off leaves its files on the phone`() {
         val scene = hosted("ytmsd-phone-delete")
         try {

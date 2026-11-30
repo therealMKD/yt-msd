@@ -154,10 +154,17 @@ class Playbar(context: Context) : LinearLayout(context) {
             onValueChanged = { tenThousandths -> paintScrub(tenThousandths) }
             onScrubFinish = { tenThousandths -> onSeek?.invoke((tenThousandths.toLong() * durationMs) / 10000L) }
         }
-        addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(20)))
+        addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)))
     }
 
-    /** One of the bar's buttons, at the desktop's box and ink sizes. */
+    /**
+     * One of the bar's buttons, at the desktop's box and ink sizes, with the touch target the phone needs.
+     *
+     * The desktop's box sizes (36 px for prev/next/shuffle, 24 px for the square) are sizes for a window
+     * driven by a mouse. A phone's touch target has to be at least 44 dp on both axes so a thumb lands on
+     * the control and not on the pane beside it. The box in [glyph] carries the desktop's visual size; the
+     * `LayoutParams` take the larger of the two so the touch area is 44 dp and the glyph stays centered.
+     */
     private fun glyph(
         shape: Glyph,
         tooltip: String,
@@ -170,7 +177,8 @@ class Playbar(context: Context) : LinearLayout(context) {
     ): GlyphButton = GlyphButton(context, shape, tooltip, dp(ink), dp(radius), bottomPadding).apply {
         atRestColour = atRest
         setOnClickListener { action() }
-        layoutParams = LayoutParams(dp(box), dp(box))
+        val touchSize = maxOf(box, MIN_TOUCH_DP)
+        layoutParams = LayoutParams(dp(touchSize), dp(touchSize))
     }
 
     /** The play button's shape and tooltip - the desktop's rule for the same button. */
@@ -262,6 +270,13 @@ class Playbar(context: Context) : LinearLayout(context) {
     ).toInt()
 
     companion object {
+
+        /**
+         * The minimum touch target a phone needs. 44 dp on each axis is the phone's own accessibility
+         * floor for a control a thumb presses; the desktop's mouse-driven sizes (24 px, 36 px) are
+         * smaller, and a phone that ships them has controls a thumb cannot land on reliably.
+         */
+        const val MIN_TOUCH_DP = 44
 
         /**
          * `0:00 / 0:00` in the desktop's own time shape - `M:SS` under an hour, `H:MM:SS` at an hour or more,
