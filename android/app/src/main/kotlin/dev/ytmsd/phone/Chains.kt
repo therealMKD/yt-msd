@@ -379,5 +379,5 @@ object ChainSettings {
         if (minutes <= 0) "only when pressed" else "every $minutes minute(s)"
 
     /** Developer mode in the words the Settings page and the status line use. */
-    fun developerWords(on: Boolean): String = if (on) "on" else "off"
+    fun developerWords(on: Boolean): String = if (on) "On" else "Off"
 }

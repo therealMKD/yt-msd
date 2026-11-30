@@ -7,6 +7,7 @@
 // it was pressed from.
 package dev.ytmsd.phone
 
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -14,6 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import dev.ytmsd.protocol.Protocol
 import java.io.File
@@ -55,6 +57,41 @@ class SyncPageTest {
     private fun box(page: View, hint: String): EditText =
         page.tree().filterIsInstance<EditText>().first { it.hint.toString() == hint }
 
+    /**
+     * The shape control of a page, found by the name it carries for a screen reader.
+     *
+     * A shape is a choice of three, and a phone's page that offers three choices in three buttons is a page
+     * that needs three taps to find the one the person wants. Both the card and the Add Chain page answer
+     * with a `Spinner`, which names the chosen shape in its closed state - so a check that wants to know
+     * what shapes a page offers, and which one it is standing on, reads a spinner and not a row of buttons.
+     */
+    private fun shapeControl(page: View, contentDescription: String): Spinner =
+        page.tree().filterIsInstance<Spinner>()
+            .firstOrNull { it.contentDescription?.toString() == contentDescription }
+            ?: throw AssertionError("no shape control named '$contentDescription' on this page; it has " +
+                page.tree().filterIsInstance<Spinner>().map { it.contentDescription.toString() })
+
+    /** The shapes a shape control offers, in the order it lays them out. */
+    private fun shapeChoices(control: Spinner): List<String> =
+        (0 until control.adapter.count).map { control.adapter.getItem(it).toString() }
+
+    /** The shape a shape control is standing on. */
+    private fun shapeChosen(control: Spinner): String =
+        control.adapter.getItem(control.selectedItemPosition).toString()
+
+    /**
+     * The shape control, pressed to [label] - open it, pick the line. The window's own listener is what a
+     * pick runs on a phone, and it is what runs here.
+     */
+    private fun pressShape(control: Spinner, label: String) {
+        val index = shapeChoices(control).indexOf(label)
+        if (index < 0) {
+            throw AssertionError("the shape control does not offer $label; it offers " + shapeChoices(control))
+        }
+        control.setSelection(index)
+        control.onItemSelectedListener?.onItemSelected(control, null, index, index.toLong())
+    }
+
     @Test
     fun `the app opens on the player page with the other three pages put away`() {
         val activity = opened()
@@ -78,12 +115,16 @@ class SyncPageTest {
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
         activity.syncButton.performClick()
         settle()
-        // The presses a chain has on a phone: Force Sync, Pause Sync, Bind Wi-Fi, the card's own ✕, and
-        // the three shapes this chain's files can be kept in. The page's own presses are Cancel Sync, the
-        // one that stops what is running, and Add Chain.
+        // The presses a chain has on a phone: Force Sync, Pause Sync, Bind Wi-Fi, the card's own ✕. The
+        // page's own presses are Cancel Sync, the one that stops what is running, and Add Chain. The shape
+        // the chain's files are kept in is not a press among them: it is the card's dropdown, below them.
         assertTrue(captions(activity.syncPage).containsAll(
-            listOf("Force Sync", "Pause Sync", "Bind Wi-Fi", "\u2715", "Add Chain", "Cancel Sync",
-                "Full copy", "128k copies", "96k copies")))
+            listOf("Force Sync", "Pause Sync", "Bind Wi-Fi", "\u2715", "Add Chain", "Cancel Sync")))
+        val shape = shapeControl(activity.syncPage, "Copy size for Front Room")
+        assertTrue("the card's shape control does not offer the shapes a chain's files are kept in: " +
+            shapeChoices(shape), shapeChoices(shape).containsAll(listOf("Full copy", "128k copies", "96k copies")))
+        assertEquals("the card's shape control does not say the shape its chain is keeping",
+            "Full copy", shapeChosen(shape))
 
         // The Settings press is on the player's header, where a person who is not looking at a chain list
         // can reach it.
@@ -109,23 +150,31 @@ class SyncPageTest {
         button(activity.syncPage, "Add Chain").performClick()
         settle()
         assertEquals(View.VISIBLE, activity.addChainPage.visibility)
-        assertTrue(captions(activity.addChainPage).containsAll(
-            listOf("Scan", "Connect", "Full copy", "128k copies", "96k copies")))
+        assertTrue(captions(activity.addChainPage).containsAll(listOf("Scan", "Connect")))
+        // The shape the chain will keep is a dropdown, named for a screen reader, offering the three shapes
+        // and standing on the one the page is about to make the chain with.
+        val shape = shapeControl(activity.addChainPage, "Copy size for the new chain")
+        assertTrue("the Add Chain shape control does not offer the shapes: " + shapeChoices(shape),
+            shapeChoices(shape).containsAll(listOf("Full copy", "128k copies", "96k copies")))
+        assertEquals("the Add Chain shape control does not say the shape the page is standing on",
+            "Full copy", shapeChosen(shape))
         box(activity.addChainPage, "Sync code")
         box(activity.addChainPage, "Host IP")
         assertTrue(activity.addChainPage.tree().filterIsInstance<EditText>()
             .none { it.hint.toString().equals("Port", ignoreCase = true) })
-        // The page says which shape the chain is being made with, and the press that chooses it is the
-        // answer: a chain made here is on a shape from its first sync.
+        // The page says which shape the chain is being made with, and the shape control is the press that
+        // answers it: a chain made here is on a shape from its first sync.
         val said = activity.addChainPage.tree().filterIsInstance<TextView>().map { it.text.toString() }
         assertTrue("the page does not say the shape it is about to make the chain with: " + said,
             said.any { it.startsWith("Files on the phone:") })
-        button(activity.addChainPage, "96k copies").performClick()
+        pressShape(shape, "96k copies")
         settle()
         assertEquals("the shape line did not answer the press",
             "Files on the phone: 96k copies",
             activity.addChainPage.tree().filterIsInstance<TextView>()
                 .first { it.text.toString().startsWith("Files on the phone:") }.text.toString())
+        assertEquals("the shape control did not stay standing on the shape that was picked",
+            "96k copies", shapeChosen(shape))
         assertEquals(View.GONE, activity.syncPage.visibility)
     }
 
@@ -148,19 +197,26 @@ class SyncPageTest {
             activity.settingsPage.tree().any { it === activity.developerBox })
         assertEquals("the tick is not named for a screen reader: " + activity.developerBox.contentDescription,
             "Developer mode", activity.developerBox.contentDescription.toString())
-        assertTrue("the Settings page does not say what the tick changes: " +
-            activity.settingsPage.tree().filterIsInstance<TextView>().map { it.text.toString() },
-            activity.settingsPage.tree().filterIsInstance<TextView>()
-                .any { it.text.toString().startsWith("Developer mode. Off is the plain app") })
+        // The page carries the tick and says nothing about it. A person who has never heard of developer mode
+        // is a person who will never press it, and a paragraph about it on the page they open to set the
+        // interval is the app explaining its own plumbing to a listener.
+        val said = activity.settingsPage.tree().filterIsInstance<TextView>().map { it.text.toString() }
+        assertTrue("the Settings page explains the tick to the person who does not need it: " + said,
+            said.none { it.startsWith("Developer mode.") })
+        assertTrue("the Settings page does not say which side the tick is standing on: " + said,
+            said.any { it.startsWith("Sync ") && it.endsWith("Developer mode Off.") })
         for (shape in listOf("Full copy", "128k copies", "96k copies")) {
             assertFalse("the $shape press is on the Settings page, where one press would set every chain " +
                 "the phone is joined to", captions(activity.settingsPage).contains(shape))
         }
-        // The shapes are where the chain is: on its card.
+        // The shapes are where the chain is: on its card, as its own dropdown.
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
         activity.syncButton.performClick()
         settle()
-        assertTrue(captions(activity.syncPage).containsAll(listOf("Full copy", "128k copies", "96k copies")))
+        assertTrue("the card has no shape control offering the shapes it can keep: " +
+            shapeChoices(shapeControl(activity.syncPage, "Copy size for Front Room")),
+            shapeChoices(shapeControl(activity.syncPage, "Copy size for Front Room"))
+                .containsAll(listOf("Full copy", "128k copies", "96k copies")))
     }
 
     @Test
@@ -172,16 +228,20 @@ class SyncPageTest {
         activity.syncButton.performClick()
         settle()
 
-        // The newest chain's card is the first card, so the first shape press on the page is that card's.
+        // The newest chain's card is the first card, so the first shape control on the page is that card's.
         // Two chains are two PCs' folders, and the phone is free to keep one of them at 96k and the other
         // at the full copy - which is the whole reason the shapes are not in Settings.
-        button(activity.syncPage, "96k copies").performClick()
+        pressShape(shapeControl(activity.syncPage, "Copy size for " + activity.model.chains.value.first().name),
+            "96k copies")
         settle()
         val chains = activity.model.chains.value
         assertEquals("the card that was pressed did not take the shape it was pressed to",
             Protocol.PULL_PROFILE_96K, chains.first().quality)
         assertEquals("the chain that was not pressed moved off the shape it was keeping",
             Protocol.PULL_PROFILE_RAW, chains.last().quality)
+        assertTrue("the card does not say the shape it is on: " +
+            shapeChosen(shapeControl(activity.syncPage, "Copy size for " + chains.first().name)),
+            shapeChosen(shapeControl(activity.syncPage, "Copy size for " + chains.first().name)) == "96k copies")
         assertTrue("the card does not say the shape it is on: " +
             activity.syncPage.tree().filterIsInstance<TextView>().map { it.text.toString() },
             activity.syncPage.tree().filterIsInstance<TextView>()
@@ -357,8 +417,8 @@ class SyncPageTest {
             listOf("two.mp3"), activity.model.tracks.value.map { it.local })
         assertTrue("the tab shows a file the phone is not holding, with the host's bytes on it",
             activity.model.tracks.value.single().isOnPhone(folderOf(activity, kitchen)))
-        assertEquals("the plain app's row is the file's name, with the bytes it is holding kept in the row",
-            "two.mp3", activity.rowLabelForTest(0))
+        assertEquals("the plain app's row is the recording's own name, with the bytes kept in the row",
+            "two", activity.rowLabelForTest(0))
 
         activity.pressTabForTest("Front Room")
         settle()
@@ -413,6 +473,14 @@ class SyncPageTest {
         settle()
         assertEquals("a single press played a track", null, activity.playingNameForTest())
         assertEquals("a single press did not stand the bar on the row", 1, activity.queueIndexForTest())
+
+        // The list is laid out again under the person's finger - a tab watched again, the rows republished -
+        // and the press pair they are in the middle of is the same pair. A rule keyed on the row's number,
+        // with the window forgotten on every repaint, dropped the pair at exactly this moment: that is the
+        // double tap a person could not rely on.
+        activity.model.selectTab(chain.key)
+        settle()
+        assertEquals("the repaint moved the row the press pair is standing on", 1, activity.queueIndexForTest())
 
         activity.tapClockForChecks = { 1_000L + RowTaps.DOUBLE_TAP_MS - 1L }
         activity.pressRowForTest(1)
@@ -485,11 +553,13 @@ class SyncPageTest {
         settle()
         assertEquals(1, activity.trackAdapter.count)
 
-        // A row of the plain app is the file's name, and a card of it ends with what a person can press about
-        // the chain. The bytes and the host's protocol are in the model either way - they are the numbers
-        // behind the app's words, and off for a person who is looking at their music and not at the app.
-        assertEquals("the plain app's row carries the phone's own bytes",
-            "one.mp3", activity.rowLabelForTest(0))
+        // A row of the plain app is the recording's name - the name the file's tags carry, and the file's own
+        // name with its container taken off when it carries none - and a card of it ends with what a person
+        // can press about the chain. The bytes and the host's protocol are in the model either way: they are
+        // the numbers behind the app's words, and off for a person who is looking at their music and not at
+        // the app.
+        assertEquals("the plain app's row writes the host's file name, and not the recording",
+            "one", activity.rowLabelForTest(0))
         val plain = activity.syncPage.tree().filterIsInstance<TextView>().map { it.text.toString() }
         // A card's rows are one view's text, so the lines are read out of it and not off its start.
         assertTrue("the plain app's card carries a host protocol line: " + plain,
@@ -522,7 +592,72 @@ class SyncPageTest {
         assertFalse("the tick came back on", activity.shownDeveloperMode())
         assertFalse("the model came back on", activity.model.developerMode.value)
         assertEquals("the row kept its bytes after the tick came back off",
-            "one.mp3", activity.rowLabelForTest(0))
+            "one", activity.rowLabelForTest(0))
+        // The press says the setting and nothing else. The words of what it changes are for the person who
+        // pressed it, and they are two words long.
+        assertTrue("the tick did not say what it moved to: " + activity.model.status.value,
+            activity.model.status.value == "Developer mode Off.")
+    }
+
+    @Test
+    fun `a row names the recording its tags carry, and puts its length at the right end of the line`() {
+        val activity = opened()
+        settle()
+        // The framework's tag reader answers on a phone. On this machine the fixture files are a length of
+        // bytes and nothing else, so a check names the reader its own files answer with - and the row is
+        // built from it, the way it is built from the bytes the phone is holding.
+        activity.model.tagSourceForChecks = TagSource { FileTags("A2O LITE", "NEON", 232_000L) }
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        val chain = activity.model.chains.value.first()
+        val folder = folderOf(activity, chain)
+        folder.mkdirs()
+        File(folder, "A2O LITE - NEON.mp3").writeBytes(ByteArray(1_024))
+        activity.model.selectTab(chain.key)
+        settle()
+        assertEquals(1, activity.trackAdapter.count)
+        assertEquals("the row wrote the host's file name, and not the name the file's tags carry",
+            "A2O LITE - NEON", activity.rowLabelForTest(0))
+        assertEquals("the row has no length at its right end", "3:52", activity.rowDurationForTest(0))
+
+        // Where the two words sit: the name takes the room of the row, and the length is pinned to the right
+        // end of the line, where the eye finishes reading it.
+        val row = activity.rowViewForTest(0) as LinearLayout
+        val label = row.findViewById<TextView>(TrackRowAdapter.LABEL_ID)
+        val length = row.findViewById<TextView>(TrackRowAdapter.DURATION_ID)
+        val labelRoom = label.layoutParams as LinearLayout.LayoutParams
+        val lengthPlace = length.layoutParams as LinearLayout.LayoutParams
+        assertEquals("the name does not take the room of the row", 1f, labelRoom.weight, 0f)
+        assertTrue("the length is not pinned to the right end of the row: " + lengthPlace.gravity,
+            lengthPlace.gravity and Gravity.END == Gravity.END)
+        assertEquals("the length is not the last word in the row", row.getChildAt(row.childCount - 1), length)
+
+        // Developer mode is the phone showing its own plumbing: the host's own file name, bytes and all.
+        activity.model.setDeveloperMode(true)
+        settle()
+        assertEquals("developer mode does not read the host's own file name",
+            "A2O LITE - NEON.mp3  (1 KB on the phone)", activity.rowLabelForTest(0))
+        assertEquals("the length left the row when developer mode came on", "3:52", activity.rowDurationForTest(0))
+        activity.model.setDeveloperMode(false)
+        settle()
+        assertEquals("the plain row did not go back to the recording's name",
+            "A2O LITE - NEON", activity.rowLabelForTest(0))
+    }
+
+    @Test
+    fun `the window has no action bar over its own header`() {
+        val activity = opened()
+        settle()
+        // The manifest says NoActionBar and the activity takes the dark theme's NoActionBar variant, so the
+        // top of the window is the page's own header row and not a bar of the app's name. Nothing in the app
+        // calls on an action bar, and a bar it built anyway would be a strip of wasted space above a header
+        // that already names the page.
+        assertNull("the window is sitting under an action bar", activity.actionBar)
+        val header = activity.playerPage.getChildAt(0)
+        assertTrue("the top of the player page is not the page's own header row: " + header,
+            header is LinearLayout)
+        val presses = (header as LinearLayout).tree().filterIsInstance<Button>().map { it.text.toString() }
+        assertTrue("the page's own presses are not in its header: " + presses,
+            presses.containsAll(listOf("Sync", "Settings")))
     }
 
     private fun folderOf(activity: MainActivity, chain: PhoneChain) = activity.model.folderFor(chain)

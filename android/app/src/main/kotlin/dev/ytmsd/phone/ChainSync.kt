@@ -343,6 +343,22 @@ class ChainSync(
         private val AUDIO_SUFFIXES = setOf("mp3", "m4a", "m4b", "wav", "ogg", "flac")
 
         /**
+         * The host's name for a file, with its container taken off: `A2O LITE - NEON.mp3` is read
+         * `A2O LITE - NEON`.
+         *
+         * A list of recordings is read by a person looking for a song, and the container the song happens to
+         * be in is not part of the song. This is the name a row falls back on when a file carries no tags of
+         * its own - the tag itself is the first answer (see [FileTags.label]) - and a name that is not an
+         * audio file's name is left exactly as the host wrote it.
+         */
+        fun plainName(name: String): String {
+            val dot = name.lastIndexOf('.')
+            if (dot <= 0) return name
+            val suffix = name.substring(dot + 1).lowercase()
+            return if (suffix in AUDIO_SUFFIXES) name.substring(0, dot) else name
+        }
+
+        /**
          * The lines a chain's card shows, built from the record and the folder, not from what the window
          * remembers.
          *

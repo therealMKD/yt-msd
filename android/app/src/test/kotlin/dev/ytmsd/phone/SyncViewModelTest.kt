@@ -451,10 +451,11 @@ class SyncViewModelTest {
     fun `developer mode is off, written down, read back by the next start, and moves the numbers the sync says`() {
         val scene = hosted("ytmsd-phone-developer-mode")
         try {
-            // Off is the app a person who never asked for the phone's numbers gets, and it has words.
+            // Off is the app a person who never asked for the phone's numbers gets, and it has words - two
+            // of them, which is all the setting is worth saying to the person who pressed it.
             assertFalse("the app starts in developer mode", scene.model.developerMode.value)
             assertEquals("the phone has no words for the setting it starts on",
-                "off", ChainSettings.developerWords(scene.model.developerMode.value))
+                "Off", ChainSettings.developerWords(scene.model.developerMode.value))
 
             // The timer is put away first: this check reads one sync's answer, and a timed pass would write
             // another sync's words over it while the check was looking.
@@ -469,8 +470,12 @@ class SyncViewModelTest {
             // host answered with. They are the two facts a support answer is built from, and the two a person
             // following a sync on a phone screen has no use for.
             scene.model.setDeveloperMode(true)
-            assertTrue("developer mode on was not announced: " + scene.model.status.value,
-                scene.model.status.value.contains("Developer mode on"))
+            assertEquals("developer mode on did not say what it moved to",
+                "Developer mode On.", scene.model.status.value)
+            scene.model.setDeveloperMode(false)
+            assertEquals("developer mode off did not say what it moved to",
+                "Developer mode Off.", scene.model.status.value)
+            scene.model.setDeveloperMode(true)
             assertTrue("the card did not gain the host's protocol line: " + scene.model.cardRows(chain),
                 scene.model.cardRows(chain).last() == chain.protocolWords())
             scene.model.forceSync(chain)
@@ -488,6 +493,42 @@ class SyncViewModelTest {
         } finally {
             scene.close()
         }
+    }
+
+    @Test
+    fun `a row carries the tags the file on the phone carries, and its length`() {
+        val scene = hosted("ytmsd-phone-tags")
+        try {
+            // The framework's reader answers on a phone. A check names the reader its own fixture files
+            // answer with, and the row is built from it the way it is built from the bytes the phone holds.
+            scene.model.tagSourceForChecks = TagSource { FileTags("A2O LITE", "NEON", 232_000L) }
+            val chain = scene.connect()
+            scene.model.selectTab(chain.key)
+            val rows = scene.model.tracks.value
+            assertTrue("the tab shows no file the sync pulled: " + rows.map { it.local }, rows.isNotEmpty())
+            val row = rows.first()
+            assertEquals("the row does not carry the artist and title the file's tags carry",
+                "A2O LITE - NEON", row.tags.label(row.name))
+            assertEquals("the row does not carry the length the file's tags carry",
+                "3:52", row.tags.durationWords())
+            assertEquals("the length a row writes is not in the shape the desktop's bar writes it",
+                "1:02:05", Clock.words(3_725_000L))
+            assertEquals("a file with no length to state writes a length", "", Clock.words(0L))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a file that carries no tags falls back on its own name, with its container taken off`() {
+        assertEquals("the container is left on the name a row falls back on",
+            "A2O LITE - NEON", FileTags().label("A2O LITE - NEON.mp3"))
+        assertEquals("a name that is not an audio file's name is left exactly as the host wrote it",
+            "session notes.txt", FileTags().label("session notes.txt"))
+        assertEquals("a name with no container at all is left as it is",
+            "Neon", FileTags().label("Neon"))
+        assertEquals("a title with no artist is the title", "NEON", FileTags(title = "NEON").label("x.mp3"))
+        assertEquals("an artist with no title is the artist", "A2O LITE", FileTags(artist = "A2O LITE").label("x.mp3"))
     }
 
     @Test

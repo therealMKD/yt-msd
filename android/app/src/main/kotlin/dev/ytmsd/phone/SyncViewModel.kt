@@ -47,6 +47,13 @@ data class Track(
     val sha256: String,
     val local: String,
     val heldBytes: Long = 0L,
+    /**
+     * What the copy on this phone says about itself: the artist and title its tags carry, and how long it
+     * plays. Read by the view model when the row was built, for the same reason the bytes are in the row -
+     * the window is not on the disk at paint time. A row of a file the phone is not holding carries
+     * nothing, because there is nothing on this phone to read.
+     */
+    val tags: FileTags = FileTags(),
 ) {
 
     /** Is this track's copy on this phone right now? */
@@ -144,6 +151,23 @@ class SyncViewModel : ViewModel() {
     private var timer: ScheduledFuture<*>? = null
 
     /**
+     * The tags the phone has read off its own files, kept between the rows that name them.
+     *
+     * A file is asked once, and the answer is kept for as long as the file's bytes are the same, so a tab
+     * switch over a thousand files is a thousand remembered answers and not a thousand opens.
+     */
+    private var tagCache: TagCache? = null
+
+    /**
+     * The reader the rows are built with, named by a check that wants files with tags in them.
+     *
+     * The framework's reader is `MediaMetadataRetriever`, and it answers on a phone. A check on this machine
+     * has MP3s that are a length of bytes and nothing else, so a check names the reader its fixture files
+     * answer with - the same seam a check names a host and a clock. Set it before [init].
+     */
+    internal var tagSourceForChecks: TagSource? = null
+
+    /**
      * The chains this phone follows, and the files it is holding for them.
      *
      * Both go on the screen as the window starts, the way the desktop's chain cards are on the screen the
@@ -154,6 +178,7 @@ class SyncViewModel : ViewModel() {
     fun init(context: Context) {
         store = ChainStore(context)
         sync = PhoneSync(context) { message -> _status.value = message }
+        tagCache = TagCache(sourceOf = { tagSourceForChecks ?: mediaTagSource })
         _chains.value = store!!.all()
         _interval.value = store!!.intervalMinutes()
         _developer.value = store!!.developerMode()
@@ -184,9 +209,12 @@ class SyncViewModel : ViewModel() {
     private fun localRows(chain: PhoneChain): List<Track> {
         val phone = sync ?: return emptyList()
         return phone.localFiles(chain).map { file ->
-            Track(file.name, file.length(), "", file.name, file.length())
+            Track(file.name, file.length(), "", file.name, file.length(), tagsIn(file))
         }
     }
+
+    /** What the copy on this phone says about itself - asked of the reader once per file, then kept. */
+    private fun tagsIn(file: File): FileTags = tagCache?.tagsFor(file) ?: FileTags()
 
     // -- the tabs, and what each one shows -------------------------------------------------
 
@@ -230,6 +258,25 @@ class SyncViewModel : ViewModel() {
         val key = _selectedTabKey.value ?: return
         val chain = PlayerTabs.chainFor(key, _chains.value)
         _tracks.value = chain?.let { rowsFor(it) } ?: emptyList()
+        // The tags of the rows being painted are read off the window's thread. The rows go on the screen
+        // first, with whatever has been read before - the name a row shows is the file's own name until the
+        // tags arrive - and the rows come back with their lengths the moment the reading is done. A tab
+        // switch over a thousand files is a thousand opens, and a window that opened a thousand files before
+        // it drew a list is a window that drew nothing for a second.
+        if (chain != null) warmTags(chain, key)
+    }
+
+    private fun warmTags(chain: PhoneChain, key: String) {
+        work.submit {
+            val folder = folderFor(chain)
+            filesForChain(chain).forEach { tagsIn(File(folder, it.name)) }
+            // The rows are published again only for the tab that is still the tab being looked at: a phone
+            // that finished reading one chain's files after the person moved on has no business repainting
+            // the list they are not on.
+            if (_selectedTabKey.value == key) {
+                _tracks.value = rowsFor(chain)
+            }
+        }
     }
 
     /**
@@ -253,7 +300,11 @@ class SyncViewModel : ViewModel() {
         val rows = host.mapIndexed { position, file ->
             val local = wanted[position]
             val held = File(folder, local)
-            Track(file.name, file.size, file.sha256, local, if (held.isFile) held.length() else 0L)
+            Track(
+                file.name, file.size, file.sha256, local,
+                if (held.isFile) held.length() else 0L,
+                if (held.isFile) tagsIn(held) else FileTags(),
+            )
         }.filter { it.isOnPhone }
         val extras = localRows(chain).filter { it.name !in named }.sortedBy { it.name }
         return rows + extras
@@ -827,11 +878,7 @@ class SyncViewModel : ViewModel() {
         val store = store ?: return
         val wanted = store.setDeveloperMode(on)
         _developer.value = wanted
-        _status.value = "Developer mode " + ChainSettings.developerWords(wanted) +
-            if (wanted) " - the bytes each file is holding, the host's address on the sync line and the host's " +
-                "protocol on its card are showing. A sync already on the screen keeps its own words."
-            else " - a row is a file's name, a sync line is a chain's name, and a card ends with its pause and " +
-                "its network. A sync already on the screen keeps its own words."
+        _status.value = "Developer mode " + ChainSettings.developerWords(wanted) + "."
     }
 
     /**

@@ -228,7 +228,101 @@ A side effect of splitting the row's tail into named pieces: the full-copy row's
 
 **The state of the suite, said plainly.** Four window checks in `SyncPageTest` — `a chain's every control…`,
 `Add Chain carries a name…`, `the shape pressed on a card…` and the shape line at the end of the Settings
-check — are red at `HEAD`, before any of this: they look for `"Full copy" / "128k copies" / "96k copies"`
-among the page's `Button`s, and both the card and the Add Chain page have carried that choice as a `Spinner`
-since the shape moved onto the card. They are not this change's to fix; they read a `Spinner` as a `Button`.
+check — were red at `HEAD`, on the same cause: they looked for shape `Button`s, and the card and the Add Chain
+page have answered with a shape `Spinner` since "The shape a chain keeps is the chain's own choice" above.
+They read the spinner now. See "Rows that read themselves, a window with no bar, and taps that land".
+
+## Rows that read themselves, a window with no bar, and taps that land
+
+Asked for six things at once, on the player's list and the top of the window: a row that reads the recording
+and not the file, its length at the right end, a plain Settings page, a short word from the tick, a double tap
+a person can rely on, and the strip of nothing above the header.
+
+**A row reads the tags the file carries, and the file's name is what is left when it carries none.** A person
+looking for a song reads `A2O LITE - NEON`. `A2O LITE - NEON.mp3` is the name a host's index wrote for the
+file, container and all, and it is the name only developer mode reads now. An MP3 carries its own artist and
+title, and `FileTags` (`Tags.kt`) reads them with `MediaMetadataRetriever` — the same thing the player reads a
+file's length from — and answers with the tags when there are tags, the title alone when there is only a
+title, and the file's own name with its container taken off (`ChainSync.plainName`) when the file carries
+nothing, which is what a good many files pulled off YouTube carry. `A2O LITE - NEON.mp3` reads
+`A2O LITE - NEON` on a phone that has it, with the tags or without them, and `notes.txt` reads `notes.txt`.
+The same row's label with developer mode on is the host's own file name with the phone's own bytes beside it.
+
+**A file's length rides at the right end of the row**, in the shape the desktop's bar writes a length
+(`1:02:05`, `3:52` — `Clock.words` in `Sizes.kt` beside `FileSize.words`). A row that is one text view cannot
+put two words at two ends of a line, so the player's list is a row of two views built in code like every other
+view in this app (`TrackRows.kt`): the name weighted to take the room, the length at the row's end
+(`Gravity.END`), and the framework's own background for a picked row read out of the theme so the row the bar
+stands on is still findable in a list of text. A file the phone is not holding has no length to state here,
+and writes nothing.
+
+**Tags and lengths are read once per file and remembered** — `TagCache`, keyed by the file and the number of
+bytes it is, bounded, and asked by the view model when it builds the row. It is the same rule the row's bytes
+follow ("A row carries the bytes the phone is holding"): the window does not go onto the disk while it
+paints, so a file that just landed is in the list the moment the sync says it is, and a list of a thousand
+files is a thousand remembered answers and not a thousand opens. The reading of a tab's files runs on the
+view model's own worker: the rows go on the screen first with what has been read before, and come back with
+their lengths when the reading finishes — a window that opened a thousand files before it drew a list is a
+window that drew nothing for a second, and rows republished for a tab the person has left are rows painted on
+a list nobody is looking at, so the republish is guarded by the tab that is still showing. A check names the
+reader its own fixture files answer with (`SyncViewModel.tagSourceForChecks`), because
+`MediaMetadataRetriever` answers on a phone and not on a desktop JVM — and the fallback is the honest answer
+there: a file nobody can read is a file with no tags, no length, and a row that says its name.
+
+**The Settings page carries the tick and says nothing about it.** The paragraph that explained what developer
+mode does was removed — the person who needs it knows what it does, and the person who does not will never
+press it. Pressing it says `Developer mode On.` / `Developer mode Off.` and nothing more, in the status line
+and in the Settings line, which is now `Sync every 30 minute(s). Developer mode On.`
+
+
+**The double tap is keyed to the recording, not to the row's number, and the window is 800 ms wide.** The
+list repaints constantly under a person's finger — a file lands from a sync and the rows are laid out again, a
+tab is watched again, the checked row moves — and the rule was written on the row's *number*, with the window's
+`forget()` fired on every tab paint, so the first half of a deliberate pair was thrown away at every one of
+those: the double tap that worked when nothing was happening and did not work when the phone was. `RowTaps`
+now remembers the file the press landed on and plays the pair on it; a repaint of the same rows cannot break a
+pair, and a press on a different recording breaks it exactly as it should. The window is 800 ms — wider than
+the phone's own 300 ms gesture timeout, which is the room a *gesture* gets and not the room two deliberate
+presses take — and `showTab` forgets the pair only when the list leaves the screen.
+
+**No bar above the header.** The manifest already said `Theme.Material.Light.NoActionBar`, and `onCreate`
+overrode it with `android.R.style.Theme_Material` — the theme *with* an action bar — so the window opened
+under a strip of the app's own name, above a header row that already names the page. It is
+`Theme_Material_NoActionBar` now, the same dark theme with no bar, and nothing in the app calls on an action
+bar: no `actionBar`, no `supportActionBar`, no options menu (checked across the module), and the check
+`the window has no action bar over its own header` says `activity.actionBar` is `null` and the top of the
+player page is the page's own header row.
+
+**The four red shape checks read the shape control they are standing on.** `a chain's every control…`,
+`Add Chain carries a name…`, `the shape pressed on a card…` and the Settings check's last line looked for
+shape `Button`s; the card's and Add Chain's shape control is a `Spinner`. They read it by the name it carries
+for a screen reader ("Copy size for Front Room", "Copy size for the new chain"), ask it what shapes it offers
+and which one it is standing on, and press it by running the window's own selection listener — the press a
+person makes when they open a dropdown and pick a line.
+
+**On the checks.** `RowTapsTest` carries the pair rules, including a pair that survives a repaint with a press
+on another row between them, and a window wider than the phone's own gesture timeout;
+`a row names the recording its tags carry, and puts its length at the right end of the line` reads the label,
+the length, the label's weight and the length's `Gravity.END`, and walks the setting on and off;
+`a file that carries no tags falls back on its own name, with its container taken off` and
+`a row carries the tags the file on the phone carries, and its length` in `SyncViewModelTest` prove the
+fallback and the row's fields; `the window has no action bar over its own header` proves the theme; the
+Settings check now fails if the page *carries* a paragraph about the tick, and the plain row checks read
+`one` and `two` where they read `one.mp3` and `two.mp3`.
+
+**The suite, and the phone, at the end of this.** The unit suite is **103 checks, 0 failures, 0 errors** —
+`ChainSyncTest` 13, `PhonePlayerTest` 5, `PlaybarTest` 12, `PlayerTabsTest` 6, `PlayQueueTest` 16,
+`RowTapsTest` 8, `SyncPageTest` 19, `SyncViewModelTest` 24 — and `:app:assembleDebug` builds off it. The
+installed app on the emulator was then driven with `uiautomator`, and it reads the way this section says it
+should. The top of the window is the header row itself (`yt-msd`, `SYNC`, `SETTINGS`, y 159–285) with nothing
+above it. The plain rows say `A2O LITE - NEON` with `3:40` and `ADÉLA - Marijuana` with `1:48`, the lengths at
+x 980–1039 against the line's right end. The Settings page is a tick and the status line
+`Sync every 30 minute(s). Developer mode Off.`; pressing the tick leaves `Developer mode On.` with the tick
+`checked=true`, and nothing else. A force-stop and a start reads the tick back. One tap on a row says
+`Nothing playing.` and logs nothing; the same row tapped twice — 100 ms apart, 300 ms apart, and press by
+press — says `Playing.` and names the file it took; taps 1200 ms apart, outside the window, stay silent.
+One trap for anyone who drives the phone from outside: `input tap` twice inside one shell call lands both
+taps with the same timestamp and the phone drops the second, so the pair reads as a single press — the pair
+needs its two taps with two timestamps, which is what a thumb gives it.
+
 

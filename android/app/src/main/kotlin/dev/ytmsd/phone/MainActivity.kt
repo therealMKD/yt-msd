@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
     internal lateinit var chainCards: LinearLayout
     internal lateinit var trackList: ListView
     internal lateinit var foundList: ListView
-    internal lateinit var trackAdapter: ArrayAdapter<String>
+    internal lateinit var trackAdapter: TrackRowAdapter
     internal lateinit var foundAdapter: ArrayAdapter<String>
 
     /** The Add Chain page's boxes, and the Settings page's. No port box: a chain's port is what a scan
@@ -160,8 +160,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // The desktop is dark: `mode` resolves to Dark on this machine, and the bar is painted with that
         // stylesheet (see [DesktopPalette]). A light window under a dark bar is two applications in one
-        // screenshot, so the activity takes the framework's dark theme before it is given any content.
-        setTheme(android.R.style.Theme_Material)
+        // screenshot, so the activity takes the framework's dark theme before it is given any content -
+        // the dark theme with no action bar, because the top of this window is the page's own header row
+        // and a bar above it is a strip of the app's name eating the space the files are listed in. The app
+        // calls nothing on an action bar: no title, no menu, no tabs of it.
+        setTheme(android.R.style.Theme_Material_NoActionBar)
         model.init(applicationContext)
         volume = PhoneVolume(this)
         setContentView(buildWindow())
@@ -301,7 +304,13 @@ class MainActivity : ComponentActivity() {
         trackList = ListView(this).apply {
             choiceMode = ListView.CHOICE_MODE_SINGLE
         }
-        trackAdapter = readableRows(android.R.layout.simple_list_item_activated_1)
+        trackAdapter = TrackRowAdapter(
+            this,
+            labelSizeSp = 14f,
+            durationSizeSp = 12f,
+            sidePaddingPx = dp(4),
+            rowPaddingPx = dp(12),
+        )
         trackList.adapter = trackAdapter
         // One tap stands on the row; two taps on it take the file and play it, which is a press a thumb
         // makes on the row it was already looking at. The rule is [RowTaps], and the press is [pressTake].
@@ -731,13 +740,6 @@ class MainActivity : ComponentActivity() {
         })
         column.addView(intervalRow)
 
-        column.addView(TextView(this).apply {
-            text = "Developer mode. Off is the plain app: a row is a file's name, a sync line is a chain's " +
-                "name, and a card ends with its pause and its network. On, the same window says the bytes each " +
-                "file is holding on the phone, the address each sync asked, and the protocol each host answered " +
-                "with."
-            textSize = 14f
-        })
         developerBox = CheckBox(this).apply {
             text = "Developer mode"
             contentDescription = "Developer mode"
@@ -877,9 +879,16 @@ class MainActivity : ComponentActivity() {
     internal fun queueForTest(): PlayQueue = queue
     internal fun playingNameForTest(): String? = playingTrack?.name
 
-    /** The words of row [position] of the player's list. */
+    /** The words of row [position] of the player's list, and the length at its right end. */
     internal fun rowLabelForTest(position: Int): String =
-        trackAdapter.getItem(position) ?: ""
+        trackAdapter.getItem(position)?.label ?: ""
+
+    internal fun rowDurationForTest(position: Int): String =
+        trackAdapter.getItem(position)?.duration ?: ""
+
+    /** The row [position] as the list lays it out, so a check can see where its two words sit. */
+    internal fun rowViewForTest(position: Int): View =
+        trackAdapter.getView(position, null, trackList)
 
     /** The file the player's session is standing on, for a check that wants the bytes on the phone. */
     internal fun trackForTest(position: Int): Track? = trackRows.getOrNull(position)
@@ -956,12 +965,17 @@ class MainActivity : ComponentActivity() {
      * instead of on a button under the list. The rule is [RowTaps]'s.
      */
     private fun rowPressed(position: Int) {
-        val twice = rowTaps.tapped(position, tapClockForChecks())
+        // The row is named by the file it is, so a list that repainted under the person's finger - a file
+        // landing from a sync, a tab laid out again, the checked row moving - does not throw the first press
+        // of a deliberate pair away. The pair dies when it should: when the second press is on a recording
+        // the first press was not on.
+        val pressed = trackRows.getOrNull(position)
+        val twice = rowTaps.tapped(pressed?.name ?: "#$position", tapClockForChecks())
         trackList.setItemChecked(position, true)
         // One press stands the session on the row pressed, which is what the bar's presses walk out of. A
         // session left where it was while a person is pointing at a row is a bar that plays a file nobody
         // pressed.
-        if (twice) pressTake(trackRows.getOrNull(position)) else queue.selectAt(position)
+        if (twice) pressTake(pressed) else queue.selectAt(position)
     }
 
     /** Put a track on the player from the beginning, and stand the session on it. */
@@ -1230,16 +1244,18 @@ class MainActivity : ComponentActivity() {
      * The list of files the player page shows: the songs of the tab the player page is on, in the order the
      * view model puts them.
      *
-     * The rows carry the name, and - for a phone in developer mode - the size this phone is holding. The
-     * host's index names the size of the file as the host has it, which is the size of a small-copy row's
-     * file only on a PC that can make one; a row that printed the host's number printed the same number of
-     * megabytes for a full copy and for the small copy made from it, which is the whole of "the downscale
-     * is not working" before anybody looked at a byte. That is why the byte count is worth having at all,
-     * and why it is developer mode's to read: it is the number the app did its work with, and a person
-     * picking a song out of a list of names does not ask how many megabytes the phone spent on it. The
-     * number stays in the row either way, because the take's answer and the card's sentence are built from
-     * it and not from the label. A phone's list also has to say which of its files it can play by itself,
-     * because the take's answer depends on it.
+     * A row names the recording, and puts its length at the right end of the line. The name a row names it
+     * by is the name the file carries in its own tags - `A2O LITE - NEON`, and not `A2O LITE - NEON.mp3` -
+     * and a file that carries no tags falls back on its own name with its container taken off. A phone in
+     * developer mode is a phone whose user is looking at the app and not at their music, and its rows say
+     * the host's own file name and the bytes this phone is holding for it; the plain app says neither,
+     * because a listener picking a song out of a list does not ask how many megabytes the phone spent on it
+     * and cannot do anything with the host's file name. The bytes stay in the row either way, because the
+     * take's answer and the card's sentence are built from them and not from the label.
+     *
+     * The length at the right end is the file's own length, from the same tags: the desktop's bar reads
+     * `position / length`, and a column of lengths the eye can run down is the same number in the list.
+     * A file the phone is not holding has no length to state here, and writes nothing at its right end.
      */
     private fun showTracks(tracks: List<Track>) {
         // The list on the screen is the list the session plays out of, and the session has to be told every
@@ -1252,14 +1268,16 @@ class MainActivity : ComponentActivity() {
         playbar.paintShuffle(queue.shuffled)
 
         val chain = model.playingChain.value
-        // The bytes are read off the row, and shown by this: the phone's own answer about its own numbers,
-        // asked once per paint so every row on the screen is standing on the same side of the setting.
+        // The bytes and the tags are read off the row, and shown by this: the phone's own answer about its
+        // own numbers, asked once per paint so every row on the screen is standing on the same side of the
+        // setting.
         val developer = model.developerMode.value
         // The row carries what the phone is holding; the window says what the row says. Painting a row by
         // reading the disk at paint time is a paint that cannot be told about a file that just landed -
         // a list is a value, a value that has not changed is not sent again, and a window that reads the
         // disk on paint is a window that paints when it feels like it.
         val rows = tracks.map { track ->
+            val length = track.tags.durationWords()
             if (track.isOnPhone) {
                 val full = FileSize.isFullCopyOf(
                     askedAsSmallCopy = chain != null && chain.quality.isNotEmpty() && track.sha256.isNotEmpty(),
@@ -1268,16 +1286,23 @@ class MainActivity : ComponentActivity() {
                 )
                 val shape = if (full) ", the host's full copy" else ""
                 val held = "(" + FileSize.words(track.heldBytes) + " on the phone" + shape + ")"
-                track.name + if (developer) "  " + held else ""
+                TrackRow(
+                    label = if (developer) track.name + "  " + held else track.tags.label(track.name),
+                    duration = length,
+                )
             } else {
                 val wanted = "(" + FileSize.words(track.size) + " on the host)"
-                track.name + "  - not on the phone" + if (developer) "  " + wanted else ""
+                TrackRow(
+                    label = track.tags.label(track.name) + "  - not on the phone" +
+                        if (developer) "  " + wanted else "",
+                    duration = "",
+                )
             }
         }
         trackAdapter.clear()
         rows.forEach { trackAdapter.add(it) }
         Log.i("yt-msd", "rows " + rows.size + " for " + (chain?.name ?: "no chain") + ": " +
-            rows.joinToString(", ") { it.substringBefore("  ") })
+            rows.joinToString(", ") { it.label })
         // The row the session is standing on is the row the list shows checked, and not the row the list
         // last showed checked: a tab switch moves the rows under the check.
         trackList.clearChoices()
@@ -1296,8 +1321,10 @@ class MainActivity : ComponentActivity() {
         val search = PlayerTabs.isSearch(key)
         trackList.visibility = if (search) View.GONE else View.VISIBLE
         searchPane.visibility = if (search) View.VISIBLE else View.GONE
-        // The rows moved under the person's finger. A press on a list that changed is a first press.
-        rowTaps.forget()
+        // The list of rows is gone from the screen. The press pair is forgotten only then: the rows of a
+        // chain that came back are the same rows, and a person mid-pair on a list that merely repainted is
+        // a person whose second press means the same thing the first one meant.
+        if (search) rowTaps.forget()
     }
 
     /** The window's own back press, so a relaunch after a system kill opens where it opened. */
