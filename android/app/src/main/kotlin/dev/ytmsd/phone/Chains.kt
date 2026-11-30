@@ -47,6 +47,19 @@ data class PhoneChain(
     val name: String,
     val hostChainName: String = "",
     val quality: String = Protocol.PULL_PROFILE_RAW,
+    /**
+     * The shape the files in this chain's folder are in, as the last finished sync left them, and null on
+     * a chain this build has never finished a sync on.
+     *
+     * Kept apart from [quality] because the two are not the same fact: [quality] is what the chain asks
+     * the host for, and this is what the phone is holding. The names on the phone no longer say the shape
+     * - a full copy and a 96k copy of one recording are both `title.mp3` - so the shape is a fact the
+     * phone remembers on its own record, and it is the fact that tells the next sync whether the file it
+     * is holding is the file the chain is keeping. A record with no shape written on it is a record of
+     * the build that filed a small copy under a suffix: that phone works out what it is holding from the
+     * bytes and the names, and writes the shape down as soon as a sync finishes.
+     */
+    val storedQuality: String? = null,
     val pausedUntil: Long = 0L,
     val wifiSsid: String = "",
     val lastSynced: Long = 0L,
@@ -251,6 +264,7 @@ class ChainStore(context: Context) {
             name = text(record[KEY_NAME]).orEmpty(),
             hostChainName = text(record[KEY_HOST_CHAIN]).orEmpty(),
             quality = Protocol.normalizePullProfile(text(record[KEY_QUALITY])),
+            storedQuality = text(record[KEY_STORED_QUALITY])?.let { Protocol.normalizePullProfile(it) },
             pausedUntil = number(record[KEY_PAUSED]) ?: 0L,
             wifiSsid = text(record[KEY_WIFI]).orEmpty(),
             lastSynced = number(record[KEY_LAST_SYNCED]) ?: 0L,
@@ -269,6 +283,7 @@ class ChainStore(context: Context) {
                     KEY_NAME to JsonPrimitive(chain.name),
                     KEY_HOST_CHAIN to JsonPrimitive(chain.hostChainName),
                     KEY_QUALITY to JsonPrimitive(chain.quality),
+                    KEY_STORED_QUALITY to (chain.storedQuality?.let { JsonPrimitive(it) } ?: JsonNull),
                     KEY_PAUSED to JsonPrimitive(chain.pausedUntil),
                     KEY_WIFI to JsonPrimitive(chain.wifiSsid),
                     KEY_LAST_SYNCED to JsonPrimitive(chain.lastSynced),
@@ -303,6 +318,7 @@ class ChainStore(context: Context) {
         const val KEY_NAME = "name"
         const val KEY_HOST_CHAIN = "hostChain"
         const val KEY_QUALITY = "quality"
+        const val KEY_STORED_QUALITY = "storedQuality"
         const val KEY_PAUSED = "pausedUntil"
         const val KEY_WIFI = "wifiSsid"
         const val KEY_LAST_SYNCED = "lastSynced"

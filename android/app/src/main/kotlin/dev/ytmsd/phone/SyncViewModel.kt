@@ -28,10 +28,11 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * One row of a host's file list, and where its copy sits on this phone.
  *
- * [local] is the file this phone holds for the host's [name] - the host's own name for a chain keeping
- * the full copy, `title-128k-phone.mp3` for a chain keeping 128k - which is why it is computed from
- * [Protocol.transcodedName] rather than remembered: the name is a rule, and a row that remembered a name
- * would be a row that could be out of date with it.
+ * [local] is the file this phone holds for the host's [name], and it is the host's own name: the phone
+ * files a full copy and a small copy under one name, `title.mp3`, because a chain's folder is the host's
+ * folder and a suffix on a copy is a second name for a recording the person can already see on the PC.
+ * It is computed from [ChainSync.phoneName] rather than remembered, because the name is a rule, and a row
+ * that remembered a name would be a row that could be out of date with it.
  */
 data class Track(val name: String, val size: Long, val sha256: String, val local: String) {
 
@@ -67,9 +68,50 @@ class SyncViewModel : ViewModel() {
     private val _syncing = MutableStateFlow<String?>(null)
     val syncingKey: StateFlow<String?> = _syncing.asStateFlow()
 
+    /**
+     * The number of the current run of syncs.
+     *
+     * Every sync is queued under the number the phone was on when it was ordered, and a sync whose number
+     * is no longer the phone's number does not start. [cancelRunningSyncs] is the only thing that moves
+     * the number, which is what makes a cancel reach the chains queued behind a slow one and leave the
+     * next check free to queue syncs again.
+     */
+    private val syncPass = java.util.concurrent.atomic.AtomicLong(0L)
+
     /** The chain whose list the player page is showing. The player plays one chain's files at a time. */
     private val _playing = MutableStateFlow<PhoneChain?>(null)
     val playingChain: StateFlow<PhoneChain?> = _playing.asStateFlow()
+
+    // -- the player's tabs ---------------------------------------------------------------
+
+    /**
+     * The player's tabs: one per chain, and the YouTube search tab.
+     *
+     * A phone's chain list *is* the list of the machines its songs come from, so the player's tabs are the
+     * chains in the order the cards are in and nothing else. A player that showed one undifferentiated
+     * list across two PCs could not tell a person which machine the file they are about to Take is on, and
+     * a tab strip is the shape of a chain list that fits on a phone. See [PlayerTabs].
+     */
+    private val _tabs = MutableStateFlow(PlayerTabs.tabsFor(emptyList()))
+    val tabs: StateFlow<List<PlayerTab>> = _tabs.asStateFlow()
+
+    /** The tab the player page is showing. */
+    private val _selectedTabKey = MutableStateFlow<String?>(null)
+    val selectedTabKey: StateFlow<String?> = _selectedTabKey.asStateFlow()
+
+    /**
+     * The words the search tab shows, kept apart from [tracks] on purpose.
+     *
+     * The search tab is the plan's M2 and M3 - a phone asking the PC's yt-dlp to resolve a YouTube link,
+     * and searching YouTube with the PC's filters - and this build ships the tab and not the feature. Its
+     * rows are words and not files, and [tracks] is what every part of the player that names a file reads,
+     * so they live on a flow of their own.
+     */
+    private val _searchRows = MutableStateFlow(SearchTab.rows)
+    val searchRows: StateFlow<List<String>> = _searchRows.asStateFlow()
+
+    /** The host's list per chain, from the last time this phone read that chain's list. */
+    private val _hostLists = MutableStateFlow<Map<String, List<HostFile>>>(emptyMap())
 
     private var store: ChainStore? = null
     private var sync: PhoneSync? = null
@@ -88,10 +130,11 @@ class SyncViewModel : ViewModel() {
         sync = PhoneSync(context) { message -> _status.value = message }
         _chains.value = store!!.all()
         _interval.value = store!!.intervalMinutes()
-        // The shape a new chain starts with is the shape the chains already on the phone are keeping, so a
-        // phone that has been keeping 128k copies does not add a chain that pulls full files.
-        defaultQuality = _chains.value.firstOrNull()?.quality ?: Protocol.PULL_PROFILE_RAW
+        // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
+        // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
+        // it when the chain is made.
         _status.value = when {
+
             _chains.value.isNotEmpty() ->
                 _chains.value.size.toString() + " chain(s). Force Sync on a card, or leave it to " +
                     ChainSettings.words(_interval.value) + "."
@@ -99,7 +142,7 @@ class SyncViewModel : ViewModel() {
                 filesOnPhone().size.toString() + " file(s) on the phone. Add a chain to take more."
             else -> "Nothing asked yet. Add a chain to start."
         }
-        showLocalFiles(_chains.value.firstOrNull())
+        publishTabs()
         armAutoSync(_interval.value, announce = false)
     }
 
@@ -111,14 +154,86 @@ class SyncViewModel : ViewModel() {
      * list replaces them as soon as a chain has been asked, and a row built from a file names that file
      * and nothing else.
      */
-    private fun showLocalFiles(chain: PhoneChain?) {
-        val phone = sync ?: return
-        chain ?: return
-        _playing.value = chain
-        _tracks.value = phone.localFiles(chain).map { file ->
+    private fun localRows(chain: PhoneChain): List<Track> {
+        val phone = sync ?: return emptyList()
+        return phone.localFiles(chain).map { file ->
             Track(file.name, file.length(), "", file.name)
         }
     }
+
+    // -- the tabs, and what each one shows -------------------------------------------------
+
+    /**
+     * The tabs, in the order the cards are in, with the choice the person last made kept.
+     *
+     * A chain added is a tab added, and a chain crossed off is a tab gone: the tabs are not a list this
+     * program maintains beside the chains, they are the chains. A tab that went away with its chain leaves
+     * the player on the tab at the front of the strip, which is the same place a phone with no chains is.
+     */
+    private fun publishTabs() {
+        val tabs = PlayerTabs.tabsFor(_chains.value)
+        _tabs.value = tabs
+        val chosen = _selectedTabKey.value
+        if (chosen != null && tabs.any { it.key == chosen }) {
+            showTabRows()
+            return
+        }
+        _selectedTabKey.value = null
+        selectTab(tabs.first().key)
+    }
+
+    /**
+     * Show the tab named [key].
+     *
+     * The chain a tab names is read back out of the store and not out of the window's own copy, for the
+     * same reason [refreshPlaying] reads the store: the shape a chain keeps is written on the record, and a
+     * list built from a snapshot of a chain names files the next sync is not going to pull.
+     */
+    fun selectTab(key: String) {
+        val tabs = _tabs.value
+        if (tabs.none { it.key == key }) return
+        val chain = if (PlayerTabs.isSearch(key)) null else store?.find(key) ?: return
+        _selectedTabKey.value = key
+        _playing.value = chain
+        showTabRows()
+    }
+
+    /** The rows of the tab showing. The search tab's words are on [searchRows] and not here. */
+    private fun showTabRows() {
+        val key = _selectedTabKey.value ?: return
+        val chain = PlayerTabs.chainFor(key, _chains.value)
+        _tracks.value = chain?.let { rowsFor(it) } ?: emptyList()
+    }
+
+    /**
+     * The rows of one chain's tab: the host's list, and the files the phone is holding that its host does
+     * not name.
+     *
+     * The host's list is what a chain's last read named; the phone's own files are added to it, because a
+     * phone plays what it holds: a file the host stopped offering, a file pulled by a build before chains
+     * existed, and a file a sync left behind when it failed all stay playable, and a player that showed
+     * only the host's list would show a person a list of files they cannot play.
+     *
+     * A row's file is the host's own name - `title.mp3`, the name the person sees on the PC beside the
+     * file the copy was made from, at whatever shape the chain keeps it. The files that are not the
+     * host's names are the copies the build before this one filed under a shape (`title-128k-phone.mp3`),
+     * and they stay playable until the next sync moves them to the plain name, which is why they are
+     * rows and not ghosts.
+     */
+    private fun rowsFor(chain: PhoneChain): List<Track> {
+        val host = _hostLists.value[chain.key].orEmpty()
+        if (host.isEmpty()) return localRows(chain)
+        val wanted = host.map { ChainSync.phoneName(it.name) }
+        val named = (host.map { it.name } + wanted).toSet()
+        val rows = host.mapIndexed { position, file ->
+            Track(file.name, file.size, file.sha256, wanted[position])
+        }
+        val extras = localRows(chain).filter { it.name !in named }.sortedBy { it.name }
+        return rows + extras
+    }
+
+    /** The audio files a chain's folder holds - what its card counts, and what a row's bytes are read from. */
+    fun filesForChain(chain: PhoneChain): List<File> = sync?.localFiles(chain) ?: emptyList()
 
     /** Every file the app is holding, across every chain's folder. */
     fun filesOnPhone(): List<File> {
@@ -166,8 +281,22 @@ class SyncViewModel : ViewModel() {
      * the desktop's Add-Chain dialog has when the person presses Connect. [port] is the port a scan
      * answered on when a scan found this chain - the Add Chain page fills it from the chain found - and
      * the port a host listens on by default when the address was typed by hand.
+     *
+     * [quality] is the shape this chain keeps its files in, chosen on the Add Chain page at the same
+     * moment the chain is named: a chain is a PC's folder on this phone, and how big the phone keeps
+     * that folder is a question about this folder, not about the phone - one chain is a podcast at 96k
+     * and the next is an album collection at the full copy. The desktop keeps the same choice on its own
+     * chain record, and a chain that named no shape keeps the full copy, which is what every host
+     * answers and what every phone before the small copies held.
      */
-    fun addChain(name: String, ip: String, code: String, port: Int = Protocol.SYNC_PORT_START) {
+    fun addChain(
+        name: String,
+        ip: String,
+        code: String,
+        port: Int = Protocol.SYNC_PORT_START,
+        quality: String = ChainSync.QUALITY_DEFAULT,
+    ) {
+
         val chainName = name.trim()
         val address = ip.trim()
         val wanted = code.trim()
@@ -193,15 +322,20 @@ class SyncViewModel : ViewModel() {
             port = port,
             code = wanted,
             name = chainName,
-            quality = defaultQuality,
+            quality = Protocol.normalizePullProfile(quality),
             lastSeen = System.currentTimeMillis(),
         )
         val store = store ?: return
         _chains.value = store.save(chain)
         _found.value = emptyList()
-        _status.value = "Chain $chainName added at $address:$port. Syncing it now."
+        // A chain added is a tab added, before its first sync answers - a person who typed a chain and
+        // pressed Connect has a tab the moment the card appears, and the sync that press ordered fills it.
+        publishTabs()
+        _status.value = "Chain $chainName added at $address:$port, keeping " +
+            ChainSync.qualityWords(chain.quality) + ". Syncing it now."
         syncChain(chain, manual = true)
     }
+
 
 
 
@@ -224,6 +358,9 @@ class SyncViewModel : ViewModel() {
      * not open three sockets at once, and the reason is the desktop's own reason for one thread per
      * chain: a sync is a queue of file pulls, and two of them competing for one radio are slower than
      * either.
+     *
+     * A sync carries the number of the pass it was queued in, and [cancelRunningSyncs] moves that
+     * number, so a chain sitting in the queue behind a cancel does not start.
      */
     fun syncChain(chain: PhoneChain, manual: Boolean) {
         val phone = sync ?: return
@@ -240,11 +377,28 @@ class SyncViewModel : ViewModel() {
                 return
             }
         }
+        val pass = syncPass.get()
         _syncing.value = chain.key
         _status.value = "Syncing $title from " + chain.address + " ..."
         work.submit {
+            if (pass != syncPass.get()) {
+                // A cancel came between this chain's place in the queue and its turn. It does not start,
+                // and it says nothing: the person pressed Cancel, and Cancel is what answered.
+                return@submit
+            }
             try {
-                val outcome = phone.syncChain(chain) { message -> _status.value = message }
+                val outcome = phone.syncChain(
+                    chain,
+                    onProgress = { message -> _status.value = message },
+                    // Every file a sync keeps lands on the file page the moment it lands, because the file
+                    // page is a list of the files on the phone and a person watching a sync of a hundred
+                    // files is a person watching a list. The host's list of this sync is read by now, so
+                    // the rows are the host's rows with the phone's own bytes under them.
+                    onLanded = {
+                        _hostLists.value = _hostLists.value + (chain.key to phone.lastHostFiles)
+                        refreshPlaying()
+                    },
+                )
                 // The record this cycle started with is as old as the cycle. A person who changed the
                 // quality, paused the chain, or bound it to a network while the cycle was running
                 // changed the stored chain; writing this older copy over the top of it would undo what
@@ -259,21 +413,64 @@ class SyncViewModel : ViewModel() {
                     protocolVersion = phone.openedVersion ?: current.protocolVersion,
                     lastSynced = if (outcome.ok) System.currentTimeMillis() else current.lastSynced,
                     lastSeen = System.currentTimeMillis(),
+                    // The shape the folder is in is a fact this cycle learned, and only a cycle that
+                    // finished every file of it gets to write it: a sync that stopped with half the files
+                    // pulled left the folder a mix of shapes, and a chain that wrote down the shape it
+                    // asked for would tell the next sync that the mix is what it is keeping.
+                    storedQuality = if (outcome.ok) outcome.storedQuality else current.storedQuality,
                 )
                 _chains.value = store.save(synced)
                 if (outcome.ok) showChain(synced, phone.lastHostFiles)
-                _status.value = outcome.words + " - " + title + " (" + chain.address + ")" +
-                    if (outcome.ok) "" else "  Nothing was deleted."
+                if (pass == syncPass.get()) {
+                    _status.value = outcome.words + " - " + title + " (" + chain.address + ")" +
+                        if (outcome.ok) "" else "  Nothing was deleted."
+                }
                 Log.i("yt-msd", "sync ${synced.key}: ok=" + outcome.ok + " pulled=" + outcome.pulled +
                     " deleted=" + outcome.deleted + " failed=" + outcome.failed.size)
             } catch (problem: Exception) {
-                _status.value = "Syncing $title stopped: " + (problem.message ?: problem.javaClass.simpleName) +
-                    "  Nothing was deleted."
+                if (pass != syncPass.get()) {
+                    // Cancel Sync hung up the socket this pull was reading. The file it was reading did not
+                    // arrive, nothing was deleted, and the words the person needs are the words the press
+                    // answered with - a socket error is a word about this phone's plumbing, said to a person
+                    // who just told the plumbing to stop.
+                    Log.i("yt-msd", "sync ${chain.key}: canceled with a file in mid-pull")
+                } else {
+                    _status.value = "Syncing $title stopped: " + (problem.message ?: problem.javaClass.simpleName) +
+                        "  Nothing was deleted."
+                }
                 Log.w("yt-msd", "sync ${chain.key} stopped: ${problem.message}")
             } finally {
-                _syncing.value = null
+                // A sync a cancel skipped over must not clear the flag of a sync a person ordered after
+                // the cancel.
+                if (pass == syncPass.get()) _syncing.value = null
             }
         }
+    }
+
+    /**
+     * Stop the syncs running and queued, until the next sync check.
+     *
+     * A Force Sync on a chain whose host is answering slowly, and a timed pass that queued a sync for
+     * every chain the phone follows, are work a person can want off in the middle of them - the PC is a
+     * laptop across the room, the phone is about to leave the Wi-Fi it is on, the person is going out.
+     * The press stops a running pull by hanging up the socket it is reading (a phone cannot unreceive the
+     * bytes it is being sent, and it can refuse the next ones), and it drops every chain sitting in the
+     * worker's queue by moving the number a queued sync is checked against.
+     *
+     * It is not a pause. [pauseSync] gates the timed passes and lets a Force Sync through; this is the
+     * other thing - it stops what is running now, and it stops nothing after the next check. The next
+     * timed pass is queued under a new number and reads its gates as it always did, and so does the next
+     * Force Sync. A chain's pause, binding and interval are untouched.
+     */
+    fun cancelRunningSyncs() {
+        syncPass.incrementAndGet()
+        _syncing.value = null
+        // The one way to stop a pull in the middle of a file is to stop the socket it is reading, and a
+        // pull that lost its socket is a file that did not arrive - which is the one outcome that leaves
+        // nothing deleted and the chain's folder exactly as it was.
+        sync?.close()
+        _status.value = "Sync canceled. Nothing the phone had queued is going to run. The next sync " +
+            "check, and any Force Sync, start again."
     }
 
     /** A card's Force Sync. It runs through no gate, as the desktop's card's press runs through none. */
@@ -389,16 +586,18 @@ class SyncViewModel : ViewModel() {
     /**
      * Change the shape a chain keeps its files in, and say what the next sync will do about it.
      *
-     * The switch is not a rename of what is on the phone: the small copies arrive on the next sync, and
-     * the copies of the other shape go with them, because a chain's folder holds the shape the chain
-     * keeps and not both. [ChainSync.plan] is the rule, and it needs no help from here.
+     * The switch is not a rename of what is on the phone. A full copy and a 96k copy are the same name on
+     * this phone now, so the chain's record is what knows the difference, and the next sync reads it: it
+     * pulls the folder again in the shape the chain has just been set to, landing each file on top of the
+     * copy of the other shape, and it removes the files of the shape the chain has stopped keeping.
+     * [ChainSync.plan] is that rule, and it needs no help from here.
      */
     fun setQuality(chain: PhoneChain, quality: String) {
         val store = store ?: return
         val wanted = Protocol.normalizePullProfile(quality)
         _chains.value = store.save((store.find(chain.key) ?: chain).copy(quality = wanted))
         _status.value = "Chain " + chain.name.ifEmpty { chain.code } + " keeps " +
-            ChainSync.qualityWords(wanted) + ". Force Sync pulls them and removes the rest."
+            ChainSync.qualityWords(wanted) + ". Force Sync pulls the folder again in that shape."
         refreshPlaying()
     }
 
@@ -410,11 +609,15 @@ class SyncViewModel : ViewModel() {
     fun deleteChain(chain: PhoneChain) {
         val store = store ?: return
         _chains.value = store.remove(chain.key)
+        _hostLists.value = _hostLists.value - chain.key
         if (sync?.connectedKey == chain.key) sync?.close()
         if (_playing.value?.key == chain.key) {
             _playing.value = null
             _tracks.value = emptyList()
         }
+        // Its tab goes with it, and the player moves to the tab at the front of the strip - which is the
+        // YouTube search tab when this was the phone's only chain.
+        publishTabs()
         _status.value = "Chain " + chain.name.ifEmpty { chain.code } + " deleted. Its files stay on the " +
             "phone - take them off the player first if you want them gone."
     }
@@ -429,15 +632,10 @@ class SyncViewModel : ViewModel() {
      * the thing the person just synced.
      */
     private fun showChain(chain: PhoneChain, host: List<HostFile>) {
-        lastHost = host
-        _playing.value = chain
-        _tracks.value = host.map { file ->
-            Track(file.name, file.size, file.sha256, Protocol.transcodedName(file.name, chain.quality))
-        }
+        _hostLists.value = _hostLists.value + (chain.key to host)
+        publishTabs()
+        selectTab(chain.key)
     }
-
-    /** The host's list the player is showing, so a quality change can re-name its rows. */
-    private var lastHost: List<HostFile> = emptyList()
 
     /**
      * Rebuild the player's rows from the chain it is showing and the shape that chain keeps.
@@ -451,9 +649,7 @@ class SyncViewModel : ViewModel() {
         val shown = _playing.value ?: return
         val chain = store?.find(shown.key) ?: shown
         _playing.value = chain
-        _tracks.value = lastHost.map { file ->
-            Track(file.name, file.size, file.sha256, Protocol.transcodedName(file.name, chain.quality))
-        }
+        _tracks.value = rowsFor(chain)
     }
 
     /** The chain the player is showing. Null before any chain has synced. */
@@ -515,6 +711,18 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
+     * Hang up the phone's connection, as a host that has had enough of this session would.
+     *
+     * A phone keeps its connection warm after a sync, and a check whose host answers one session and then
+     * closes the socket - which is what the recorded host does, having walked its recording - needs the
+     * phone to pair again before the next sync is worth asking for. A person gets this by deleting the
+     * chain and adding it; a check gets it here.
+     */
+    internal fun dropConnectionForChecks() {
+        sync?.close()
+    }
+
+    /**
      * The network this phone is on, in the words a chain's binding is typed from.
      *
      * Empty is the honest answer on the Android versions that will not tell an app without a location
@@ -525,37 +733,20 @@ class SyncViewModel : ViewModel() {
     fun currentSsid(): String = sync?.currentSsid() ?: ""
 
     /**
-     * The shape every chain keeps its files in, from the Settings page.
+     * The shapes a chain can be set to, in the order the Add Chain page and a chain's card show them.
      *
-     * It is written on every chain, and a chain keeps the shape it is written with: the desktop's quality
-     * choices are per chain (`deletion_mode` and the chain's own settings live on its record), and a phone
-     * with one Settings page and no per-chain quality box has one answer, which is the shape for all of
-     * them. The chains' own [PhoneChain.quality] field stays per chain so a build that grows a per-chain
-     * box has somewhere to write, and a new chain inherits the shape the Settings page is set to.
+     * Per chain and nowhere else. The size a chain's folder is on a phone is a fact about the folder that
+     * chain mirrors - 400 tracks of an hour at 320 kbps is 57 GB, and a chain of sermons at 96k is 4 GB -
+     * so the choice is made when the chain is made, on its Add Chain page, and changed on its card. A
+     * phone with one Settings row for every chain has one answer for every PC it is joined to, which is
+     * not two PCs' libraries and not one phone's problem.
      */
-    fun setQualityAll(quality: String) {
-        val store = store ?: return
-        val wanted = Protocol.normalizePullProfile(quality)
-        defaultQuality = wanted
-        // Written in the opposite order on purpose: `ChainStore.save` puts the chain it writes at the head
-        // of the list, so a pass that walked the cards in order moved each chain to the front as it went and
-        // the whole list came back reversed - a person pressing 128k in Settings had their chain cards
-        // shuffled under them for no reason.
-        store.all().reversed().forEach { chain -> store.save(chain.copy(quality = wanted)) }
-        _chains.value = store.all()
-        _status.value = "Chains keep " + ChainSync.qualityWords(wanted) + ". Force Sync pulls that " +
-            "shape and removes the rest."
-        refreshPlaying()
-    }
-
-    /** The shape new chains start with - the Settings page's, which is the full copy until it is not. */
-    fun qualityDefault(): String = defaultQuality
-
-    private var defaultQuality: String = Protocol.PULL_PROFILE_RAW
+    fun qualityChoices(): List<String> = ChainSync.QUALITIES
 
     /** The chains, as their cards read right now. */
     fun cardRows(chain: PhoneChain): List<String> =
-        ChainSync.cardRows(chain, folderFor(chain).listFiles()?.size ?: 0, System.currentTimeMillis())
+        ChainSync.cardRows(chain, filesForChain(chain).size, System.currentTimeMillis())
+
 
     /**
      * The Settings page's interval. Zero is "only when pressed".

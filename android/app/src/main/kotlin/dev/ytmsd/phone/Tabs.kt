@@ -1,0 +1,82 @@
+// Open Source Software under the Apache License, Version 2.0
+// Part of the yt-msd phone client (dev.ytmsd.phone).
+//
+// The tabs the player page is built out of. A phone has chains, and the desktop puts a chain's files in
+// one folder per chain (`ChainSync`, and `folderFor` in `PhoneSync`); a phone with three PCs on the
+// screen and one undifferentiated list of files is a phone whose player does not say which machine a
+// file came from. So the player has one tab per chain, in the order the chain cards are in, and the tab
+// that is not a feature yet: YouTube search.
+//
+// The search tab is in this list and not a button on the header because it is the same kind of thing a
+// chain tab is - a place the player page can be - and the plan (`feature-android-client-2026-11-26.md`,
+// milestones M2 and M3) has it answering the PC's yt-dlp and the PC's filters. It is a placeholder in
+// this build, and it says so on the page it opens.
+//
+// The rules are here, in plain Kotlin with no views in them, for the same reason `PlayQueue` and
+// `ChainSync` are: the window should be a reader of them, and a check should be able to drive them
+// without a window.
+package dev.ytmsd.phone
+
+/**
+ * One tab on the player page.
+ *
+ * [key] is the chain's own key (`PhoneChain.key` - one code on two machines is two chains) for a chain
+ * tab, and [PlayerTabs.SEARCH_KEY] for the search tab. The key, and not the label, is what the window
+ * and the view-model hand each other: two chains can be called by the same name by the person who typed
+ * them, and a tab picked by its name would pick the first of them.
+ */
+data class PlayerTab(val key: String, val label: String, val isSearch: Boolean = false)
+
+object PlayerTabs {
+
+    /** The tab that is not a chain. Not a chain key, so it cannot collide with one: a chain key is
+     *  `ip:port:code`, and that shape has colons in it. */
+    const val SEARCH_KEY = "youtube-search"
+
+    /** The name the plan uses for the feature the tab stands in for. */
+    const val SEARCH_LABEL = "YouTube search"
+
+    /** The tabs, in the order the window shows them: the chains in the order the cards are in, and the
+     *  search tab last, where a person looking for something that is not on a PC would look. */
+    fun tabsFor(chains: List<PhoneChain>): List<PlayerTab> =
+        chains.map { tabFor(it) } + PlayerTab(SEARCH_KEY, SEARCH_LABEL, isSearch = true)
+
+    fun tabFor(chain: PhoneChain): PlayerTab = PlayerTab(chain.key, labelFor(chain))
+
+    /** The tab's caption: the phone's own name for the chain, the host's name when the person never
+     *  typed one, and the code when there is no name at all - the same three choices the chain card's
+     *  title makes (`cardView` in `MainActivity`). */
+    fun labelFor(chain: PhoneChain): String =
+        chain.name.ifEmpty { chain.hostChainName.ifEmpty { chain.code } }
+
+    /** The chain a tab names, out of the chains the phone has. Null is the search tab, and a tab whose
+     *  chain has been deleted - both of which are the player page having no chain to show. */
+    fun chainFor(key: String?, chains: List<PhoneChain>): PhoneChain? =
+        chains.firstOrNull { it.key == key }
+
+    /** Is this the search tab? Null is no tab at all, which is what a player page with nothing chosen is. */
+    fun isSearch(key: String?): Boolean = key == SEARCH_KEY
+}
+
+/**
+ * The rows the search tab shows.
+ *
+ * The tab is the plan's next two milestones and not this build: M2 is a phone asking the PC's yt-dlp to
+ * resolve a YouTube link and playing what it answers with, M3 is a search that runs on the PC's filters,
+ * history and tags so that the phone and the desktop answer the same query the same way
+ * (`feature-android-client-2026-11-26.md`). A tab that shows a search box with nothing behind it is a
+ * control that lies, so this tab says what is coming, in the plan's own words.
+ */
+object SearchTab {
+
+    val rows: List<String> = listOf(
+        "YouTube search - the next feature, not this build.",
+        "M2  A link played through the PC: the phone asks this host to resolve a YouTube link with its " +
+            "yt-dlp, and plays what it answers with. The desktop already does this (Settings -> YouTube, " +
+            "and the Playlink box); the phone has no wire to the PC's yt-dlp yet.",
+        "M3  A search run on the PC's filters: the phone searches YouTube with the filters, history and " +
+            "tags the desktop already keeps, and plays what it picks out of the answers.",
+        "Until then the phone plays what its chains have: Take a file on a chain tab, and it plays here.",
+        "Nothing on this tab is a file, and no file is on this tab.",
+    )
+}

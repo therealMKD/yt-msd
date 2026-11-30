@@ -256,7 +256,11 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
      * that opens after a sync shows that chain's list, and a list a person reads is a list the host
      * must still be connected to.
      */
-    fun syncChain(chain: PhoneChain, onProgress: (String) -> Unit = {}): SyncOutcome {
+    fun syncChain(
+        chain: PhoneChain,
+        onProgress: (String) -> Unit = {},
+        onLanded: (HostFile) -> Unit = {},
+    ): SyncOutcome {
         val (opened, why) = open(chain)
         if (!opened) return SyncOutcome(ok = false, pulled = 0, deleted = 0, kept = 0, words = why)
         val (host, problem) = files()
@@ -267,21 +271,23 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         val wire = client
             ?: return SyncOutcome(ok = false, pulled = 0, deleted = 0, kept = 0, words = "the phone has no chain open to ask")
         onProgress("Reading " + (chain.name.ifEmpty { chain.code }) + " - " + host.size + " file(s) on the host")
-        return ChainSync(folderFor(chain), chain.quality).run(wire, host, onProgress)
+        return ChainSync(folderFor(chain), chain.quality, chain.storedQuality).run(wire, host, onProgress, onLanded)
     }
 
     /**
      * Pull one file a host offers, into the chain folder, in the shape that chain keeps.
      *
-     * The name the file lands under is the name the host named in its `SENDING` answer for this profile
-     * - its own name for a raw pull, `title-128k-phone.mp3` for a 128k one - which is the same rule
-     * [ChainSync.plan] decides a mirror by, so a file taken by hand and a file taken by a sync are the
-     * same file with the same name, and a chain that already holds one does not pull it twice.
+     * The file lands under the name the host's own list gives it - `title.mp3`, with no shape in it -
+     * which is the same rule [ChainSync.plan] decides a mirror by, so a file taken by hand and a file
+     * taken by a sync are the same file with the same name, and a chain that already holds one does not
+     * pull it twice. The name the host's `SENDING` answer gives the copy it made (`title-128k-phone.mp3`)
+     * is that copy's name in the host's own phone-copy folder, and the phone has no use for a second name
+     * for a file the person can already see on the PC.
      */
     fun take(chain: PhoneChain, file: HostFile, onProgress: ((Long, Long) -> Unit)? = null): Triple<Boolean, String, File> {
         val (opened, why) = open(chain)
         if (!opened) return Triple(false, why, folderFor(chain))
-        val target = File(folderFor(chain), Protocol.transcodedName(file.name, chain.quality))
+        val target = File(folderFor(chain), ChainSync.phoneName(file.name))
         val first = pullOnce(file, target, chain.quality, onProgress)
         if (first.first || !hostClosedTheWire(first.second)) return first
 
@@ -309,13 +315,18 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         wire.stopWarm()
         return try {
             val arrived = wire.pull(file.name, target, quality, onProgress)
-            val landed = File(target.parentFile, File(arrived.filename).name)
-            if (arrived.ok && landed.path != target.path) {
-                if (landed.exists()) landed.delete()
-                target.renameTo(landed)
-            }
-            Triple(arrived.ok, arrived.note, if (arrived.ok) landed else target)
+            // A chain keeping small copies that was answered with the file as the host has it keeps nothing:
+            // the bytes are the file the phone asked to stop having, and under one plain name they land on
+            // top of the very file the row says is the small copy. The words are the two fixes - the yt-msd
+            // on the PC, and this chain's shape - and the press is answered as a take that did not happen,
+            // because the phone is not left holding a file its row says it has.
+            val cameFull = arrived.ok && quality.isNotEmpty() && !arrived.isSmallCopy(quality)
+            if (cameFull) target.delete()
+            Triple(arrived.ok && !cameFull,
+                   arrived.note + if (cameFull) "  " + ChainSync.fullCopyWords(1, quality) else "",
+                   target)
         } catch (problem: Exception) {
+
             Triple(false, "The host closed the connection while sending ${file.name}: " +
                 (problem.message ?: problem.javaClass.simpleName), target)
         } finally {
@@ -338,8 +349,9 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
 
     /** Put the connection away. A phone with a chain list and no open connection is the normal state. */
     fun close() {
-        client?.stopWarm()
-        client?.close()
+        // The socket goes before the pings are joined: a phone that has decided to drop a connection has no
+        // use for a socket left clean, and it should not spend a read timeout putting the warmer away.
+        client?.hangUp()
         client = null
         connectedKey = null
         openedChain = null

@@ -20,8 +20,27 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** What one `PULL_FILE` produced: whether it arrived, and what to say about it. */
-data class PullResult(val ok: Boolean, val note: String, val filename: String)
+/**
+ * What one `PULL_FILE` produced: whether it arrived, and what to say about it.
+ *
+ * [answeredProfile] is the shape the host said it was sending - the `profile` key of its `SENDING`
+ * answer, as `docs/sync-protocol.md` section 2.1 has the host echo it. It is the only way a client can
+ * tell a small copy from a full copy: the size and the checksum it is given are the host's own numbers
+ * for whatever it is sending, and a host built before the shape existed answers a request that named one
+ * with the file as it lies in the hosted folder, key for key as it always answered. [bytes] is the size
+ * that landed, so a caller can say the same thing in numbers.
+ */
+data class PullResult(
+    val ok: Boolean,
+    val note: String,
+    val filename: String,
+    val answeredProfile: String = Protocol.PULL_PROFILE_RAW,
+    val bytes: Long = 0L,
+) {
+    /** Did this answer send a smaller copy than the [askedProfile] asked for? */
+    fun isSmallCopy(askedProfile: String): Boolean =
+        answeredProfile.isNotEmpty() && answeredProfile == Protocol.normalizePullProfile(askedProfile)
+}
 
 class WireClient(
     val hostIp: String,
@@ -61,6 +80,27 @@ class WireClient(
         stopWarm()
         channel?.close()
         channel = null
+    }
+
+    /**
+     * Hang up for good: the socket first, and the pings after it.
+     *
+     * [close] stops the pings before it closes the socket, because a connection that is being kept has to be
+     * left with no `PONG` unread on it. A connection being thrown away has nothing to be clean for, and a
+     * warmer parked reading a socket nobody is answering makes the thread join take the socket's read timeout
+     * - twelve seconds to put away a connection the phone has already decided to drop, which is a phone that
+     * takes twelve seconds to answer a person who pressed Cancel Sync.
+     */
+    fun hangUp() {
+        val wire = channel
+        val warmer = warmer
+        channel = null
+        this.warmer = null
+        wire?.close()
+        if (warmer != null) {
+            warmPingsDone += warmer.sent
+            warmer.stopNow()
+        }
     }
 
     /**
@@ -272,8 +312,13 @@ class WireClient(
         val sentAs = FrameRead.text(answer, "filename").ifEmpty { filename }
         val size = FrameRead.long(answer, "filesize", 0L)
         val promised = FrameRead.text(answer, "sha256")
+        // The shape the host said it is sending. A host with the field echoes it; a host built before it
+        // existed echoes nothing, and what it sends is the file as it lies in the hosted folder - so an
+        // answer that echoes nothing is answered as the full copy, which is what it is.
+        val answeredProfile = Protocol.normalizePullProfile(FrameRead.text(answer, Protocol.PULL_PROFILE_KEY))
         if (size <= 0 || promised.length != Protocol.SHA256_HEX_LENGTH) {
-            return PullResult(false, "the host named no size or no checksum for $filename", sentAs)
+            return PullResult(false, "the host named no size or no checksum for $filename", sentAs,
+                answeredProfile)
         }
         target.parentFile?.mkdirs()
         val arrived = Transfer.receive(wire().stream(), target, size, promised, onProgress)
@@ -282,7 +327,13 @@ class WireClient(
             if (target.exists()) target.length() else -1L,
             if (target.exists()) Transfer.sha256Hex(target) else "",
         )
-        return PullResult(arrived, if (arrived) "$sentAs received" else "$sentAs did not arrive whole", sentAs)
+        return PullResult(
+            arrived,
+            if (arrived) "$sentAs received" else "$sentAs did not arrive whole",
+            sentAs,
+            answeredProfile,
+            if (target.exists()) target.length() else -1L,
+        )
     }
 
 
@@ -369,6 +420,24 @@ class Keepalive(
     fun stop() {
         running = false
         thread?.join(intervalMs + 1_000L)
+        thread = null
+    }
+
+    /**
+     * Stop, and don't wait politely.
+     *
+     * [stop] waits for the sleep/send/read pair in flight to finish, which is right on a socket that is
+     * staying open: a `PONG` left unread is an answer the next exchange reads as its own. A socket that has
+     * been closed has nothing to leave clean, and a ten-second sleep is a phone that takes ten seconds to
+     * hang up - ten seconds a person who pressed Cancel Sync waits, and ten seconds the next chain in the
+     * queue waits before its own sync can start.
+     */
+    fun stopNow() {
+        running = false
+        thread?.let {
+            it.interrupt()
+            it.join(intervalMs + 1_000L)
+        }
         thread = null
     }
 }

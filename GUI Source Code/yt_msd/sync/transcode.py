@@ -34,6 +34,7 @@ import threading
 from pathlib import Path
 from typing import Optional, Tuple
 
+from yt_msd.subproc import _hidden_window_kwargs
 from yt_msd.sync import protocol
 from yt_msd.sync.transfer import compute_file_sha256
 
@@ -145,9 +146,15 @@ def phone_copy(source, profile: str) -> Tuple[Optional[Path], str]:
         target.parent.mkdir(parents=True, exist_ok=True)
         sink = target.with_name(target.name + ".part")
         try:
+            # `_hidden_window_kwargs` because a host is a windowed program and ffmpeg is a console one:
+            # without it a chain of small copies flashes a black window once per file, on the machine of
+            # the person whose phone is asking for them. The same kwargs every other ffmpeg, yt-dlp and
+            # probe call in this package passes uses - see `yt_msd.subproc`.
             finished = subprocess.run(_conversion_command(ffmpeg, source, profile, sink),
                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                      timeout=CONVERT_TIMEOUT_SECONDS)
+                                      timeout=CONVERT_TIMEOUT_SECONDS,
+                                      **_hidden_window_kwargs())
+
         except subprocess.TimeoutExpired:
             sink.unlink(missing_ok=True)
             return None, (f"Converting {source.name} to {profile} took longer than "

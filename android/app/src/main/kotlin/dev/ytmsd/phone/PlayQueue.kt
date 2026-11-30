@@ -57,7 +57,19 @@ object PlaybackWords {
  * means a track has not been started yet. Under shuffle, `history` is the order the session has played in,
  * which is what makes Previous mean "the one I heard before this one" and not "the one above it in the list".
  */
-class PlayQueue(val names: List<String>, private val random: Random = Random.Default) {
+class PlayQueue(names: List<String>, private val random: Random = Random.Default) {
+
+    /**
+     * The tracks this session plays out of, in the order the list on the screen shows them.
+     *
+     * It is a `var` and not a `val` because the list a phone is playing out of is the list on its screen,
+     * and the screen has more than one list: the tabs are one per chain. A session that was built once, out
+     * of an empty list, and never given the rows that arrived, has nothing to walk - which is the whole of
+     * "Prev/Next doesn't work, it says there are no other files that can be played", and why [reseed]
+     * exists.
+     */
+    var names: List<String> = names
+        private set
 
     var index: Int = -1
         private set
@@ -72,6 +84,23 @@ class PlayQueue(val names: List<String>, private val random: Random = Random.Def
     private val history = mutableListOf<Int>()
 
     val size: Int get() = names.size
+
+    /**
+     * Change the list this session plays out of, standing on [keep] when the new list holds it.
+     *
+     * The session's own settings - shuffle, stop-after-current - are kept, because they are the person's
+     * settings and not the list's: switching from one chain's tab to another is not a person asking for
+     * shuffle to be turned off. The shuffle's order is rebuilt, because an order made out of one chain's
+     * tracks is not an order over another chain's tracks, and standing on the track that is playing, when
+     * the new list holds it, is what keeps a track playing across a switch.
+     */
+    fun reseed(names: List<String>, keep: String? = null): Int {
+        this.names = names
+        history.clear()
+        index = keep?.let { names.indexOf(it) }?.takeIf { it >= 0 } ?: -1
+        if (shuffled && index >= 0) history.add(index)
+        return index
+    }
 
     /** The track the session is standing on, or null when it has not started. */
     fun current(): String? = names.getOrNull(index)

@@ -20,6 +20,7 @@ build_dir/
 build_dir_gui/
 ffmpeg_extracted/
 dist/
+tmp/
 
 # The refactor harness and everything inside it - the wave scripts, verify.py, and the
 # approved_edits.txt baseline recorded with --record. Untracked deliberately: it is scaffolding for

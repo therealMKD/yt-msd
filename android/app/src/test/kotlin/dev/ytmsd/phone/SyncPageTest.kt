@@ -16,8 +16,10 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.ytmsd.protocol.Protocol
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,7 +65,9 @@ class SyncPageTest {
         assertEquals(View.GONE, activity.syncPage.visibility)
         assertEquals(View.GONE, activity.addChainPage.visibility)
         assertEquals(View.GONE, activity.settingsPage.visibility)
-        assertTrue(captions(activity.playerPage).contains("Take"))
+        // No `Take` press on the player page. The press that takes a file and plays it is the second tap on
+        // its row, in the list, where a person's finger already is.
+        assertTrue(captions(activity.playerPage).none { it == "Take" })
         assertTrue(activity.playerPage.tree().filterIsInstance<Playbar>().isNotEmpty())
     }
 
@@ -74,9 +78,13 @@ class SyncPageTest {
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
         activity.syncButton.performClick()
         settle()
-        // The presses a chain has on a phone: Force Sync, Pause Sync, Bind Wi-Fi, and the card's own ✕.
+        // The presses a chain has on a phone: Force Sync, Pause Sync, Bind Wi-Fi, the card's own ✕, and
+        // the three shapes this chain's files can be kept in. The page's own presses are Cancel Sync, the
+        // one that stops what is running, and Add Chain.
         assertTrue(captions(activity.syncPage).containsAll(
-            listOf("Force Sync", "Pause Sync", "Bind Wi-Fi", "\u2715", "Add Chain")))
+            listOf("Force Sync", "Pause Sync", "Bind Wi-Fi", "\u2715", "Add Chain", "Cancel Sync",
+                "Full copy", "128k copies", "96k copies")))
+
         // The Settings press is on the player's header, where a person who is not looking at a chain list
         // can reach it.
         assertTrue(captions(activity.playerPage).contains("Settings"))
@@ -93,7 +101,7 @@ class SyncPageTest {
     }
 
     @Test
-    fun `Add Chain carries a name, a code, a Scan, an address and Connect, and no port box`() {
+    fun `Add Chain carries a name, a code, a Scan, an address, the shape it will keep, and Connect, and no port box`() {
         val activity = opened()
         settle()
         activity.syncButton.performClick()
@@ -101,16 +109,29 @@ class SyncPageTest {
         button(activity.syncPage, "Add Chain").performClick()
         settle()
         assertEquals(View.VISIBLE, activity.addChainPage.visibility)
-        assertTrue(captions(activity.addChainPage).containsAll(listOf("Scan", "Connect")))
+        assertTrue(captions(activity.addChainPage).containsAll(
+            listOf("Scan", "Connect", "Full copy", "128k copies", "96k copies")))
         box(activity.addChainPage, "Sync code")
         box(activity.addChainPage, "Host IP")
         assertTrue(activity.addChainPage.tree().filterIsInstance<EditText>()
             .none { it.hint.toString().equals("Port", ignoreCase = true) })
+        // The page says which shape the chain is being made with, and the press that chooses it is the
+        // answer: a chain made here is on a shape from its first sync.
+        val said = activity.addChainPage.tree().filterIsInstance<TextView>().map { it.text.toString() }
+        assertTrue("the page does not say the shape it is about to make the chain with: " + said,
+            said.any { it.startsWith("Files on the phone:") })
+        button(activity.addChainPage, "96k copies").performClick()
+        settle()
+        assertEquals("the shape line did not answer the press",
+            "Files on the phone: 96k copies",
+            activity.addChainPage.tree().filterIsInstance<TextView>()
+                .first { it.text.toString().startsWith("Files on the phone:") }.text.toString())
         assertEquals(View.GONE, activity.syncPage.visibility)
     }
 
+
     @Test
-    fun `Settings carries the interval and the shape, and the box starts at the number saved`() {
+    fun `Settings carries the interval and no shape, because the shape is a chain's own choice`() {
         val activity = opened()
         settle()
         activity.syncButton.performClick()
@@ -119,9 +140,42 @@ class SyncPageTest {
         settle()
         assertEquals(View.VISIBLE, activity.settingsPage.visibility)
         assertEquals(activity.model.intervalMinutes.value, activity.shownIntervalMinutes())
-        assertTrue(captions(activity.settingsPage).containsAll(listOf("Full copy", "128k copies", "96k copies")))
-        assertEquals(ChainSync.QUALITIES.size, listOf("Full copy", "128k copies", "96k copies").size)
+        for (shape in listOf("Full copy", "128k copies", "96k copies")) {
+            assertFalse("the $shape press is on the Settings page, where one press would set every chain " +
+                "the phone is joined to", captions(activity.settingsPage).contains(shape))
+        }
+        // The shapes are where the chain is: on its card.
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.syncButton.performClick()
+        settle()
+        assertTrue(captions(activity.syncPage).containsAll(listOf("Full copy", "128k copies", "96k copies")))
     }
+
+    @Test
+    fun `the shape pressed on a card is that chain's shape, and the chain not pressed keeps its own`() {
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.addChainForTest("Kitchen", "192.168.1.30", "4321")
+        activity.syncButton.performClick()
+        settle()
+
+        // The newest chain's card is the first card, so the first shape press on the page is that card's.
+        // Two chains are two PCs' folders, and the phone is free to keep one of them at 96k and the other
+        // at the full copy - which is the whole reason the shapes are not in Settings.
+        button(activity.syncPage, "96k copies").performClick()
+        settle()
+        val chains = activity.model.chains.value
+        assertEquals("the card that was pressed did not take the shape it was pressed to",
+            Protocol.PULL_PROFILE_96K, chains.first().quality)
+        assertEquals("the chain that was not pressed moved off the shape it was keeping",
+            Protocol.PULL_PROFILE_RAW, chains.last().quality)
+        assertTrue("the card does not say the shape it is on: " +
+            activity.syncPage.tree().filterIsInstance<TextView>().map { it.text.toString() },
+            activity.syncPage.tree().filterIsInstance<TextView>()
+                .any { it.text.toString().contains("96k copies + Mirror") })
+    }
+
 
     @Test
     fun `the phone's own back press walks the pages in the plan's order`() {
@@ -199,6 +253,15 @@ class SyncPageTest {
         val add = button(activity.syncPage, "Add Chain")
         assertTrue(add.hasOnClickListeners())
         assertEquals("Add Chain", add.contentDescription.toString())
+
+        // Cancel Sync is on the page the running sync is on, and to the left of Add Chain: the press that
+        // stops what is running sits beside the press that adds what comes next.
+        val cancel = button(activity.syncPage, "Cancel Sync")
+        assertTrue(cancel.hasOnClickListeners())
+        assertEquals("Cancel Sync", cancel.contentDescription.toString())
+        assertEquals("Cancel Sync is not the first press in the Sync page's header, left of Add Chain: " +
+            activity.syncHeaderPressesForTest(), listOf("Cancel Sync", "Add Chain"),
+            activity.syncHeaderPressesForTest())
     }
 
     @Test
@@ -234,6 +297,168 @@ class SyncPageTest {
         assertEquals(View.VISIBLE, bar.visibility)
         assertEquals(activity.playerPage.childCount - 1, activity.playerPage.indexOfChild(bar))
     }
+
+    @Test
+    fun `the player's tabs are one per chain, and the YouTube search tab beside them`() {
+        val activity = opened()
+        settle()
+        // The tabs are chains, so a phone with no chains has the one tab that is not a chain.
+        assertEquals(listOf("YouTube search"), activity.tabCaptionsForTest())
+
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.addChainForTest("Kitchen", "192.168.1.30", "4321")
+        settle()
+        assertEquals(
+            "the player's tabs are not one per chain with the search tab last: " + activity.tabCaptionsForTest(),
+            listOf("Kitchen", "Front Room", "YouTube search"),
+            activity.tabCaptionsForTest(),
+        )
+
+        // The tabs sit under the status area, where a person looking at the player is already looking, and
+        // above the list of songs they are the tabs of.
+        val page = activity.playerPage
+        val status = page.indexOfChild(activity.statusLine)
+        val tabs = page.indexOfChild(activity.tabStrip)
+        val list = page.indexOfChild(activity.trackList)
+        assertTrue("the tabs are not under the status line: $status then $tabs", status < tabs)
+        assertTrue("the tabs are not above the songs: $tabs then $list", tabs < list)
+    }
+
+    @Test
+    fun `a chain's tab shows that chain's songs, and only its songs`() {
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.addChainForTest("Kitchen", "192.168.1.30", "4321")
+        settle()
+        val front = activity.model.chains.value.first { it.name == "Front Room" }
+        val kitchen = activity.model.chains.value.first { it.name == "Kitchen" }
+        for ((chain, name) in listOf(front to "one.mp3", kitchen to "two.mp3")) {
+            val folder = folderOf(activity, chain)
+            folder.mkdirs()
+            File(folder, name).writeBytes(ByteArray(1_024))
+        }
+        activity.model.selectTab(kitchen.key)
+        settle()
+        assertEquals("Kitchen", activity.selectedTabCaptionForTest())
+        assertEquals("the Kitchen tab is not showing Kitchen's songs",
+            listOf("two.mp3"), activity.model.tracks.value.map { it.local })
+        assertTrue("the tab shows a file the phone is not holding, with the host's bytes on it",
+            activity.model.tracks.value.single().isOnPhone(folderOf(activity, kitchen)))
+        assertEquals("the row is not titled by the name on the PC and the bytes on the phone",
+            "two.mp3  (1 KB on the phone)", activity.rowLabelForTest(0))
+
+        activity.pressTabForTest("Front Room")
+        settle()
+        assertEquals("Front Room", activity.selectedTabCaptionForTest())
+        assertEquals("the Front Room tab is not showing Front Room's songs",
+            listOf("one.mp3"), activity.model.tracks.value.map { it.local })
+        assertEquals("the bar kept standing on a row the new tab does not have",
+            -1, activity.queueIndexForTest())
+    }
+
+    @Test
+    fun `the YouTube search tab is the plan's words, and no files and no press`() {
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settle()
+        activity.pressTabForTest("YouTube search")
+        settle()
+        assertEquals(View.VISIBLE, activity.searchPane.visibility)
+        assertEquals(View.GONE, activity.trackList.visibility)
+        val words = activity.searchPane.tree().filterIsInstance<TextView>().joinToString(" ") { it.text.toString() }
+        assertTrue("the search tab does not say what it is for: " + words,
+            words.contains("YouTube search") && words.contains("M2") && words.contains("M3"))
+        assertTrue("the search tab names a file it cannot name", activity.model.tracks.value.isEmpty())
+
+        // And back to a chain, where the list is.
+        activity.pressTabForTest("Front Room")
+        settle()
+        assertEquals(View.VISIBLE, activity.trackList.visibility)
+        assertEquals(View.GONE, activity.searchPane.visibility)
+    }
+
+    @Test
+    fun `pressing a row twice plays it, and pressing it once does not`() {
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settle()
+        val chain = activity.model.chains.value.first()
+        val folder = folderOf(activity, chain)
+        folder.mkdirs()
+        File(folder, "one.mp3").writeBytes(ByteArray(1_024))
+        File(folder, "two.mp3").writeBytes(ByteArray(1_024))
+        activity.model.selectTab(chain.key)
+        settle()
+        assertEquals(2, activity.trackAdapter.count)
+
+        // The window's own clock, because a check cannot make a phone's clock run two presses half a second
+        // apart. One press stands the bar on the row; two presses on it play it.
+        activity.tapClockForChecks = { 1_000L }
+        activity.pressRowForTest(1)
+        settle()
+        assertEquals("a single press played a track", null, activity.playingNameForTest())
+        assertEquals("a single press did not stand the bar on the row", 1, activity.queueIndexForTest())
+
+        activity.tapClockForChecks = { 1_000L + RowTaps.DOUBLE_TAP_MS - 1L }
+        activity.pressRowForTest(1)
+        settle()
+        assertEquals("two presses on the row did not play it", "two.mp3", activity.playingNameForTest())
+
+        // The second press is the `Take` press on that row, so it plays the file named - the file the row is
+        // titled by, and not the file the bar was last standing on.
+        activity.tapClockForChecks = { 20_000L }
+        activity.pressRowForTest(0)
+        activity.tapClockForChecks = { 20_100L }
+        activity.pressRowForTest(0)
+        settle()
+        assertEquals("the double press played the row the bar was on, and not the row pressed",
+            "one.mp3", activity.playingNameForTest())
+    }
+
+    @Test
+    fun `the list on the screen is the list the bar walks, across a tab switch`() {
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.addChainForTest("Kitchen", "192.168.1.30", "4321")
+        settle()
+        listOf("Front Room" to listOf("one.mp3", "two.mp3"), "Kitchen" to listOf("three.mp3")).forEach {
+            (chainName, names) ->
+            val folder = folderOf(activity, activity.model.chains.value.first { it.name == chainName })
+            folder.mkdirs()
+            names.forEach { name -> File(folder, name).writeBytes(ByteArray(1_024)) }
+        }
+        val front = activity.model.chains.value.first { it.name == "Front Room" }
+        activity.model.selectTab(front.key)
+        settle()
+
+        // The queue is the list on the screen. A session built once out of an empty list and never told the
+        // rows that arrived has nothing to walk, and the bar answers `this is the last track in the host's
+        // list` over a screen full of files.
+        assertEquals(listOf("one.mp3", "two.mp3"), activity.queueNamesForTest())
+        assertEquals(-1, activity.queueIndexForTest())
+        assertEquals(0, activity.queueForTest().next())
+        assertEquals("one.mp3", activity.queueForTest().current())
+        assertEquals(1, activity.queueForTest().next())
+        assertEquals("two.mp3", activity.queueForTest().current())
+        assertNull("the last row walked off the end of the list", activity.queueForTest().next())
+        assertEquals(0, activity.queueForTest().previous())
+
+        // The other tab is its own list, and the bar goes with it.
+        activity.pressTabForTest("Kitchen")
+        settle()
+        assertEquals(listOf("three.mp3"), activity.queueNamesForTest())
+        assertEquals("the bar kept standing on a row of the tab it left", -1, activity.queueIndexForTest())
+        assertEquals("the bar does not start at the first row of the tab it came to",
+            0, activity.queueForTest().next())
+        assertEquals("three.mp3", activity.queueForTest().current())
+        assertNull("the only row of the tab walked off the end of the list", activity.queueForTest().next())
+    }
+
+    private fun folderOf(activity: MainActivity, chain: PhoneChain) = activity.model.folderFor(chain)
 }
 
 /**

@@ -803,7 +803,38 @@ if FFMPEG:
               NEEDLESS[:2])
     finally:
         transcode.ffmpeg_path = NO_FFMPEG
+
+    # A host is a windowed program, and ffmpeg is a console one. Every small copy a chain asked for ran
+    # ffmpeg in a new console, so a chain of 96k copies was a row of black windows marching across the
+    # screen of the PC whose phone was being served. The package's own answer to that is
+    # `yt_msd.subproc._hidden_window_kwargs`, used by every other ffmpeg, yt-dlp and probe call in the
+    # program; this asks the conversion what kwargs it was called with, on a recording of its own so the
+    # cache does not answer the question before the conversion is.
+    make_recording(TRANSCODE_FOLDER, "quiet.mp3", "320k", seconds=2, mtime=FIXED_MTIME + 120)
+    REAL_RUN = subprocess.run
+    SEEN = {}
+
+    def _run_and_record(command, **kwargs):
+        SEEN.update({"argv": list(command), "kwargs": dict(kwargs)})
+        return REAL_RUN(command, **kwargs)
+
+    transcode.subprocess.run = _run_and_record
+    try:
+        QUIET = transcode.phone_copy(TRANSCODE_FOLDER / "quiet.mp3", "128k")
+    finally:
+        transcode.subprocess.run = REAL_RUN
+    check("PW50 a conversion is asked for with its window hidden and its output taken - no console per file on the host's own screen",
+          QUIET[0] is not None
+          and bool(SEEN.get("argv")) and SEEN["argv"][0] == FFMPEG
+          and SEEN["kwargs"].get("stdout") is subprocess.DEVNULL
+          and SEEN["kwargs"].get("stderr") is subprocess.PIPE
+          and "shell" not in SEEN["kwargs"]
+          and (sys.platform != "win32"
+               or (int(SEEN["kwargs"].get("creationflags", 0)) & 0x08000000) == 0x08000000
+               and SEEN["kwargs"].get("startupinfo") is not None),
+          SEEN.get("kwargs"))
 else:
+
     check("PW42-PW49 the small-copy checks need this machine's ffmpeg", False,
           "ffmpeg not found; these checks are not run without it")
 

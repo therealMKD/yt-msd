@@ -2,10 +2,11 @@
 // Part of the yt-msd phone client (dev.ytmsd.phone).
 //
 // The window, in four pages. A phone has chains, and a chain on a phone is a card - the same thing the
-// desktop's sync window shows, at a size a phone screen is, with the four presses a chain has on a phone:
-// Force Sync, Pause Sync, Bind Wi-Fi, Delete. Add Chain is where a chain comes from, Settings is where the
-// interval and the shape of the files live, and the player page is what the phone is for: the chain's
-// files, the one press that puts a file on the phone and starts it, and the bar.
+// desktop's sync window shows, at a size a phone screen is, with the presses a chain has on a phone:
+// Force Sync, Pause Sync, Bind Wi-Fi, Delete, and the shapes its files are kept in. Add Chain is where a
+// chain comes from, with the shape it will keep asked for as the chain is named; Settings is the interval
+// alone, because a size is a fact about one chain's folder and not about the phone; the player page is
+// what the phone is for: the chain's files, and the bar.
 //
 // The pages are reached in one order and left in the same order by the phone's own back press - Add Chain
 // to Sync to Player to out - so there is no back arrow anywhere: a phone has a back button on it, and an
@@ -14,9 +15,9 @@
 //
 // Every press on a chain card is answered on the status line with the host's own words when a host
 // answered, and with the reason the phone has when no host did. Nothing in this file decides anything
-// about a chain: the gates, the pause, the binding, the interval, the quality, and the mirror's plan are
-// in `SyncViewModel.kt`, `Chains.kt` and `ChainSync.kt`, all of which are testable with no window, and
-// this file is a reader of the flows they publish.
+// about a chain: the gates, the pause, the binding, the interval, the quality, the mirror's plan and the
+// cancel are in `SyncViewModel.kt`, `Chains.kt` and `ChainSync.kt`, all of which are testable with no
+// window, and this file is a reader of the flows they publish.
 //
 // It is written with Android views rather than Compose, and the reason is in the version catalog: the
 // Kotlin-owned Compose compiler enforces composability at the call site of `Activity.setContent { }`, and
@@ -91,13 +92,30 @@ class MainActivity : ComponentActivity() {
     internal lateinit var syncPage: LinearLayout
     internal lateinit var addChainPage: LinearLayout
     internal lateinit var settingsPage: LinearLayout
+
+    /** The Sync page's header row, so a check can read the order of the page's own presses. */
+    internal lateinit var syncHeader: LinearLayout
     internal lateinit var syncButton: Button
     internal lateinit var settingsButton: Button
     internal lateinit var addChainButton: Button
-    internal lateinit var takeButton: Button
+    internal lateinit var cancelButton: Button
+
+    /** The player page's tabs, the tab strip's own row of presses. The tab strip and the search tab's
+     *  pane take the same place on the page: the list of a chain's songs, and the words of the tab that
+     *  is not a chain. */
+    internal lateinit var tabStrip: TabStrip
+    internal lateinit var searchPane: LinearLayout
 
     /** The rows the player list is showing, so a row's number is the model's track number. */
     private var trackRows: List<Track> = emptyList()
+
+    /** Which row was pressed twice. A row pressed once is the row the bar works on; a row pressed twice is
+     *  the press that takes the file and plays it. */
+    private val rowTaps = RowTaps()
+
+    /** The clock the double tap is measured on. A window check names its own clock, because a check cannot
+     *  make a phone's clock run two taps half a second apart. */
+    internal var tapClockForChecks: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 
     /** The chain cards, one per chain, and the Add Chain page's list of what a scan found. */
     internal lateinit var chainCards: LinearLayout
@@ -113,6 +131,15 @@ class MainActivity : ComponentActivity() {
     internal lateinit var hostIpBox: EditText
     internal lateinit var intervalBox: EditText
     private var pickedPort = Protocol.SYNC_PORT_START
+
+    /** The shape the Add Chain page is about to write onto the chain it is making. */
+    private var pickedQuality = ChainSync.QUALITY_DEFAULT
+
+    /** The Add Chain page's own line about [pickedQuality], and the three presses that set it. */
+    private var shapeLabel: TextView? = null
+    private var shapeButtons: List<Button> = emptyList()
+
+
 
     private lateinit var playbar: Playbar
     private val ticker = Handler(Looper.getMainLooper())
@@ -255,23 +282,51 @@ class MainActivity : ComponentActivity() {
         }
         column.addView(playerLine)
 
+        // The tabs, under the status area: one per chain, and the YouTube search tab. A phone's chains are
+        // the machines its songs come from, and the list of songs a person is looking at is the list of one
+        // of them - which is what a tab says, and is why the list below it has no chain's name in front of
+        // every row.
+        tabStrip = TabStrip(this)
+        tabStrip.onPick = { key -> model.selectTab(key) }
+        column.addView(tabStrip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+
         trackList = ListView(this).apply {
             choiceMode = ListView.CHOICE_MODE_SINGLE
         }
         trackAdapter = readableRows(android.R.layout.simple_list_item_activated_1)
         trackList.adapter = trackAdapter
-        trackList.setOnItemClickListener { _, _, position, _ -> trackList.setItemChecked(position, true) }
+        // One tap stands on the row; two taps on it take the file and play it, which is a press a thumb
+        // makes on the row it was already looking at. The rule is [RowTaps], and the press is [pressTake].
+        trackList.setOnItemClickListener { _, _, position, _ -> rowPressed(position) }
         column.addView(trackList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // One press, not two. `Take` puts the file on the phone and starts it, which is what a person
-        // pressing it wants; a `Play` beside it is a press for the half of the job a person who pressed Take
-        // already asked for. A row whose file is already on the phone plays without asking the host for it,
-        // so the one press covers both files the phone has and files it does not.
-        val fileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        takeButton = fileButton("Take") { pressTake() }
-        fileRow.addView(takeButton)
-        column.addView(fileRow)
+        // The tab that is not a chain: the plan's next milestones, in the plan's words. It takes the list's
+        // place on the page, and the list goes away while it is showing - a search tab with a list of files
+        // under it is a list of files the person cannot name.
+        searchPane = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        model.searchRows.value.forEach { line ->
+            searchPane.addView(
+                TextView(this).apply {
+                    text = line
+                    textSize = 15f
+                    setPadding(0, dp(6), 0, 0)
+                },
+            )
+        }
+        column.addView(searchPane, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT,
+        ))
 
+        // There is no `Take` press on this page, and there is no `Play` beside one. A row pressed twice is
+        // the press that puts a file on the phone and starts it, which is the whole job in the one place a
+        // person is already pointing at, and a button under a list that pressed a file nobody had picked is
+        // the button that used to be here.
+        //
         // The play bar: the desktop's bar - its order, its shapes, its colours, its progress strip - at the
         // bottom of the window, where a phone's thumb already is, and on the screen in every state the player
         // is in. There is no `PlayerView` in this app: its controller hides itself, and its surface is a black
@@ -294,12 +349,18 @@ class MainActivity : ComponentActivity() {
     private fun buildSyncPage(): LinearLayout {
         val column = pageColumn()
 
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        syncHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val header = syncHeader
         header.addView(
             TextView(this).apply { text = "Sync"; textSize = 20f },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
+        // Cancel Sync sits to the left of Add Chain, in the header the person is looking at when the cards
+        // are on the screen: it is the press for the sync that is running under their eyes, and the page
+        // it belongs to is the page that shows what it stopped.
+        cancelButton = topButton("Cancel Sync", "Cancel Sync") { model.cancelRunningSyncs() }
         addChainButton = topButton("Add Chain", "Add Chain") { showAddChainPage() }
+        header.addView(cancelButton)
         header.addView(addChainButton)
         column.addView(header)
 
@@ -397,8 +458,31 @@ class MainActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
+
+        // The shape this chain keeps, on its own card. The size a chain's folder is on a phone is a fact
+        // about the folder this chain mirrors - one PC's sermons at 96k, another's albums at the full copy -
+        // so the row is here, beside the card's own presses, and the Settings page has no such row. The
+        // card shows which shape it is on, and the press takes that shape on the next Force Sync, which
+        // pulls it and removes the copies of the shape the chain has stopped keeping.
+        val shapes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        model.qualityChoices().forEach { shape ->
+            val shapeButton = fileButton(ChainSync.qualityWords(shape)) {
+                model.setQuality(chain, shape)
+                rebuildCards()
+            }
+            shapeButton.isSelected = shape == chain.quality
+            shapeButton.contentDescription = ChainSync.qualityWords(shape) + " on chain " + chain.name
+            shapes.addView(shapeButton)
+        }
+        card.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(shapes)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
         return card
     }
+
 
 
 
@@ -448,7 +532,7 @@ class MainActivity : ComponentActivity() {
      * the same thing before it asks.
      */
     private fun confirmDelete(chain: PhoneChain) {
-        val files = model.folderFor(chain).listFiles()?.size ?: 0
+        val files = model.filesForChain(chain).size
         AlertDialog.Builder(this)
             .setTitle("Delete chain " + chain.name.ifEmpty { chain.code } + "?")
             .setMessage("The chain stops syncing and comes off this list. Its $files file(s) stay on the " +
@@ -535,12 +619,38 @@ class MainActivity : ComponentActivity() {
         }
         column.addView(hostIpBox)
 
+        // The shape this chain's files will be kept in, chosen here, at the moment the chain is made,
+        // because it is a choice about this chain's folder and not about the phone. The same three shapes
+        // the chain's card offers later; the full copy first, because it is the shape every host answers
+        // and a chain whose PC cannot make small copies keeps working with it.
+        shapeLabel = TextView(this).apply {
+            text = "Files on the phone: " + ChainSync.qualityWords(pickedQuality)
+            textSize = 14f
+        }
+        column.addView(shapeLabel)
+        val shapeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        shapeButtons = ChainSync.QUALITIES.map { shape ->
+            fileButton(ChainSync.qualityWords(shape)) { pickQualityForNewChain(shape) }.apply {
+                isSelected = shape == pickedQuality
+                contentDescription = "Keep " + ChainSync.qualityWords(shape) + " on the new chain"
+            }
+        }
+        shapeButtons.forEach { shapeRow.addView(it) }
+        column.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(shapeRow)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+
         column.addView(fileButton("Connect") {
+
             model.addChain(
                 chainNameBox.text.toString(),
                 hostIpBox.text.toString(),
                 codeBox.text.toString(),
                 pickedPort,
+                pickedQuality,
             )
             putKeyboardAway()
             showSyncPage()
@@ -548,16 +658,33 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
+    /**
+     * The Add Chain page's answer to a shape press: the chain being made is set to it, the line above the
+     * buttons says it, and the button that names it is the one drawn as chosen.
+     *
+     * The three buttons are one choice, so the press marks itself chosen and leaves the others unmarked -
+     * a row that showed two shapes as chosen is a row that has not answered which shape the chain is
+     * about to be made with.
+     */
+    private fun pickQualityForNewChain(shape: String) {
+        pickedQuality = shape
+        shapeLabel?.text = "Files on the phone: " + ChainSync.qualityWords(shape)
+        shapeButtons.forEach { it.isSelected = it.text.toString() == ChainSync.qualityWords(shape) }
+    }
+
+
     // -- Settings ------------------------------------------------------------------------
 
     /**
-     * The Settings page: how often the phone asks its chains, and what shape it keeps them in.
+     * The Settings page: how often the phone asks its chains.
      *
      * The interval is the desktop's `auto_sync_interval_mins` with zero added - "only when pressed" is a
-     * setting a person asks a phone for, and a phone's radio is not a desktop's always-on machine. The
-     * shapes are the protocol's (`profile` on a `PULL_FILE`, `docs/sync-protocol.md` section 2.1): the
-     * full copy the desktop has always sent, and the small copies a host with ffmpeg can make. A phone
-     * mirroring a 400-track library at 320 kbps is 57 GB, and that is the arithmetic this row exists for.
+     * setting a person asks a phone for, and a phone's radio is not a desktop's always-on machine.
+     *
+     * The shapes a chain keeps - the full copy and the small copies of `docs/sync-protocol.md` section 2.1
+     * - are not here. They are on the chain's card and on its Add Chain page, because "400 tracks at
+     * 320 kbps is 57 GB on this phone" is a fact about one chain's folder, and a phone joined to two PCs
+     * has two folders to answer for. One Settings row for all of them is one answer to two questions.
      */
     private fun buildSettingsPage(): LinearLayout {
         val column = pageColumn()
@@ -596,22 +723,18 @@ class MainActivity : ComponentActivity() {
         })
         column.addView(intervalRow)
 
-        val qualityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        ChainSync.QUALITIES.forEach { quality ->
-            qualityRow.addView(fileButton(ChainSync.qualityWords(quality)) {
-                model.setQualityAll(quality)
-                showSettingsMessage()
-            })
-        }
-        column.addView(qualityRow)
+        // The shape a chain keeps is not here, and the row that used to be here set every chain to one
+        // shape at once. A chain is a particular PC's particular folder, and how big that folder is on the
+        // phone is a question about that folder: the shapes are on the chain's own card, and on its Add
+        // Chain page, where the chain is named.
         return column
     }
 
-    /** What the Settings page says about the interval and the shape the phone is on. */
+    /** What the Settings page says about the interval. */
     private fun showSettingsMessage() {
-        settingsStatusLine.text = "Sync " + ChainSettings.words(model.intervalMinutes.value) +
-            ".  Chains keep " + ChainSync.qualityWords(model.qualityDefault()) + "."
+        settingsStatusLine.text = "Sync " + ChainSettings.words(model.intervalMinutes.value) + "."
     }
+
 
     // -- the pages, and the phone's own back press ---------------------------------------
 
@@ -682,16 +805,50 @@ class MainActivity : ComponentActivity() {
      * Put a chain on the store the way the Add Chain page puts one there, so a check can walk the cards from
      * a chain it made itself instead of a chain only a live host can answer with.
      */
-    internal fun addChainForTest(name: String, ip: String, code: String) {
-        model.addChain(name, ip, code)
+    internal fun addChainForTest(name: String, ip: String, code: String, quality: String = ChainSync.QUALITY_DEFAULT) {
+        model.addChain(name, ip, code, Protocol.SYNC_PORT_START, quality)
         rebuildCards()
     }
+
 
     /** The number the Settings page's box is showing, which is not necessarily the number saved. */
     internal fun shownIntervalMinutes(): Int = intervalBox.text.toString().toIntOrNull() ?: -1
 
     /** The number of chain cards the sync page is standing. */
     internal fun chainCardCountForTest(): Int = chainCards.childCount
+
+    /** The Sync page's own presses, in the order its header lays them out, left to right. */
+    internal fun syncHeaderPressesForTest(): List<String> =
+        (0 until syncHeader.childCount).mapNotNull { index ->
+            (syncHeader.getChildAt(index) as? Button)?.text?.toString()
+        }
+
+    /** The tabs the player page is standing, left to right, and the caption of the one it is showing. */
+    internal fun tabCaptionsForTest(): List<String> = tabStrip.captions
+    internal fun selectedTabCaptionForTest(): String? = tabStrip.selectedCaption
+
+    /** The tab named [caption], pressed - the way a person presses a tab. */
+    internal fun pressTabForTest(caption: String) {
+        val button = tabStrip.buttonFor(caption)
+            ?: throw AssertionError("no $caption tab; the strip has " + tabStrip.captions)
+        button.performClick()
+    }
+
+    /** The player's list, pressed at row [position], on the window's own clock. */
+    internal fun pressRowForTest(position: Int) = rowPressed(position)
+
+    /** The playing session: the names it plays out of, the row it is standing on, and the row it is playing. */
+    internal fun queueNamesForTest(): List<String> = queue.names
+    internal fun queueIndexForTest(): Int = queue.index
+    internal fun queueForTest(): PlayQueue = queue
+    internal fun playingNameForTest(): String? = playingTrack?.name
+
+    /** The words of row [position] of the player's list. */
+    internal fun rowLabelForTest(position: Int): String =
+        trackAdapter.getItem(position) ?: ""
+
+    /** The file the player's session is standing on, for a check that wants the bytes on the phone. */
+    internal fun trackForTest(position: Int): Track? = trackRows.getOrNull(position)
 
     // -- the player's presses -------------------------------------------------------------
 
@@ -730,15 +887,20 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The player page's one press.
+     * The double press of the player's list: put the file on the phone, and start it.
      *
      * A file the phone already has is put on the player; a file it does not have comes off the host and
      * onto the player. The take's answer arrives on the view model's worker thread, so the play that
      * follows it is posted back to the window's thread - Media3, like every other Android player, is
      * built to be pressed from the thread its window runs on.
+     *
+     * It is a function and not a button. The press that calls it is the second tap on a row, which is the
+     * same two things in the one place a person was already pointing at; the button under the list that
+     * used to answer for it pressed the row the list happened to have checked, which is the press a person
+     * who had just picked a row had no use for.
      */
-    private fun pressTake() {
-        val track = selectedTrack()
+    private fun pressTake(taken: Track? = null) {
+        val track = taken ?: selectedTrack()
         if (track == null) {
             statusLine.text = "Pick a file in the list first."
             return
@@ -749,6 +911,23 @@ class MainActivity : ComponentActivity() {
                 if (arrived) startTrackFile(track, file) else playerLine.text = note
             }
         }
+    }
+
+    /**
+     * A row of the player's list, pressed.
+     *
+     * One press stands on the row, which is what the bar's presses work on. Two presses on the same row,
+     * inside the time two deliberate presses take, are the press that takes the file and plays it - the
+     * double press is the whole of what the `Take` button used to be, on the row a person was looking at
+     * instead of on a button under the list. The rule is [RowTaps]'s.
+     */
+    private fun rowPressed(position: Int) {
+        val twice = rowTaps.tapped(position, tapClockForChecks())
+        trackList.setItemChecked(position, true)
+        // One press stands the session on the row pressed, which is what the bar's presses walk out of. A
+        // session left where it was while a person is pointing at a row is a bar that plays a file nobody
+        // pressed.
+        if (twice) pressTake(trackRows.getOrNull(position)) else queue.selectAt(position)
     }
 
     /** Put a track on the player from the beginning, and stand the session on it. */
@@ -762,7 +941,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun startTrackFile(track: Track, file: File) {
         if (!file.isFile) {
-            playerLine.text = "${track.name} is not on the phone yet - Take it first."
+            playerLine.text = "${track.name} is not on the phone yet - double-tap its row to take it."
             return
         }
         queue.select(track.name)
@@ -832,7 +1011,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun playAt(position: Int) {
-        val track = model.tracks.value.getOrNull(position) ?: return
+        val track = trackRows.getOrNull(position) ?: return
         trackList.setItemChecked(position, true)
         startTrack(track)
     }
@@ -878,7 +1057,7 @@ class MainActivity : ComponentActivity() {
         if (!model.fileFor(next).isFile) {
             // Advancing onto a track that is not on the phone is not the player failing. It is the end of
             // what this phone can play by itself, and saying so is what keeps a session from looking stuck.
-            playerLine.text = "${next.name} is not on the phone yet - Take it first."
+            playerLine.text = "${next.name} is not on the phone yet - double-tap its row to take it."
             player.stop()
             return
         }
@@ -987,6 +1166,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 launch { model.chains.collectLatest { rebuildCards() } }
+                launch { model.tabs.collectLatest { showTab(model.selectedTabKey.value) } }
+                launch { model.selectedTabKey.collectLatest { showTab(it) } }
                 launch { model.tracks.collectLatest { showTracks(it) } }
                 launch {
                     model.found.collectLatest { cards ->
@@ -1000,35 +1181,65 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The list of files the player page shows: the tracks of the chain the player page is on, in the
-     * order the view model puts them.
+     * The list of files the player page shows: the songs of the tab the player page is on, in the order the
+     * view model puts them.
      *
-     * The rows carry the name and, when the phone has the file, its length. A phone's list has to say
-     * which of its files it can play by itself, because the take's answer depends on it.
+     * The rows carry the name and the size this phone is holding. The host's index names the size of the
+     * file as the host has it, which is the size of a small-copy row's file only on a PC that can make one;
+     * a row that printed the host's number printed the same number of megabytes for a full copy and for the
+     * small copy made from it, which is the whole of "the downscale is not working" before anybody looked
+     * at a byte. A phone's list also has to say which of its files it can play by itself, because the
+     * take's answer depends on it.
      */
     private fun showTracks(tracks: List<Track>) {
-        val keep = trackRows.map { it.name }
+        // The list on the screen is the list the session plays out of, and the session has to be told every
+        // time it changes: a session built once out of an empty list has nothing to walk, and the bar
+        // answers "this is the last track in the host's list" over a screen full of files.
+        val keep = playingTrack?.name ?: queue.current()
         trackRows = tracks
-        val playing = model.playingChain.value
-        val folder = playing?.let { model.folderFor(it) }
+        queue.reseed(tracks.map { it.name }, keep)
+        playbar.paintStopAfter(queue.stopAfter)
+        playbar.paintShuffle(queue.shuffled)
+
+        val chain = model.playingChain.value
+        val folder = chain?.let { model.folderFor(it) }
         val rows = tracks.map { track ->
-            if (folder != null && track.isOnPhone(folder)) {
-                "${track.name}  (${track.size / 1024 / 1024} MB)"
+            val held = folder?.let { File(it, track.local) }
+            if (held != null && held.isFile) {
+                val bytes = held.length()
+                val full = FileSize.isFullCopyOf(
+                    askedAsSmallCopy = chain.quality.isNotEmpty() && track.sha256.isNotEmpty(),
+                    heldBytes = bytes,
+                    hostBytes = track.size,
+                )
+                track.name + "  (" + FileSize.words(bytes) + " on the phone" +
+                    if (full) ", the host's full copy" else "" + ")"
             } else {
-                "${track.name}  - not on the phone"
+                track.name + "  - not on the phone  (" + FileSize.words(track.size) + " on the host)"
             }
         }
         trackAdapter.clear()
         rows.forEach { trackAdapter.add(it) }
-        // The pick is kept by the file's name and not by its number: a chain's list is rebuilt on every
-        // open, and the file a person is on does not move.
-        keep.getOrNull(queue.index)?.let { name ->
-            val position = tracks.indexOfFirst { it.name == name }
-            if (position >= 0) {
-                queue.select(name)
-                trackList.setItemChecked(position, true)
-            }
-        }
+        // The row the session is standing on is the row the list shows checked, and not the row the list
+        // last showed checked: a tab switch moves the rows under the check.
+        trackList.clearChoices()
+        if (queue.index >= 0) trackList.setItemChecked(queue.index, true)
+    }
+
+    /**
+     * The tab the player page is showing.
+     *
+     * A chain tab is the list; the YouTube search tab is the plan's words, and nothing to press. The list
+     * goes away with the tab, because a search tab showing a list of a chain's files is a list of files a
+     * person cannot name.
+     */
+    private fun showTab(key: String?) {
+        tabStrip.show(model.tabs.value, key)
+        val search = PlayerTabs.isSearch(key)
+        trackList.visibility = if (search) View.GONE else View.VISIBLE
+        searchPane.visibility = if (search) View.VISIBLE else View.GONE
+        // The rows moved under the person's finger. A press on a list that changed is a first press.
+        rowTaps.forget()
     }
 
     /** The window's own back press, so a relaunch after a system kill opens where it opened. */

@@ -192,5 +192,63 @@ class PlayQueueTest {
         assertEquals(1, rebuilt.previous())
         assertEquals("four", rebuilt.current())
     }
+
+    @Test
+    fun `a queue that has never started answers nothing to play, and not the last track in the list`() {
+        // `previous()` used to answer `names.last()` on a session that had never started. A bar with nothing
+        // in it pressed `Previous` and titled itself with the last row of a list it had never played.
+        val queue = PlayQueue(emptyList())
+        assertEquals(-1, queue.index)
+        assertNull(queue.current())
+        assertNull("a queue with nothing in it made the last row of the list its current track",
+            queue.previous())
+        assertNull(queue.next())
+    }
+
+    @Test
+    fun `the queue takes the list on the screen, and keeps standing on the track that is playing`() {
+        val queue = PlayQueue(emptyList())
+        queue.reseed(names)
+        assertEquals("a queue built out of an empty list and never reseeded has nothing to walk", -1, queue.index)
+        assertEquals("the queue did not take the list it was given", names, queue.names)
+        assertEquals(0, queue.next())
+        assertEquals("one", queue.current())
+        assertEquals(1, queue.next())
+        assertEquals(2, queue.next())
+        val playing = queue.current()
+        assertEquals("three", playing)
+
+        // The list on the screen changed under it - the person moved to another tab - and the track that is
+        // playing is in the new list, so the session keeps standing on it.
+        queue.reseed(names.reversed(), keep = playing)
+        assertEquals("the queue did not take the new list", names.reversed(), queue.names)
+        assertEquals("the queue did not keep standing on the track that is playing", 2, queue.index)
+        assertEquals(1, queue.previous())
+        assertEquals("four", queue.current())
+        assertEquals(2, queue.next())
+        assertEquals(3, queue.next())
+        assertEquals(4, queue.next())
+        assertEquals("one", queue.current())
+        assertNull("the last row walked off the end of the list", queue.next())
+
+        // A tab with no rows is a tab with nothing to walk, and the session says so.
+        queue.reseed(emptyList())
+        assertEquals(-1, queue.index)
+        assertNull(queue.current())
+        assertNull(queue.next())
+    }
+
+    @Test
+    fun `a queue given a list that does not hold the track that is playing starts with nothing standing`() {
+        val queue = PlayQueue(names)
+        queue.select("three")
+        assertEquals(2, queue.index)
+        queue.reseed(listOf("five", "six"), keep = "three")
+        assertEquals("the queue stood on a row that is not in the list it was given", -1, queue.index)
+        assertNull(queue.current())
+        queue.reseed(names, keep = "three")
+        assertEquals("the queue lost the track that is playing when the list came back", 2, queue.index)
+        assertEquals("three", queue.current())
+    }
 }
 

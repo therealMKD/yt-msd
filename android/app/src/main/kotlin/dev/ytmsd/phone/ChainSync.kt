@@ -28,8 +28,19 @@ import java.io.File
 /** One row of a host's file list, as its `GET_INDEX` answer named it. */
 data class HostFile(val name: String, val size: Long, val sha256: String)
 
-/** What a sync is about to do, worked out before any of it happens. */
-data class SyncPlan(val pull: List<HostFile>, val keep: List<File>, val delete: List<File>)
+/**
+ * What a sync is about to do, worked out before any of it happens.
+ *
+ * [rename] is the migration of the build that named a small copy `title-128k-phone.mp3`: each entry is a
+ * file on the phone and the plain name its bytes are moving to. The bytes are the same bytes, so they
+ * move and are not pulled again.
+ */
+data class SyncPlan(
+    val pull: List<HostFile>,
+    val keep: List<File>,
+    val delete: List<File>,
+    val rename: List<Pair<File, String>> = emptyList(),
+)
 
 /** What a sync did. */
 data class SyncOutcome(
@@ -39,29 +50,71 @@ data class SyncOutcome(
     val kept: Int,
     val failed: List<String> = emptyList(),
     val words: String = "",
+    /**
+     * The files that came as full copies when the chain asked for a small copy.
+     *
+     * Not kept. A chain that asked for 96k copies and is answered with the file as it lies in the hosted
+     * folder is answered by a PC that cannot make the copy the chain asked for, and the phone's answer is
+     * to hold the shape it asked for and nothing else: the bytes are thrown away at the door, and the
+     * person is told in [words]. A phone that kept them has two files for every recording - the full one
+     * and the small one - on a device whose whole reason for asking was that it cannot hold the full one.
+     *
+     * This is not a failure of the wire: the file arrived, whole, hashed, playable. It is a fact about the
+     * PC, and the only person who can act on it is the one standing at that PC.
+     */
+    val fullCopies: List<String> = emptyList(),
+
+    /**
+     * The shape the chain's folder is in when the sync ends, which the phone writes on its chain record.
+     *
+     * The names no longer say the shape - a full copy and a 96k copy of the same recording are both
+     * `title.mp3` - so the shape the folder holds is a fact the phone has to remember. It is the fact the
+     * next [plan] reads to know whether the files it is holding are the shape the chain is keeping, and
+     * the reason a chain switched from the full copy to 96k pulls its whole folder again instead of
+     * agreeing that `title.mp3` is already there.
+     */
+    val storedQuality: String = Protocol.PULL_PROFILE_RAW,
 ) {
     /** Did this chain's folder end the sync exactly as its host's list reads? */
-    val fullyInSync: Boolean get() = ok && failed.isEmpty() && pulled == 0 && deleted == 0
+    val fullyInSync: Boolean get() = ok && failed.isEmpty() && fullCopies.isEmpty() && pulled == 0 && deleted == 0
 }
+
 
 
 /**
  * The mirror sync of one chain's folder.
  *
- * [quality] is the shape the phone keeps - the raw file, or a small copy of it - and it decides the
- * name every file is stored under, because the host answers a small copy with the phone's name for it
- * (`title-128k-phone.mp3`) and answers a raw file with its own name. Both names come from
- * [Protocol.transcodedName], the one place that shape is written on both ends.
+ * [quality] is the shape the chain keeps - the raw file, or a small copy of it - and it goes on the
+ * `PULL_FILE` request. It does not decide the name the file is stored under: the phone files every copy
+ * under the name the host's own list gives it, so a chain's folder reads as the host's folder, and
+ * `title.mp3` at 96k is `title.mp3`. A suffix on the phone's copy of a file the person can see on the PC
+ * is a second name for one recording, and the person asked for the one name.
+ *
+ * [storedQuality] is the shape the folder is in right now, read off the chain record
+ * ([SyncOutcome.storedQuality] is what writes it), and null is a chain this build has never finished a
+ * sync on - a phone whose record predates the shape being a fact of its own. With the names plain, that
+ * is the only way this phone can tell the full copy it is holding from the 96k copy it is holding, and
+ * therefore the only way a chain switched from one shape to the other knows it has work to do. A chain
+ * with no shape recorded works out what it is holding from the bytes, and renames the copies the old
+ * build filed under a suffix.
  */
-class ChainSync(private val folder: File, val quality: String = Protocol.PULL_PROFILE_RAW) {
+class ChainSync(
+    private val folder: File,
+    val quality: String = Protocol.PULL_PROFILE_RAW,
+    val storedQuality: String? = null,
+) {
 
     /**
      * What this folder has to change to read as the host's list, kept as [quality] keeps it.
      *
-     * A file the host offers that is not here under that name is pulled. A file here that is not what
-     * the host offers is deleted - which includes a file here at the wrong quality, so switching a
-     * chain from the full copy to 128k is one sync that pulls the small copies and removes the big
-     * ones, with no other step needed.
+     * A file the host offers that is not here at [storedQuality] is pulled - under the host's own name,
+     * which is the name it is looked for under next time. A file here that the host does not name is
+     * deleted. A chain whose shape has changed pulls its whole folder again, because a full copy and a
+     * 96k copy are the same name now, and a pull lands on top of the file it is replacing.
+     *
+     * A copy this phone filed under the old suffixed name (`title-128k-phone.mp3`) is renamed, not
+     * re-pulled: the bytes are already the shape the chain is keeping, and a phone that re-downloaded a
+     * library to change a name on it would be a phone using a person's radio to do nothing.
      *
      * A host that lists nothing deletes nothing. Pairing with a PC whose hosted folder was just emptied
      * is a thing that happens, and a phone that answered it by deleting its whole library did something
@@ -71,50 +124,101 @@ class ChainSync(private val folder: File, val quality: String = Protocol.PULL_PR
     fun plan(host: List<HostFile>): SyncPlan {
         val present = folder.listFiles()?.filter { it.isFile }.orEmpty().sortedBy { it.name }
         if (host.isEmpty()) return SyncPlan(emptyList(), present, emptyList())
-        val presentNames = present.map { it.name }.toSet()
-        val wantedNames = host.map { Protocol.transcodedName(it.name, quality) }.toSet()
-        val pull = host.filter { Protocol.transcodedName(it.name, quality) !in presentNames }
-        val keep = present.filter { it.name in wantedNames }
-        val delete = present.filter { it.name !in wantedNames && it.extension.lowercase() in AUDIO_SUFFIXES }
-        return SyncPlan(pull, keep, delete)
+        val byName = present.associateBy { it.name }
+        // The name this phone used to file a host's file under, and the plain name it files it under now.
+        // A folder holding the first and not the second is a folder this build migrates, bytes and all.
+        val filedBefore = host.associateBy(
+            { phoneName(Protocol.transcodedName(it.name, quality)) },
+            { phoneName(it.name) },
+        )
+        val wantedNames = host.map { phoneName(it.name) }.toSet()
+        val rename = present.filter { it.name in filedBefore && filedBefore.getValue(it.name) !in byName }
+        val renaming = rename.map { it.name }.toSet()
+        val reshaped = storedQuality != null &&
+            Protocol.normalizePullProfile(storedQuality) != Protocol.normalizePullProfile(quality)
+        // Is the file the phone is holding under this name the shape the chain is keeping? A small copy
+        // is smaller than the host's own file, which is the one thing that tells it from a full copy once
+        // both are named `title.mp3`.
+        fun holdsTheShape(file: File, plain: String): Boolean {
+            val hostBytes = host.firstOrNull { phoneName(it.name) == plain }?.size ?: return true
+            return quality.isEmpty() || file.length() < hostBytes
+        }
+        fun heldByThePhone(plain: String): File? =
+            byName[plain] ?: rename.firstOrNull { filedBefore.getValue(it.name) == plain }
+        val pull = host.filter { file ->
+            if (reshaped) return@filter true
+            val kept = heldByThePhone(phoneName(file.name))
+            kept == null || !holdsTheShape(kept, phoneName(file.name))
+        }
+        val keep = if (reshaped) emptyList() else present.filter {
+            (it.name in wantedNames && it.name !in renaming && holdsTheShape(it, it.name)) ||
+                it.name in renaming
+        }
+        val delete = present.filter {
+            it.name !in wantedNames && it.name !in renaming && it.extension.lowercase() in AUDIO_SUFFIXES
+        }
+        return SyncPlan(pull, keep, delete, rename.map { Pair(it, filedBefore.getValue(it.name)) })
     }
 
     /**
      * Run the sync over a connection that has already been authenticated.
      *
-     * The plan is made from the host's list before a file is moved, the pulls go first, and the
-     * deletions happen only once every file the host offers is on the phone. A phone that deleted its
-     * copy of a file before the host's copy of it arrived has, for the length of a sync, held a library
-     * that exists on neither machine.
+     * The plan is made from the host's list before a file is moved, the renames go first, the pulls go
+     * next, and the deletions happen only once every file the host offers is on the phone. A phone that
+     * deleted its copy of a file before the host's copy of it arrived has, for the length of a sync, held
+     * a library that exists on neither machine.
      *
-     * [progress] is called as the sync goes, with the words a card shows. Nothing in here reports to a
-     * window: a sync runs on a worker thread, and the window is told on the main thread.
+     * [progress] is called as the sync goes, with the words a card shows, and [onLanded] is called once
+     * for every file the phone has kept. The window's file list is built from the files on the phone, so
+     * a person watching a sync watches a list fill up row by row instead of a list that changes when the
+     * sync is over. Nothing in here reports to a window: a sync runs on a worker thread, and the window
+     * is told on the main thread.
      */
-    fun run(wire: WireClient, host: List<HostFile>, progress: (String) -> Unit = {}): SyncOutcome {
+    fun run(
+        wire: WireClient,
+        host: List<HostFile>,
+        progress: (String) -> Unit = {},
+        onLanded: (HostFile) -> Unit = {},
+    ): SyncOutcome {
         val plan = plan(host)
         folder.mkdirs()
+        plan.rename.forEach { (file, plain) ->
+            progress("Naming " + file.name + " as " + plain)
+            val moved = File(folder, plain)
+            if (moved.isFile) moved.delete()
+            file.renameTo(moved)
+        }
         var pulled = 0
         val failed = mutableListOf<String>()
+        val fullCopies = mutableListOf<String>()
         plan.pull.forEachIndexed { index, file ->
-            val target = File(folder, Protocol.transcodedName(file.name, quality))
+            // The host's own name, and nothing added to it. The host's `SENDING` answer names the copy it
+            // made (`title-96k-phone.mp3`), which is that copy's name in the host's own phone-copy folder
+            // and no name this phone has a use for: the bytes land on the plain name, which is the name
+            // the phone looks for next time, the name its rows print, and the name the person sees on the
+            // PC beside the file the copy was made from.
+            val target = File(folder, phoneName(file.name))
             progress("Downloading [" + (index + 1) + "/" + plan.pull.size + "] " + file.name)
             wire.stopWarm()
             try {
                 val result = wire.pull(file.name, target, quality)
                 if (result.ok) {
-                    // The name the host answered with is the name this phone files the file under, because
-                    // that is the name it looks for next time it decides whether it already holds this file.
-                    // A host with no ffmpeg answers the full copy to a phone that asked for a small copy; a
-                    // phone that filed those bytes under the small copy's name would read a full copy as the
-                    // small copy it is missing on every sync after that - asking for the same file forever,
-                    // with its storage full of the file it was trying to stop having.
-                    val landed = File(folder, File(result.filename).name)
-                    if (landed.path != target.path) {
-                        if (landed.exists()) landed.delete()
-                        target.renameTo(landed)
+                    if (quality.isNotEmpty() && !result.isSmallCopy(quality)) {
+                        // A small-copy chain answered with the file as it lies in the hosted folder - the
+                        // answer of a PC with no ffmpeg, and of every install predating the small copies.
+                        // The bytes go straight back out of the phone: the chain asked for the small shape
+                        // precisely because it cannot hold the big one, and under one plain name the full
+                        // copy lands on top of the very file the row says is the small one. The name is
+                        // kept for the card's sentence, which is the only thing on the phone that can say
+                        // why the recording the person sees on the PC is not on the phone.
+                        target.delete()
+                        fullCopies += file.name
+                    } else {
+                        pulled++
+                        onLanded(file)
                     }
-                    pulled++
                 } else failed += file.name
+
             } catch (problem: Exception) {
                 // A take that threw is a file the phone does not have, which is what a failed pull is.
                 // It is named, and the files it is not standing between are left where they are.
@@ -136,20 +240,60 @@ class ChainSync(private val folder: File, val quality: String = Protocol.PULL_PR
             deleted = deleted,
             kept = plan.keep.size,
             failed = failed,
-            words = words(pulled, deleted, plan.keep.size, failed),
+            words = words(pulled, deleted, plan.keep.size, failed, fullCopies),
+            fullCopies = fullCopies,
+            storedQuality = quality,
         )
     }
 
     /** What to say about a sync, in the desktop's own words for the same facts. */
-    private fun words(pulled: Int, deleted: Int, kept: Int, failed: List<String>): String = when {
-        failed.isNotEmpty() ->
-            "Sync stopped - " + failed.size + " file(s) did not arrive: " +
-                failed.take(3).joinToString(", ") + if (failed.size > 3) " ..." else ""
-        pulled == 0 && deleted == 0 -> "Up to date - $kept file(s) on the phone."
-        else -> "Synced - $pulled file(s) pulled, $deleted file(s) removed."
+    private fun words(pulled: Int, deleted: Int, kept: Int, failed: List<String>, fullCopies: List<String>): String {
+        val done = when {
+            failed.isNotEmpty() ->
+                "Sync stopped - " + failed.size + " file(s) did not arrive: " +
+                    failed.take(3).joinToString(", ") + if (failed.size > 3) " ..." else ""
+            // A sync that brought nothing it kept is not "up to date" - the files the host offers are on
+            // the host and not on the phone - so the count and the shape come first, in the sentence that
+            // says what happened to them.
+            pulled == 0 && deleted == 0 && fullCopies.isNotEmpty() -> "Nothing was kept."
+            pulled == 0 && deleted == 0 -> "Up to date - $kept file(s) on the phone."
+            else -> "Synced - $pulled file(s) pulled, $deleted file(s) removed."
+        }
+        // A small-copy chain that was answered with full copies has to say so, and name the two things the
+        // person can change: the yt-msd on the PC, and this chain's shape. Everything about it is on the PC.
+        return if (failed.isEmpty() && fullCopies.isNotEmpty())
+            "$done ${fullCopyWords(fullCopies.size, quality)}" else done
     }
 
     companion object {
+        /**
+         * The sentence a small-copy chain says when a host answered with full copies.
+         *
+         * The phone asked for one shape and got another, and everything the person can do about it is on
+         * the PC: an install old enough to have no `profile` on `PULL_FILE` answers a request that named a
+         * shape with the file as it lies in the hosted folder, and a host with no ffmpeg answers the same
+         * way. Both answers are a full copy, both are fixable at the PC, and neither is something a phone
+         * can do anything about - so the words name the shape, the number of files, the fact that the
+         * bytes were thrown away, and the two fixes.
+         */
+        fun fullCopyWords(count: Int, quality: String = Protocol.PULL_PROFILE_128K): String =
+            "$count file(s) arrived as full copies, not as " + qualityWords(quality) +
+                ", and the phone did not keep them. Update yt-msd on the PC, and make sure it can find " +
+                "ffmpeg - a host with neither sends the file as it lies in the hosted folder. To keep the " +
+                "full files on this chain, set this chain to the full copy."
+
+        /**
+         * The name the phone files the host's [hostName] under, at any shape.
+         *
+         * The host's own name, with the folder path a hosted subfolder gives it taken off the front, and
+         * with nothing added: no `-96k-phone`, no `-128k-phone`, no `-phone`. The host names the small copy
+         * it writes in its own phone-copy folder with [Protocol.transcodedName]; that name belongs to the
+         * host's folder, and a phone that copied it onto its own files gave one recording two names, which
+         * is what a person reading a chain folder and the hosted folder beside it was asking to be fixed.
+         */
+        fun phoneName(hostName: String): String = hostName.substringAfterLast('/').substringAfterLast('\\')
+
+
         /**
          * The shapes a phone can keep its files in, in the order the Settings page shows them.
          *

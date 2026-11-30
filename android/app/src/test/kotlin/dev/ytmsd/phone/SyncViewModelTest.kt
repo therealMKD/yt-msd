@@ -18,10 +18,12 @@ import dev.ytmsd.protocol.testing.ScriptedHost
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -196,7 +198,7 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `a take files what arrived under the name the host gave it, not the shape the phone asked for`() {
+    fun `a take asked as a small copy, answered with the full file, keeps nothing and says why`() {
         val scene = hosted("ytmsd-phone-take-shape")
         try {
             val chain = scene.connect()
@@ -206,28 +208,32 @@ class SyncViewModelTest {
 
             // The phone asks for 128k. The host in this recording answers with its own file and its own
             // name - which is what a host with no ffmpeg does, and what every host built before the small
-            // copies does, in the house, today. The bytes that arrive are the full copy; the phone must
-            // file them under the name the host named, because the name is how the phone knows next time
-            // what it is holding. A phone that filed them under the small copy's name would go on asking
-            // for the small copy it already had, syncing the same file forever, with the phone's storage
-            // full of the files it was trying to stop having.
-            scene.model.setQualityAll("128k")
+            // copies does. The bytes are the file the chain asked to stop having, so they go back out of
+            // the phone at the door: a chain folder with the full file in it has the recording twice, and
+            // the press is answered as a take that did not happen rather than as a file the row says is
+            // on the phone and is not.
+            scene.model.setQuality(scene.model.chains.value.first(), "128k")
             assertTrue(File(folder, "one.mp3").delete())
-            val row = scene.model.tracks.value.first { it.local == "one-128k-phone.mp3" }
-            var landed: File? = null
-            scene.model.take(row) { _, _, file -> landed = file }
-            assertTrue("the take never answered: " + scene.model.status.value, await { landed != null })
-            assertTrue("the take left no file behind: " + scene.model.status.value,
-                await(millis = 60000) { landed!!.isFile })
-            assertEquals("the file is filed under the shape the phone asked for and not the name the host answered with",
-                "one.mp3", landed!!.name)
-            assertFalse("the phone wrote a file it never received",
+            // The row the person presses is the file the host names. The phone files a small copy under that
+            // same name, so a 128k chain's row is `one.mp3` and not `one-128k-phone.mp3`.
+            val row = scene.model.tracks.value.first { it.local == "one.mp3" }
+            var answered: Triple<Boolean, String, File>? = null
+            scene.model.take(row) { arrived, note, file -> answered = Triple(arrived, note, file) }
+            assertTrue("the take never answered: " + scene.model.status.value, await { answered != null })
+            assertFalse("a take answered with the full file said a file arrived: " + answered!!.second,
+                answered!!.first)
+            assertTrue("the take's answer does not say the copies came full and were not kept: " +
+                answered!!.second,
+                answered!!.second.contains("full copies") && answered!!.second.contains("did not keep them"))
+            assertFalse("the phone kept the host's full file under the 128k copy's name",
                 File(folder, "one-128k-phone.mp3").isFile)
-            assertEquals(FixtureLibrary.bodies.getValue("one.mp3"), landed!!.readText(Charsets.UTF_8))
+            assertFalse("the phone kept the host's full file under the host's own name",
+                File(folder, "one.mp3").isFile)
         } finally {
             scene.close()
         }
     }
+
 
 
     @Test
@@ -462,27 +468,34 @@ class SyncViewModelTest {
             assertEquals("the full copy is not the host's own name", "one.mp3",
                 scene.model.tracks.value.first().local)
 
-            scene.model.setQualityAll("128k")
+            scene.model.setQuality(chain, "128k")
             val rows = scene.model.tracks.value.map { it.local }
-            assertEquals("the rows still name the full copies",
-                listOf("one-128k-phone.mp3", "two-128k-phone.mp3"), rows)
+
+            assertEquals("a shape wrote its name onto the phone's files: " + rows,
+                listOf("one.mp3", "two.mp3"), rows)
+            assertTrue("a row named a file the phone is not holding: " + rows,
+                rows.all { File(folder, it).isFile })
             assertTrue("the shape was not said: " + scene.model.status.value,
                 scene.model.status.value.contains("128k copies"))
-            val row = scene.model.tracks.value.first()
-            assertEquals("one-128k-phone.mp3", scene.model.fileFor(row).name)
-            assertFalse("a small copy arrived with no sync running", scene.model.fileFor(row).exists())
-            assertTrue("the full copy already on the phone was thrown away", File(folder, "one.mp3").isFile)
+            // The shape is a fact of the record and of the bytes, never of the name: the chain asks for 128k
+            // and its folder is still the full copies, which is exactly what the next sync reads as work to
+            // do. No sync has run since the press, so nothing small has arrived.
             val card = scene.model.chains.value.first()
             assertEquals("128k copies", ChainSync.qualityWords(card.quality))
+            assertEquals("the record does not say the folder is still holding the full copy",
+                Protocol.PULL_PROFILE_RAW, card.storedQuality)
             assertEquals("the card does not say the shape the way the desktop's card does",
                 "128k copies + Mirror", scene.model.cardRows(card)[3])
+            assertFalse("a small copy arrived with no sync running",
+                File(folder, "one-128k-phone.mp3").isFile)
 
             // A shape no host has a bitrate for is the full copy, which is what a host always has, and the
             // rows go back to the host's own names with it.
-            scene.model.setQualityAll("no such shape")
+            scene.model.setQuality(chain, "no such shape")
             assertEquals(Protocol.PULL_PROFILE_RAW, scene.model.chains.value.first().quality)
             assertEquals("the rows did not come back to the host's own names",
                 listOf("one.mp3", "two.mp3"), scene.model.tracks.value.map { it.local })
+
         } finally {
             scene.close()
         }
@@ -504,8 +517,9 @@ class SyncViewModelTest {
             scene.model.forceSync(chain)
             assertTrue("the cycle the press ordered did not start: " + scene.model.status.value,
                 await { scene.model.syncingKey.value == chain.key })
-            scene.model.setQualityAll("128k")
+            scene.model.setQuality(chain, "128k")
             scene.model.pauseSync(chain, -1)
+
             assertTrue("the second cycle never finished: " + scene.model.status.value,
                 await(millis = 90000) { scene.model.syncingKey.value == null })
 
@@ -559,24 +573,273 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `the shape a phone keeps does not move the cards into a different order`() {
+    fun `a chain's shape is its own, and one chain's shape leaves the other chains alone`() {
         val scene = hosted("ytmsd-phone-quality-order")
         try {
             scene.connect()
-            // Three chains on the cards, in the order the store keeps them: the newest written is the
-            // first card, which is the order the person put them in.
+            // Three chains on the cards: three PCs' folders, each with its own size on this phone.
             val store = ChainStore(scene.context)
             store.save(PhoneChain(ip = "127.0.0.1", port = scene.host.port, code = "1234", name = "Back Room"))
             store.save(PhoneChain(ip = "127.0.0.1", port = scene.host.port, code = "5678", name = "Kitchen"))
+            val kitchen = store.all().first { it.name == "Kitchen" }
 
-            // The Settings page writes the shape onto every chain, and `ChainStore.save` moves the chain it
-            // writes to the head of the list: a pass in card order moved each chain to the front as it went,
-            // and pressing 128k reordered a person's chain list under their hands.
-            scene.model.setQualityAll("128k")
-            assertEquals("the shape change moved the cards",
-                listOf("Kitchen", "Back Room", "Front Room"), scene.model.chains.value.map { it.name })
-            assertTrue("the shape change left a card at the old shape",
-                scene.model.chains.value.all { it.quality == Protocol.PULL_PROFILE_128K })
+
+
+            // The shape is chosen on the chain's card, so the press answers that chain and that chain only.
+            // The one moving part is `ChainStore.save`, which puts the chain it wrote at the head of the
+            // list: the pressed card goes first, which is the card the person pressed, and the other two
+            // keep the shape they were keeping - a Settings row that wrote all three at once used to
+            // answer one question for every PC the phone is joined to.
+            scene.model.setQuality(kitchen, "128k")
+
+            val chains = scene.model.chains.value
+            assertEquals("a shape change took a card off the list",
+                listOf("Kitchen", "Back Room", "Front Room").sorted(), chains.map { it.name }.sorted())
+            assertEquals("the chain that was pressed is not on the shape it was pressed to",
+                Protocol.PULL_PROFILE_128K, chains.first { it.name == "Kitchen" }.quality)
+            assertTrue("a shape pressed on one chain moved the shapes of the others: " +
+                chains.map { chain -> chain.name + "=" + chain.quality },
+                chains.filter { it.name != "Kitchen" }.all { it.quality == Protocol.PULL_PROFILE_RAW })
+        } finally {
+            scene.close()
+        }
+    }
+
+
+    @Test
+    fun `a chain made with a shape keeps that shape, and one made without it keeps the full copy`() {
+        val scene = hosted("ytmsd-phone-add-quality")
+        try {
+            scene.connect()
+            // The Add Chain page asks the shape at the moment the chain is made, and the chain's card
+            // shows it from then on. A chain named without an answer keeps the full copy - the shape every
+            // host answers, and the shape every phone held before a host could make a small one.
+            scene.model.addChain("Small", "127.0.0.1", "5678", scene.host.port, Protocol.PULL_PROFILE_96K)
+            scene.model.addChain("Big", "127.0.0.1", "6789", scene.host.port)
+
+            val chains = scene.model.chains.value
+            val small = chains.first { it.name == "Small" }
+            assertEquals("the chain made with a shape is not keeping it",
+                Protocol.PULL_PROFILE_96K, small.quality)
+            assertEquals("the chain made without one is not the full copy",
+                Protocol.PULL_PROFILE_RAW, chains.first { it.name == "Big" }.quality)
+            assertTrue("the card does not say the shape this chain keeps: " + scene.model.cardRows(small),
+                scene.model.cardRows(small).contains("96k copies + Mirror"))
+            assertTrue("the full-copy chain's card does not say the full copy: " +
+                scene.model.cardRows(chains.first { it.name == "Big" }),
+                scene.model.cardRows(chains.first { it.name == "Big" }).contains("Full copy + Mirror"))
+
+
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `the player's tabs are the chains, and crossing a chain off takes its tab with it`() {
+
+        val scene = hosted("ytmsd-phone-tabs")
+        try {
+            val front = scene.connect("Front Room")
+            assertEquals("a phone with one chain has that chain's tab and the search tab",
+                listOf("Front Room", "YouTube search"), scene.model.tabs.value.map { it.label })
+            assertEquals("the tab is not keyed by the chain it names", front.key,
+                scene.model.tabs.value.first().key)
+            assertTrue("the search tab is not marked as the search tab",
+                scene.model.tabs.value.last().isSearch)
+
+            scene.model.addChain("Kitchen", "127.0.0.1", "5678", scene.host.port)
+            assertTrue("the second chain did not get its own tab: " + scene.model.tabs.value.map { it.label },
+                await { scene.model.tabs.value.map { it.label } ==
+                    listOf("Kitchen", "Front Room", "YouTube search") })
+
+            scene.model.deleteChain(front)
+            assertEquals("a chain crossed off left its tab on the strip: " +
+                scene.model.tabs.value.map { it.label },
+                listOf("Kitchen", "YouTube search"), scene.model.tabs.value.map { it.label })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a chain's tab shows that chain's files, and the search tab shows the plan's words and no files`() {
+        val scene = hosted("ytmsd-phone-tabs")
+        try {
+            val front = scene.connect("Front Room")
+            scene.model.addChain("Kitchen", "127.0.0.1", "5678", scene.host.port)
+            assertTrue("the second chain's first sync never finished: " + scene.model.status.value,
+                await { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > 0L })
+            val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
+            File(scene.model.folderFor(front), "front-only.mp3").writeBytes(ByteArray(1_024))
+            File(scene.model.folderFor(kitchen), "kitchen-only.mp3").writeBytes(ByteArray(1_024))
+
+            scene.model.selectTab(front.key)
+            assertTrue("the Front Room tab is not showing the file in Front Room's folder: " +
+                scene.model.tracks.value.map { it.local },
+                scene.model.tracks.value.any { it.local == "front-only.mp3" })
+            assertTrue("the Front Room tab is showing a file of another chain: " +
+                scene.model.tracks.value.map { it.local },
+                scene.model.tracks.value.none { it.local == "kitchen-only.mp3" })
+            assertEquals("the tab names a chain other than its own", front.key,
+                scene.model.playingChainOrNull()?.key)
+
+            scene.model.selectTab(kitchen.key)
+            assertTrue("the Kitchen tab is not showing the file in Kitchen's folder: " +
+                scene.model.tracks.value.map { it.local },
+                scene.model.tracks.value.any { it.local == "kitchen-only.mp3" })
+
+            // The search tab is the plan's M2/M3 placeholder: words, and no files, and no chain to take from.
+            scene.model.selectTab(PlayerTabs.SEARCH_KEY)
+            assertTrue("the search tab is not the plan's words: " + scene.model.searchRows.value,
+                scene.model.searchRows.value.joinToString(" ").contains("not this build"))
+            assertTrue("the search tab shows files it cannot name: " + scene.model.tracks.value,
+                scene.model.tracks.value.isEmpty())
+            assertNull("the search tab names a chain to take from", scene.model.playingChainOrNull())
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** A view-model, a phone, and a host that takes a moment to answer a file, the way a real PC does. */
+    private class SlowScene(
+        val context: Context,
+        val host: SmallCopyHost,
+        val model: SyncViewModel,
+        val library: File,
+        val root: File,
+    ) {
+        fun close() {
+            model.shutdown()
+            host.stop()
+            root.deleteRecursively()
+        }
+    }
+
+    /**
+     * A host that answers every `PULL_FILE` [delayMs] late, with one file of its own per name.
+     *
+     * The recorded host answers a file in no time at all, which is a fine thing for a check about names and
+     * bytes and a useless thing for a check about the time between one file landing and the next.
+     */
+    private fun slowlyHosted(tag: String, delayMs: Long, names: List<String>): SlowScene {
+        val root = Files.createTempDirectory(tag).toFile()
+        val library = File(root, "host library").apply { mkdirs() }
+        val made = System.currentTimeMillis()
+        names.forEachIndexed { index, name ->
+            val file = File(library, name)
+            file.writeBytes(ByteArray(1_200 + index) { byte -> (byte % 251).toByte() })
+            // The host's list is a list of dates as much as of names, and a fixture whose files all carry the
+            // same instant is a fixture whose order this machine picks out of a tie.
+            file.setLastModified(made + index * 1_000L)
+        }
+        val host = SmallCopyHost(library, chainName = "Slow Host", sendDelayMs = delayMs).also { it.start() }
+        val context = phone()
+        val model = SyncViewModel().apply { init(context) }
+        return SlowScene(context, host, model, library, root)
+    }
+
+    @Test
+    fun `the player's rows fill up as files land, and not when the sync is over`() {
+        val names = listOf("one.mp3", "two.mp3", "three.mp3")
+        val scene = slowlyHosted("ytmsd-phone-live-rows", 700L, names)
+        val seen = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        try {
+            scene.model.addChain("Front Room", "127.0.0.1", "7301", scene.host.port)
+            assertTrue("no card appeared: " + scene.model.status.value,
+                await(30_000) { scene.model.chains.value.isNotEmpty() })
+            assertTrue("the first sync never finished: " + scene.model.status.value,
+                await(30_000) { scene.model.chains.value.first().lastSynced > 0L })
+            val chain = scene.model.chains.value.first()
+            val folder = scene.model.folderFor(chain)
+            assertEquals("the first sync did not file the host's files under the host's names: " +
+                scene.model.filesOnPhone().map { it.name }, names.sorted(),
+                scene.model.filesOnPhone().map { it.name }.sorted())
+
+            // Take the files back off the phone, so the next sync has files to land, and read the file page
+            // while it runs - the way a person watching a sync of a hundred files reads a list filling up.
+            names.forEach { File(folder, it).delete() }
+            scene.model.forceSync(chain)
+            val until = System.currentTimeMillis() + 25_000
+            while (System.currentTimeMillis() < until) {
+                val rows = scene.model.tracks.value.map { row ->
+                    row.name + if (row.isOnPhone(folder)) "=on" else "=off"
+                }
+                if (seen.lastOrNull() != rows) seen += rows
+                if (rows.count { it.endsWith("=on") } == names.size) break
+                Thread.sleep(20L)
+            }
+
+            val on = seen.map { rows -> rows.count { it.endsWith("=on") } }
+            assertTrue("the player never showed the files as files on the phone: " + seen.last(),
+                seen.last().count { it.endsWith("=on") } == names.size)
+            assertTrue("the player's rows did not fill up file by file: " + on,
+                on.containsAll(listOf(0, 1, 2, 3)))
+            assertTrue("the player's rows went backwards while the sync ran: " + on, on == on.sorted())
+            assertTrue("a row names a file the phone is not holding under the host's own name: " +
+                scene.model.tracks.value.map { it.local },
+                scene.model.tracks.value.map { it.local }.sorted() == names.sorted())
+            assertEquals("the chain's folder is not the host's folder, name for name",
+                names.sorted(), scene.model.filesForChain(chain).map { it.name }.sorted())
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `Cancel Sync stops the chain that is running and the ones queued behind it, and the next sync runs`() {
+        val scene = hosted("ytmsd-phone-cancel")
+        try {
+            val front = scene.connect("Front Room")
+            scene.model.addChain("Kitchen", "127.0.0.1", "5678", scene.host.port)
+            assertTrue("Kitchen's first sync never finished: " + scene.model.status.value,
+                await(30_000) { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > 0L })
+            val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
+            val kitchenSynced = kitchen.lastSynced
+
+            // Two orders on the phone's one worker thread, and the press that stops them both.
+            scene.model.forceSync(front)
+            scene.model.forceSync(kitchen)
+            scene.model.cancelRunningSyncs()
+
+            assertTrue("Cancel left a chain marked as syncing: " + scene.model.status.value,
+                await(5_000) { scene.model.syncingKey.value == null })
+            assertTrue("the status line does not say what the press did: " + scene.model.status.value,
+                scene.model.status.value.contains("Sync canceled"))
+            Thread.sleep(1_500L)
+            assertEquals("a cancel let the chain queued behind the running one sync anyway",
+                kitchenSynced, scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced)
+
+            // The next sync check - here the next Force Sync - runs. A cancel is a pause's opposite: it
+            // stops what is running, and nothing after it.
+            scene.model.forceSync(kitchen)
+            assertTrue("a Force Sync after a cancel did not run: " + scene.model.status.value,
+                await(30_000) { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > kitchenSynced })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a finished sync writes the shape the folder is in, and a chain switched to 96k keeps none of a full copy`() {
+        val scene = hosted("ytmsd-phone-stored-shape")
+        try {
+            val front = scene.connect()
+            assertEquals("a chain that finished a full-copy sync did not write that shape down",
+                Protocol.PULL_PROFILE_RAW, scene.model.chains.value.first().storedQuality)
+
+            scene.model.setQuality(front, Protocol.PULL_PROFILE_96K)
+            scene.model.dropConnectionForChecks()
+            scene.model.forceSync(front)
+            assertTrue("the sync of the 96k chain never finished: " + scene.model.status.value,
+                await(12_000) { scene.model.status.value.contains("full copies") })
+
+            val after = scene.model.chains.value.first { it.key == front.key }
+            assertEquals(Protocol.PULL_PROFILE_96K, after.quality)
+            assertEquals("a chain switched to 96k wrote down the shape it is not holding",
+                Protocol.PULL_PROFILE_96K, after.storedQuality)
+            assertTrue("the 96k chain kept the full copies its PC answered it with: " +
+                scene.model.filesOnPhone().map { it.name }, scene.model.filesOnPhone().isEmpty())
         } finally {
             scene.close()
         }
