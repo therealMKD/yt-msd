@@ -222,19 +222,16 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
-     * The rows of one chain's tab: the host's list, and the files the phone is holding that its host does
-     * not name.
+     * The rows of one chain's tab: the files on this phone for this chain, only.
      *
-     * The host's list is what a chain's last read named; the phone's own files are added to it, because a
-     * phone plays what it holds: a file the host stopped offering, a file pulled by a build before chains
-     * existed, and a file a sync left behind when it failed all stay playable, and a player that showed
-     * only the host's list would show a person a list of files they cannot play.
+     * The user asked for tabs that show what the phone can play, not the host's full catalog. A row whose
+     * copy is not on the phone is a row that says "this exists on the PC" and does nothing for the
+     * listener pressing it — no play, no take that isn't a download. The player is the phone's, and the
+     * phone's files are the rows.
      *
-     * A row's file is the host's own name - `title.mp3`, the name the person sees on the PC beside the
-     * file the copy was made from, at whatever shape the chain keeps it. The files that are not the
-     * host's names are the copies the build before this one filed under a shape (`title-128k-phone.mp3`),
-     * and they stay playable until the next sync moves them to the plain name, which is why they are
-     * rows and not ghosts.
+     * When no host list has been read for this chain, the rows are the phone's own files (a fresh
+     * install, a chain whose first sync has not finished). When a host list exists, every file the phone
+     * holds is a row (including legacy-suffixed files the next sync will rename).
      */
     private fun rowsFor(chain: PhoneChain): List<Track> {
         val host = _hostLists.value[chain.key].orEmpty()
@@ -246,7 +243,7 @@ class SyncViewModel : ViewModel() {
             val local = wanted[position]
             val held = File(folder, local)
             Track(file.name, file.size, file.sha256, local, if (held.isFile) held.length() else 0L)
-        }
+        }.filter { it.isOnPhone }
         val extras = localRows(chain).filter { it.name !in named }.sortedBy { it.name }
         return rows + extras
     }

@@ -31,8 +31,9 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from yt_msd.subproc import _hidden_window_kwargs
 from yt_msd.sync import protocol
@@ -43,6 +44,12 @@ from yt_msd.sync.transfer import compute_file_sha256
 # program running falls back on.
 _DEFAULT_ROOT = Path(tempfile.gettempdir()) / "yt-msd-phone-copies"
 _ROOT = _DEFAULT_ROOT
+
+# How many threads ffmpeg uses for each conversion, and how many conversions run in parallel.
+# Both are read from the host's `normalization_threads` (the same Settings value the normalizer uses):
+# a host with 8 threads has 8 cores to convert with, and a phone pulling 200 files at 128k should not
+# be waiting 18 seconds per file when 4 conversions can run at once.
+_THREADS: int = 1
 
 # One lock over the whole cache, deliberately. Two chains can be syncing at the same moment, both
 # pointing at one hosted file, and the second of them must not read a half-written conversion. The
@@ -66,6 +73,23 @@ def set_phone_copy_root(path) -> Path:
     _ROOT = Path(path) if path else _DEFAULT_ROOT
     _ROOT.mkdir(parents=True, exist_ok=True)
     return _ROOT
+
+
+def set_threads(n: int) -> int:
+    """How many threads ffmpeg uses per conversion and how many run in parallel.
+
+    Read from `MainApp.normalization_threads` — the same Settings value the normalizer uses — so the
+    host converts phone copies at the parallelism the person already chose for audio processing.
+    Returns the value set (bounded to 1..64).
+    """
+    global _THREADS
+    _THREADS = max(1, min(64, int(n)))
+    return _THREADS
+
+
+def get_threads() -> int:
+    """The thread count in use right now."""
+    return _THREADS
 
 
 def ffmpeg_path() -> Optional[str]:
@@ -105,9 +129,13 @@ def _conversion_command(ffmpeg: str, source: Path, profile: str, sink: Path) -> 
     `-vn` because hosted audio travels in containers that carry pictures (`.m4a`, `.mp4`, `.webm` from
     yt-dlp) and a phone wants the audio and nothing else; `-c:a libmp3lame -b:a 128k` because MP3 is
     what every Android release this app has ever decoded; `-y` because the sink is a file this function
-    made and is on its second attempt if it is not empty.
+    made and is on its second attempt if it is not empty; `-threads N` so the encoder uses the machine's
+    cores at the parallelism the person already chose for normalization — a host with 8 threads and a
+    phone pulling 200 files should not be single-threading every conversion.
     """
-    return [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(source),
+    threads = str(_THREADS)
+    return [ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", threads,
+            "-i", str(source),
             "-vn", "-c:a", "libmp3lame", "-b:a", protocol.transcode_bitrate_for(profile),
             "-f", "mp3", str(sink)]
 
@@ -197,4 +225,60 @@ def clear_phone_copies() -> int:
 def phone_copy_sha256(path) -> str:
     """The checksum of a conversion, for the `SENDING` frame that announces it."""
     return compute_file_sha256(Path(path))
+
+
+def prefetch_phone_copies(sources: List[Path], profile: str) -> int:
+    """Convert multiple files in parallel so the phone never waits for a conversion on PULL_FILE.
+
+    Called by the host after answering GET_INDEX: the host knows what the phone is about to ask for,
+    and `normalization_threads` conversions run at once. The cache lock makes it safe for a PULL_FILE
+    arriving mid-prefetch to find a finished conversion (the one it is waiting for) and not a half-written
+    one (the cache rule: the rename is the publish, and the lock covers both). Returns the number of
+    conversions that landed.
+    """
+    profile = protocol.normalize_pull_profile(profile)
+    if not profile:
+        return 0
+    ffmpeg = ffmpeg_path()
+    if not ffmpeg:
+        return 0
+    _ROOT.mkdir(parents=True, exist_ok=True)
+
+    def _convert_one(source: Path) -> bool:
+        """Convert one file; True if it landed (or was already cached)."""
+        target = cache_path_for(source, profile)
+        with _CACHE_LOCK:
+            if target.is_file() and target.stat().st_size > 0:
+                return True
+            target.parent.mkdir(parents=True, exist_ok=True)
+            sink = target.with_name(target.name + ".part")
+            try:
+                finished = subprocess.run(
+                    _conversion_command(ffmpeg, source, profile, sink),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    timeout=CONVERT_TIMEOUT_SECONDS,
+                    **_hidden_window_kwargs())
+            except subprocess.TimeoutExpired:
+                sink.unlink(missing_ok=True)
+                return False
+            except OSError:
+                sink.unlink(missing_ok=True)
+                return False
+            if finished.returncode != 0 or not sink.is_file() or sink.stat().st_size == 0:
+                sink.unlink(missing_ok=True)
+                return False
+            sink.replace(target)
+            return True
+
+    workers = min(_THREADS, len(sources))
+    landed = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_convert_one, s) for s in sources if s.suffix.lower() == ".mp3"]
+        for fut in as_completed(futures):
+            try:
+                if fut.result():
+                    landed += 1
+            except Exception:
+                pass
+    return landed
 

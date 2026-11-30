@@ -1,4 +1,8 @@
 # Gradle and Kotlin/Android build output - never in the repo.
+# BUILD OUTPUT NOW LIVES OUTSIDE THIS TREE: %LOCALAPPDATA%\yt-msd-build\{app,protocol,harness}
+# The build/ pattern below catches any stale in-tree directory left behind.
+# If you add a new module, add its buildDir redirect in its build.gradle.kts
+# (see app/build.gradle.kts for the pattern) and it will output outside OneDrive.
 .gradle/
 build/
 local.properties

@@ -9,6 +9,15 @@ plugins {
     `java-test-fixtures`
 }
 
+// --- BUILD PERFORMANCE: redirect build output outside OneDrive ---
+// See the note in app/build.gradle.kts. Build output under OneDrive is the root
+// cause of the 7-minute build times; moving it to %LOCALAPPDATA% lets all the
+// Gradle accelerations (incremental, caching, parallel) work safely.
+val buildRoot = File(System.getenv("LOCALAPPDATA")
+    ?: error("LOCALAPPDATA not set — cannot redirect build output out of OneDrive"))
+    .resolve("yt-msd-build/protocol")
+layout.buildDirectory.set(buildRoot)
+
 group = "dev.ytmsd"
 version = "0.1.0"
 

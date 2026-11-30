@@ -39,10 +39,14 @@
     },
 
     // Every task below runs with the toolchain paths already in its environment.
+    // GRADLE_USER_HOME must point outside OneDrive. Gradle's caches, wrapper
+    // dists, daemon logs, and the build cache all live here. Under OneDrive
+    // they get locked mid-write, corrupt incremental state, and add I/O latency.
     "terminal.integrated.env.windows": {
         "JAVA_HOME": "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.12.101-hotspot",
         "ANDROID_HOME": "C:\\Users\\mason\\AppData\\Local\\Android\\Sdk",
         "ANDROID_SDK_ROOT": "C:\\Users\\mason\\AppData\\Local\\Android\\Sdk",
+        "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home",
         "Path": "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.12.101-hotspot\\bin;C:\\Users\\mason\\AppData\\Local\\Android\\Sdk\\cmdline-tools\\latest\\bin;C:\\Users\\mason\\AppData\\Local\\Android\\Sdk\\platform-tools;C:\\Users\\mason\\AppData\\Local\\Android\\Sdk\\emulator;C:\\Users\\mason\\.devtools\\gradle-8.14.8\\bin;${env:Path}"
     },
     "workbench.editor.wrapTabs": true,

@@ -46,6 +46,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -136,9 +137,8 @@ class MainActivity : ComponentActivity() {
     /** The shape the Add Chain page is about to write onto the chain it is making. */
     private var pickedQuality = ChainSync.QUALITY_DEFAULT
 
-    /** The Add Chain page's own line about [pickedQuality], and the three presses that set it. */
+    /** The Add Chain page's own line about [pickedQuality]. */
     private var shapeLabel: TextView? = null
-    private var shapeButtons: List<Button> = emptyList()
 
 
 
@@ -460,25 +460,30 @@ class MainActivity : ComponentActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
 
-        // The shape this chain keeps, on its own card. The size a chain's folder is on a phone is a fact
-        // about the folder this chain mirrors - one PC's sermons at 96k, another's albums at the full copy -
-        // so the row is here, beside the card's own presses, and the Settings page has no such row. The
-        // card shows which shape it is on, and the press takes that shape on the next Force Sync, which
-        // pulls it and removes the copies of the shape the chain has stopped keeping.
-        val shapes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        model.qualityChoices().forEach { shape ->
-            val shapeButton = fileButton(ChainSync.qualityWords(shape)) {
-                model.setQuality(chain, shape)
-                rebuildCards()
-            }
-            shapeButton.isSelected = shape == chain.quality
-            shapeButton.contentDescription = ChainSync.qualityWords(shape) + " on chain " + chain.name
-            shapes.addView(shapeButton)
+        // The shape this chain keeps, on its own card. A dropdown, because three buttons is three taps
+        // to find the one the person wants, and a Spinner names the chosen shape in its closed state —
+        // "128k copies" is readable on the card without opening anything.
+        val qualityLabels = model.qualityChoices().map { ChainSync.qualityWords(it) }
+        val qualityAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, qualityLabels).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        card.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(shapes)
-        }, LinearLayout.LayoutParams(
+        val qualitySpinner = Spinner(this).apply {
+            adapter = qualityAdapter
+            val index = model.qualityChoices().indexOf(chain.quality)
+            if (index >= 0) setSelection(index)
+            contentDescription = "Copy size for " + chain.name
+        }
+        qualitySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val chosen = model.qualityChoices()[position]
+                if (chosen != chain.quality) {
+                    model.setQuality(chain, chosen)
+                    rebuildCards()
+                }
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        card.addView(qualitySpinner, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
         return card
@@ -621,26 +626,31 @@ class MainActivity : ComponentActivity() {
         column.addView(hostIpBox)
 
         // The shape this chain's files will be kept in, chosen here, at the moment the chain is made,
-        // because it is a choice about this chain's folder and not about the phone. The same three shapes
-        // the chain's card offers later; the full copy first, because it is the shape every host answers
-        // and a chain whose PC cannot make small copies keeps working with it.
+        // because it is a choice about this chain's folder and not about the phone. A dropdown: the chosen
+        // shape is readable in the closed spinner, and one press opens the list.
         shapeLabel = TextView(this).apply {
             text = "Files on the phone: " + ChainSync.qualityWords(pickedQuality)
             textSize = 14f
         }
         column.addView(shapeLabel)
-        val shapeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        shapeButtons = ChainSync.QUALITIES.map { shape ->
-            fileButton(ChainSync.qualityWords(shape)) { pickQualityForNewChain(shape) }.apply {
-                isSelected = shape == pickedQuality
-                contentDescription = "Keep " + ChainSync.qualityWords(shape) + " on the new chain"
-            }
+        val addChainQualityLabels = ChainSync.QUALITIES.map { ChainSync.qualityWords(it) }
+        val addChainQualityAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, addChainQualityLabels).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        shapeButtons.forEach { shapeRow.addView(it) }
-        column.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(shapeRow)
-        }, LinearLayout.LayoutParams(
+        val addChainQualitySpinner = Spinner(this).apply {
+            adapter = addChainQualityAdapter
+            val index = ChainSync.QUALITIES.indexOf(pickedQuality)
+            if (index >= 0) setSelection(index)
+            contentDescription = "Copy size for the new chain"
+        }
+        addChainQualitySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                pickedQuality = ChainSync.QUALITIES[position]
+                shapeLabel?.text = "Files on the phone: " + ChainSync.qualityWords(pickedQuality)
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        column.addView(addChainQualitySpinner, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
 
@@ -657,20 +667,6 @@ class MainActivity : ComponentActivity() {
             showSyncPage()
         })
         return column
-    }
-
-    /**
-     * The Add Chain page's answer to a shape press: the chain being made is set to it, the line above the
-     * buttons says it, and the button that names it is the one drawn as chosen.
-     *
-     * The three buttons are one choice, so the press marks itself chosen and leaves the others unmarked -
-     * a row that showed two shapes as chosen is a row that has not answered which shape the chain is
-     * about to be made with.
-     */
-    private fun pickQualityForNewChain(shape: String) {
-        pickedQuality = shape
-        shapeLabel?.text = "Files on the phone: " + ChainSync.qualityWords(shape)
-        shapeButtons.forEach { it.isSelected = it.text.toString() == ChainSync.qualityWords(shape) }
     }
 
 

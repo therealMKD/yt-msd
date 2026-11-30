@@ -403,6 +403,10 @@ class SyncHostServer:
         # that (`SY-S17` in `GUI Test Suite/probe_sync.py`) exists because a caller written before a new
         # argument was added must keep meaning what it meant.
         self.phone_copy_root: Optional[str] = None
+        # How many threads the ffmpeg conversions use, and how many run in parallel. Set by MainApp from
+        # its `normalization_threads` config value — the same Settings spin box the normalizer reads — so
+        # a phone pulling 200 files at 128k gets N conversions at a time, not 18 seconds per file.
+        self.normalization_threads: int = 1
         self.server_sock: Optional[socket.socket] = None
         self.active_port: int = 0
         self._running = False
@@ -599,6 +603,11 @@ class SyncHostServer:
             # of each and the windows they open are different ones.
             push_offer = None
 
+            # Has this connection's first profile-bearing PULL_FILE already kicked off a parallel prefetch?
+            # One per connection, so a phone pulling 200 files gets them converted N-at-a-time in the
+            # background while it works through them one by one, and a second connection gets its own.
+            _prefetch_started = False
+
             while self._running:
                 req = recv_json_msg(sock, timeout=30.0)
                 if not req:
@@ -644,6 +653,21 @@ class SyncHostServer:
                     elif not target_file.is_file() or target_file.suffix.lower() not in AUDIO_EXTENSIONS:
                         send_json_msg(sock, {'status': 'ERROR', 'reason': 'File not found or not an audio file'})
                     elif profile:
+                        # First small-copy request on this connection: start converting every file in the
+                        # hosted folder in parallel in a daemon thread, so the phone's sequential pulls
+                        # find conversions already in the cache. The cache lock makes it safe — a PULL_FILE
+                        # arriving mid-prefetch finds a finished conversion, not a half-written one.
+                        if not _prefetch_started:
+                            _prefetch_started = True
+                            if self.normalization_threads > 1:
+                                sources = [f for f in filter_audio_files(folder_path)
+                                           if f.suffix.lower() == '.mp3']
+                                if sources:
+                                    threading.Thread(
+                                        target=self._prefetch_worker,
+                                        args=(list(sources), profile),
+                                        daemon=True,
+                                    ).start()
                         small, why = self._phone_copy(target_file, profile)
                         if small is None:
                             send_json_msg(sock, {'status': 'ERROR', 'reason': why})
@@ -960,7 +984,24 @@ class SyncHostServer:
         """
         if self.phone_copy_root:
             transcode.set_phone_copy_root(self.phone_copy_root)
+        transcode.set_threads(self.normalization_threads)
         return transcode.phone_copy(target_file, profile)
+
+    def _prefetch_worker(self, sources: List[Path], profile: str) -> None:
+        """Convert every file in `sources` in parallel, filling the cache for the phone's sequential pulls.
+
+        Runs on a daemon thread, launched once per connection at the first profile-bearing PULL_FILE.
+        The thread is the host's own: a client that disconnects mid-prefetch costs a handful of conversions
+        nobody asked for, and the cache is keyed on the source file's name + size + date + profile, so a
+        future phone that asks for the same file finds it ready.
+        """
+        try:
+            if self.phone_copy_root:
+                transcode.set_phone_copy_root(self.phone_copy_root)
+            transcode.set_threads(self.normalization_threads)
+            transcode.prefetch_phone_copies(sources, profile)
+        except Exception:
+            pass
 
     def _restore_shortlist(self, folder_path: Path, offered: List[dict]) -> Tuple[List[str], int]:
         """Which of the client's files this folder still needs, and how many it already holds.

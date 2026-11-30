@@ -24,6 +24,13 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
 }
 
+// --- BUILD PERFORMANCE: redirect build output outside OneDrive ---
+// See the note in app/build.gradle.kts.
+val buildRoot = File(System.getenv("LOCALAPPDATA")
+    ?: error("LOCALAPPDATA not set — cannot redirect build output out of OneDrive"))
+    .resolve("yt-msd-build/harness")
+layout.buildDirectory.set(buildRoot)
+
 // The sources are in `src/main/kotlin`, the same layout `:protocol` and `:app` use. The harness that was
 // lost kept them in the module folder, which asks a build script to point the source set at `.` - and `.`
 // is where Gradle writes `build/`, where Kotlin 2.0 writes its incremental-compile `.kotlin/` folder, and

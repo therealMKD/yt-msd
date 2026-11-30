@@ -6,6 +6,18 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// --- BUILD PERFORMANCE: redirect build output outside OneDrive ---
+// The project tree is under OneDrive. OneDrive locks files, adds I/O latency, and
+// corrupts file-system notifications for everything in `build/`. Redirecting the
+// build directory to %LOCALAPPDATA% keeps intermediates, generated sources, Kotlin
+// incremental state, and APK output out of OneDrive's reach. This is what makes
+// incremental compilation, the build cache, and parallel execution safe.
+// If %LOCALAPPDATA% changes, update here and in :protocol and :harness.
+val buildRoot = File(System.getenv("LOCALAPPDATA")
+    ?: error("LOCALAPPDATA not set — cannot redirect build output out of OneDrive"))
+    .resolve("yt-msd-build/app")
+layout.buildDirectory.set(buildRoot)
+
 // The acceptance contract is the recording the desktop suite already keeps. Its path is a property so a
 // machine that keeps the suite elsewhere can point at it without editing a build file.
 val phoneSessionFixture: String =

@@ -425,6 +425,7 @@ class BootstrapMixin:
         # a chain and knows nothing about where a program keeps its things, and a conversion cache that
         # lived under the system temp folder would be a cache a person cannot find, size, or clear.
         self.sync_host_server.phone_copy_root = os.path.join(str(self.config_dir), "phone-copies")
+        self.sync_host_server.normalization_threads = self.normalization_threads
         self.udp_beacon = UDPBeaconBroadcaster(
             lambda: self.sync_config_manager.hosted_chains,
             lambda: self.sync_host_server.active_port,

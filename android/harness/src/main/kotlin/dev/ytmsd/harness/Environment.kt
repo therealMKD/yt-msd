@@ -49,7 +49,26 @@ internal fun phoneFixture(): File =
     File(suiteDir(), "GUI Test Suite/fixtures/protocol/phone_session.json")
 
 /** The debug APK `phone-scratch` installs, when it has been built. */
-internal fun appApk(): File = File(androidDir(), "app/build/outputs/apk/debug/app-debug.apk")
+internal fun appApk(): File = File(buildDir("app"), "outputs/apk/debug/app-debug.apk")
+
+/**
+ * The external build directory for a module. Build output is redirected outside OneDrive
+ * (see app/build.gradle.kts) to %LOCALAPPDATA%\yt-msd-build\{module}. The harness reads
+ * test results, APKs, and class files from here — not from the in-tree build/ directory.
+ *
+ * On a non-Windows machine (CI, a Linux dev box), the redirect in build.gradle.kts uses
+ * LOCALAPPDATA which does not exist; Gradle will use the default in-tree build/ directory.
+ * In that case, buildDir() falls back to the in-tree path.
+ */
+internal fun buildDir(module: String): File {
+    val localAppData = System.getenv("LOCALAPPDATA")
+    if (localAppData != null && localAppData.isNotBlank()) {
+        val external = File(localAppData, "yt-msd-build/$module")
+        if (external.exists()) return external
+    }
+    // Fallback: the in-tree build directory (Linux/CI, or first build before LOCALAPPDATA dir exists)
+    return File(File(androidDir(), module), "build")
+}
 
 /** The app the harness launches on a device, and the window inside it. */
 internal const val PHONE_PACKAGE = "dev.ytmsd.phone"

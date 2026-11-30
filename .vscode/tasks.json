@@ -50,7 +50,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":protocol:test", "--stacktrace"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "test",
             "problemMatcher": [],
             "detail": "The Kotlin protocol layer against the recorded Python session. Plain JVM - no phone, no emulator."
@@ -67,7 +67,7 @@
                 "-Pytmsd.chain=7301",
                 "--stacktrace"
             ],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "problemMatcher": [],
             "detail": "Needs the desktop app hosting a chain on this machine. Name no host and it skips itself."
         },
@@ -76,7 +76,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":app:testDebugUnitTest", "--stacktrace"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "test",
             "problemMatcher": [],
             "detail": "Robolectric - the app's view-model driven on this desktop's JVM against the recorded session."
@@ -86,17 +86,17 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":app:assembleDebug", "--stacktrace"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "build",
             "problemMatcher": [],
-            "detail": "android/app/build/outputs/apk/debug/app-debug.apk"
+            "detail": "Build output: %LOCALAPPDATA%\\yt-msd-build\\app\\outputs\\apk\\debug\\app-debug.apk (outside OneDrive)"
         },
         {
             "label": "yt-msd: Gradle Sync",
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": ["help"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "problemMatcher": [],
             "detail": "Resolves the build files, the version catalog and every plugin - the first thing to run after a clone."
         },
@@ -159,7 +159,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=help", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "problemMatcher": [],
             "detail": "The harness command list - the same commands every other harness task runs."
         },
@@ -168,7 +168,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=doctor", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "test",
             "problemMatcher": [],
             "detail": "JDK, Gradle, Python, the SDK, the AVD, the emulator, the accelerator, adb devices, the debug APK, the gate probes."
@@ -178,7 +178,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=doctor avd", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "problemMatcher": [],
             "detail": "The AVD, its system image, the emulator and its accelerator, the devices on adb."
         },
@@ -187,7 +187,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=avd", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
             "detail": "Reports the AVD when it is there; builds it with sdkmanager/avdmanager when it is not."
@@ -197,7 +197,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=wire", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "test",
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
@@ -208,7 +208,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=sync", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "test",
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
@@ -219,7 +219,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=check", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "test",
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
@@ -230,7 +230,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=desktop", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "group": "test",
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
@@ -241,7 +241,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=emulator status", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "problemMatcher": [],
             "detail": "The AVD, the record file, the emulator process, the devices on adb. Changes nothing."
         },
@@ -250,7 +250,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=emulator", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
             "detail": "Starts the AVD detached and waits for a device on adb. Says already running when a device is attached."
@@ -262,7 +262,7 @@
             "args": [":harness:run", "--args=emulator", "--console=plain", "--no-daemon"],
             "options": {
                 "cwd": "${workspaceFolder}\\android",
-                "env": { "YTMSD_EMULATOR_HEADLESS": "false" }
+                "env": { "YTMSD_EMULATOR_HEADLESS": "false", "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" }
             },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
@@ -282,7 +282,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=emulator stop", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
             "detail": "Puts the emulator down - this machine's running emulator included. Answers stopped off adb."
@@ -292,7 +292,7 @@
             "type": "shell",
             "command": "${workspaceFolder}\\android\\gradlew.bat",
             "args": [":harness:run", "--args=phone-scratch", "--console=plain", "--no-daemon"],
-            "options": { "cwd": "${workspaceFolder}\\android" },
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
             "detail": "Needs a device. Installs the debug APK, starts dev.ytmsd.phone, reads its pid and its own logcat tag."

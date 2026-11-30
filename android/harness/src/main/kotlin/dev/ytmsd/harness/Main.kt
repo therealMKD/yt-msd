@@ -146,7 +146,7 @@ private fun intAttr(text: String, name: String): Int =
     Regex("""<testsuite[^>]*\b$name="(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
 
 private fun reportDir(module: String, task: String): File =
-    File(File(androidDir(), module), "build/test-results/$task")
+    File(buildDir(module), "test-results/$task")
 
 
 // One Gradle run, the shell command, and the desktop gate.
@@ -170,6 +170,11 @@ private fun gradle(vararg tasks: String): Int? {
     sdkDir()?.let {
         environment["ANDROID_HOME"] = it.absolutePath
         environment["ANDROID_SDK_ROOT"] = it.absolutePath
+    }
+    // BUILD PERFORMANCE: GRADLE_USER_HOME outside OneDrive (see gradle.properties header).
+    val localAppData = System.getenv("LOCALAPPDATA")
+    if (localAppData != null && localAppData.isNotBlank()) {
+        environment["GRADLE_USER_HOME"] = File(localAppData, "yt-msd-build/gradle-home").absolutePath
     }
     return run(
         listOf(gradlew.absolutePath) + tasks + listOf("--console=plain", "--no-daemon"),

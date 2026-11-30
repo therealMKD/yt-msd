@@ -58,7 +58,12 @@ $sdk = (Get-Content -LiteralPath (Join-Path $root "local.properties") |
 $sdk = $sdk -replace '\\:', ':' -replace '\\\\', '\'
 $adb = Join-Path $sdk "platform-tools\adb.exe"
 $pkg = "dev.ytmsd.phone"
-$apk = Join-Path $root "app/build/outputs/apk/debug/app-debug.apk"
+# BUILD PERFORMANCE: Build output is redirected outside OneDrive (see app/build.gradle.kts).
+$apk = Join-Path $env:LOCALAPPDATA "yt-msd-build\app\outputs\apk\debug\app-debug.apk"
+if (-not (Test-Path $apk)) {
+    # Fallback for machines without LOCALAPPDATA redirect
+    $apk = Join-Path $root "app/build/outputs/apk/debug/app-debug.apk"
+}
 $out = Join-Path $env:TEMP "ytmsd-avd"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $log = Join-Path $out ("walk-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".txt")

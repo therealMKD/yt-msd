@@ -500,6 +500,11 @@ class SettingsDialog(QDialog):
     def _update_norm_threads(self, val):
         self.main_app.normalization_threads = val
         self.main_app.save_config()
+        # Keep the host server's transcode thread count in sync, so a phone pulling a chain picks up the
+        # new parallelism on its next PULL_FILE without a restart.
+        host = getattr(self.main_app, 'sync_host_server', None)
+        if host is not None:
+            host.normalization_threads = val
 
     def _toggle_silence_trim(self, state):
         self.main_app.silence_trim = state
