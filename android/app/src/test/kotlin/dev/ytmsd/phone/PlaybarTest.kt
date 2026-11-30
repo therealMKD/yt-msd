@@ -74,13 +74,68 @@ class PlaybarTest {
         val bar = bar()
         val row = bar.getChildAt(0) as LinearLayout
         val controls = row.tree().filterIsInstance<GlyphButton>()
+        // The phone's order: the transport first, then the mode column - the square above the shuffle -
+        // walked the way the row lays it out, top of the column before its bottom.
         assertEquals(
-            listOf("Previous track", "Play / Pause", "Next track", "Shuffle Playback (Toggle)",
-                PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF)),
+            listOf("Previous track", "Play / Pause", "Next track",
+                PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF), "Shuffle Playback (Toggle)"),
             controls.map { it.contentDescription.toString() },
         )
-        // The desktop's play button is the bigger box - 44 px against 36 - and the square is the small one.
-        assertEquals(44, bar.playButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
+        // The play button is the bigger box and the square the small one, as on the desktop - a quarter
+        // larger than the desktop's on the phone, where a mouse-driven 44 px is a thumb that misses.
+        assertEquals(55, bar.playButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
+        assertEquals(45, bar.prevButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
+        assertEquals(45, bar.nextButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
+    }
+
+    @Test
+    fun `the square stands directly above the shuffle, in one column`() {
+        val bar = bar()
+        val stack = bar.stopAfterButton.parent as LinearLayout
+        assertTrue("the square and the shuffle are not in one column at all",
+            bar.shuffleButton.parent === stack)
+        assertEquals(LinearLayout.VERTICAL, stack.orientation)
+        assertEquals("the square is not the top of the column", 0, stack.indexOfChild(bar.stopAfterButton))
+        assertEquals("the shuffle is not directly under the square", 1, stack.indexOfChild(bar.shuffleButton))
+    }
+
+    @Test
+    fun `the volume is a number on the bar, and the dial is in the popup the number opens`() {
+        val bar = bar()
+        val row = bar.getChildAt(0) as LinearLayout
+        // The row carries the number, not the dial: the only slider built into the bar's layout is the
+        // progress strip, and the dial belongs to the popup.
+        assertTrue("the volume dial is painted into the row beside the number",
+            row.tree().filterIsInstance<BarSlider>().none { it === bar.volumeDial })
+        assertTrue("the number on the bar is not a press", bar.volumePercent.hasOnClickListeners())
+        bar.volumePercent.performClick()
+        val popup = bar.volumePopup
+        assertTrue("pressing the volume number did not open the dial", popup != null && popup.isShowing)
+        assertTrue("the dial opened by the number is not the bar's own dial",
+            bar.volumeDial.parent != null)
+        // A move of the dial is a volume on the desktop's 0-150 axis, and the number says it at once.
+        var asked: Int? = null
+        bar.onVolume = { asked = it }
+        val dial = bar.volumeDial
+        dial.layout(0, 0, 1000, 60)
+        val wanted = dial.valueAt(500f)
+        dial.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 500f, 30f, 0))
+        assertEquals(wanted, dial.value)
+        assertEquals(wanted, asked)
+        assertEquals("$wanted%", bar.volumePercent.text.toString())
+    }
+
+    @Test
+    fun `the bar paints with the phone's own system accent`() {
+        val activity = opened()
+        settle()
+        val taken = android.util.TypedValue()
+        assertTrue("the window's theme carries no accent to read",
+            activity.theme.resolveAttribute(android.R.attr.colorAccent, taken, true))
+        // The progress bar's colour, the selected tab's colour and a picked row's colour are this attribute;
+        // everything the app paints with an accent reads it, and nothing ships its own idea of one.
+        assertEquals("the app is painted with an accent that is not the phone's",
+            taken.data and 0xFFFFFF, DesktopPalette.accent and 0xFFFFFF)
     }
 
     @Test

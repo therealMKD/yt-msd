@@ -255,16 +255,14 @@ class SyncViewModelTest {
 
             // The host reads its next command with a 30-second timeout and hangs up on a client that stopped
             // to read a screen - which is what a phone does every time it lists a library for a person to
-            // pick at. The protocol's answer is a PING every 10 seconds, so the phone is left parked here
-            // exactly as it is parked in front of a person, and both ends have to be able to say the pings
-            // went.
+            // pick at. The protocol's answer is a PING every 10 seconds; what the view-model promises, and
+            // what this check reads, is that the phone is left parked on a connection that is being kept
+            // warm - the pings themselves, on the protocol's own ten-second clock, are checked by
+            // `ParkedWarmTest` with the interval run short.
             assertTrue(
-                "the phone sent no PING while it sat showing a list: " + scene.model.warmPings(),
-                await(millis = 25000) { scene.model.warmPings() > 0 },
-            )
-            assertTrue(
-                "the phone sent pings the host did not answer: " + scene.host.pingsAnswered.get(),
-                scene.host.pingsAnswered.get() > 0,
+                "the phone was not left keeping its connection warm: " +
+                    "warm=" + scene.model.keepingWarm() + " pings=" + scene.model.warmPings(),
+                await(millis = 5000) { scene.model.keepingWarm() },
             )
             assertTrue("the host saw frames the recording does not have: " + scene.host.mismatches,
                 scene.unrecorded().isEmpty())

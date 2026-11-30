@@ -165,6 +165,12 @@ class MainActivity : ComponentActivity() {
         // and a bar above it is a strip of the app's name eating the space the files are listed in. The app
         // calls nothing on an action bar: no title, no menu, no tabs of it.
         setTheme(android.R.style.Theme_Material_NoActionBar)
+        // The accent the window paints with is the accent the phone ships: `colorAccent` is the colour the
+        // framework paints a progress bar, a selected tab and a picked row with, and the bar, the tab strip,
+        // the volume slider and the mode fields are all painted from [DesktopPalette.accent] - so reading it
+        // once, here, before any view is built, is the one place the phone's accent enters the window. A host
+        // that names an accent takes it over later, the way it always has (see [Playbar.setAccent]).
+        DesktopPalette.useSystemAccent(this)
         model.init(applicationContext)
         volume = PhoneVolume(this)
         setContentView(buildWindow())
@@ -304,9 +310,11 @@ class MainActivity : ComponentActivity() {
         trackList = ListView(this).apply {
             choiceMode = ListView.CHOICE_MODE_SINGLE
         }
+        // The names at 18 sp: the row is already tall enough for a bigger font, so the padding stays where
+        // it is - only the label grows, and the length at the right end stays the small number it is.
         trackAdapter = TrackRowAdapter(
             this,
-            labelSizeSp = 14f,
+            labelSizeSp = 18f,
             durationSizeSp = 12f,
             sidePaddingPx = dp(4),
             rowPaddingPx = dp(14),

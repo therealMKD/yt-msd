@@ -85,7 +85,46 @@ Every invocation point must set `GRADLE_USER_HOME` to
 appears inside `android/app/` or `android/protocol/`, a `layout.buildDirectory`
 redirect has been removed and builds will slow to 7 minutes again.
 
-## The desktop gate: ten python probes, run at once (2026-11-30)
+## The seven-minute test suite (2026-11-30)
+
+`:app:testDebugUnitTest` took 7 min 39 s for 120 checks. Robolectric was not the cost - the activity checks
+ran in seconds. The time sat in two suite classes, measured from the JUnit XML:
+
+| Suite | Before | The shape of it |
+|-------|--------|-----------------|
+| `SyncViewModelTest` | 360 s | test times quantized at 10.1 s, 20.2 s, 30.2 s |
+| `ChainSyncTest` | 80 s | same quantization, softer |
+
+Those are the keepalive's multiples. `Keepalive.stop()` - the polite put-away every ask runs before it
+speaks - set `running=false` and joined, while the warmer thread slept the whole ten-second interval and
+noticed the stop only at the end of the sleep. Every `stopWarm()` cost a full interval, and every exchange
+behind a parked phone paid for it. `tmp/jstack*.txt` from 2026-11-29 names the same block at
+`ChainSync.run` and `PhoneSync.pullOnce`.
+
+**The fix, in `WireClient.Keepalive`:** sleep the interval in 100 ms slices and re-read `running` at the
+end of every slice. A polite stop is answered in one slice; the wire promise is untouched - the thread is
+never interrupted, so a `PONG` is still never left unread on a socket about to read its next answer. The
+phone's Cancel Sync and the next chain in the queue stop waiting ten seconds for a warmer that had nothing
+to say.
+
+**The fork, in `app/build.gradle.kts`:** `maxParallelForks` = cores/8 (4 on this machine) with 1280 m per
+fork. A Robolectric fork costs a few seconds to warm; four forks run the suite classes at once. The
+scripted hosts bind port 0 and the fixtures live in temp directories, so forks cannot collide.
+
+**The checks that own the promises, 2026-11-30:** `KeepaliveTest` (`:protocol`) measures the warmer on a
+short interval - a PING lands within one interval, and a polite stop answers in less than half an interval;
+`ParkedWarmTest` (`:app`, Robolectric) parks a short-interval warmer in the sandbox, from the main thread
+and from a worker thread. `SyncViewModelTest`'s warm check now reads what the view-model promises - the
+phone left parked on a warm connection - and leaves the protocol's ten-second ping clock to the two checks
+that can run it short.
+
+| Scenario | Before | After (measured 2026-11-30) |
+|----------|--------|-----------------------------|
+| `SyncViewModelTest` | 360 s | 20 s |
+| `ChainSyncTest` | 80 s | 1.2 s |
+| `:app:testDebugUnitTest` (122 checks) | 7 min 39 s wall | 28 s wall, with `:protocol:test` (18 checks) in the same invocation |
+
+
 
 The gate is ten python scripts and 1465 checks in `GUI Source Code/GUI Test Suite`, and it is the slow
 thing a desktop wave pays for. Three places ran it, all ten scripts in a serial loop:

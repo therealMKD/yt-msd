@@ -134,6 +134,9 @@ class WireClient(
      *  looks like it is working, which is what a check reads. */
     val warmPings: Long get() = warmPingsDone + (warmer?.sent ?: 0L)
 
+    /** True while the pings are running - the state a connection is left in when a list is on screen. */
+    val isKeepingWarm: Boolean get() = warmer != null
+
     private fun wire(): FrameChannel =
         channel ?: throw IllegalStateException("WireClient is not connected")
 
@@ -379,7 +382,9 @@ class WireClient(
  * anything, which is what keeps an ordinary exchange free of extra frames. It stops reading as soon as the
  * host stops answering, because writing on into a connection nobody is reading is a way to make a lost
  * connection look like a slow one. [stop] waits for the send/read pair in flight to finish - stopping short
- * leaves a `PONG` unread on a socket its exchange is about to read its next answer from.
+ * leaves a `PONG` unread on a socket its exchange is about to read its next answer from. The interval is
+ * slept in slices, so a keepalive parked in its sleep is put away in the time of one slice, not in the
+ * seconds left in a ten-second interval.
  */
 class Keepalive(
     private val channel: FrameChannel,
@@ -400,10 +405,18 @@ class Keepalive(
         running = true
         thread = Thread {
             while (running) {
-                try {
-                    Thread.sleep(intervalMs.toLong())
-                } catch (_: InterruptedException) {
-                    break
+                // The interval is slept in slices, and `running` is re-read at the end of every slice.
+                // Sleeping the interval whole is a thread that notices a stop only when the interval is
+                // over - a phone that takes ten seconds to put its pings away before asking for a file,
+                // and every exchange that follows waits out that sleep.
+                var slept = 0L
+                while (running && slept < intervalMs) {
+                    try {
+                        Thread.sleep(minOf(SLEEP_SLICE_MS, (intervalMs - slept).toLong()))
+                    } catch (_: InterruptedException) {
+                        running = false
+                    }
+                    slept += SLEEP_SLICE_MS
                 }
                 if (!running) break
                 try {
@@ -415,6 +428,11 @@ class Keepalive(
                 }
             }
         }.apply { isDaemon = true; start() }
+    }
+
+    private companion object {
+        /** How long one slice of the interval's sleep is. A stop is answered in this much time. */
+        const val SLEEP_SLICE_MS = 100L
     }
 
     fun stop() {

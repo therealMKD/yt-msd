@@ -76,6 +76,12 @@ android {
             all { test ->
                 test.systemProperty("ytmsd.fixture", phoneSessionFixture)
                 test.systemProperty("ytmsd.chain", findProperty("ytmsd.chain")?.toString() ?: "7301")
+                // The checks run in several JVMs at once. A Robolectric fork costs a few seconds to warm,
+                // and a hundred checks in one serial JVM is a suite that takes minutes; in forks it is a
+                // fraction of that. Forks cannot collide: the scripted hosts bind port 0, the fixtures
+                // live in temp directories, and no check reads another check's state.
+                test.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 8).coerceIn(1, 4)
+                test.maxHeapSize = "1280m"
             }
         }
     }

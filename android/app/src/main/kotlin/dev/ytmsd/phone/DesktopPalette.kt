@@ -14,7 +14,9 @@
 // through [Playbar.setAccent], which is how a phone standing next to a PC with a purple bar gets a purple bar.
 package dev.ytmsd.phone
 
+import android.content.Context
 import android.graphics.Color
+import android.util.TypedValue
 
 /**
  * The desktop's dark-theme palette, in Android's own colour ints.
@@ -67,6 +69,20 @@ object DesktopPalette {
         val parsed = runCatching { Color.parseColor(hex) }.getOrNull() ?: return
         accent = parsed
         accentForeground = if (brightness(parsed) > 150) Color.parseColor("#000000") else Color.parseColor("#ffffff")
+    }
+
+    /**
+     * The accent the phone's own theme carries: `android.R.attr.colorAccent`, which is the colour the
+     * framework paints a progress bar, a selected tab and a picked row with. The header note above can read a
+     * PC's registry no more than it can read a PC's colours, and it does not need to: a phone can read its
+     * own accent, and the bar, the tab strip, the volume slider, the shuffle and the square are all painted
+     * from [accent] - so this one reading, taken from the window's theme before the window is built, is what
+     * makes the app's accent the phone's accent and not the desktop's blue.
+     */
+    fun useSystemAccent(context: Context) {
+        val taken = TypedValue()
+        if (!context.theme.resolveAttribute(android.R.attr.colorAccent, taken, true)) return
+        setAccent("#%06X".format(taken.data and 0xFFFFFF))
     }
 
     /** The volume's colour at a percent, the desktop's two thresholds and nothing else. */

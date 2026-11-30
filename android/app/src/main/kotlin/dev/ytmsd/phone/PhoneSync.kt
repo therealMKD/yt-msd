@@ -343,6 +343,10 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
      *  only looks like it is working, which is what a check reads. */
     fun warmPings(): Long = client?.warmPings ?: 0L
 
+    /** True when the phone is parked on a connection it is keeping warm - the state a listed library
+     *  leaves the phone in, before anyone reads the pings the park sends. */
+    fun keepingWarm(): Boolean = client?.isKeepingWarm == true
+
     /** The files this phone is holding for [chain], in the shape that chain keeps them. */
     fun localFiles(chain: PhoneChain): List<File> =
         dev.ytmsd.protocol.Transfer.audioFiles(folderFor(chain))

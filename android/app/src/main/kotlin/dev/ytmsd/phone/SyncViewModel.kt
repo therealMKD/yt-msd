@@ -803,6 +803,10 @@ class SyncViewModel : ViewModel() {
     /** The pings sent to keep the phone's one connection warm, which is what a check reads. */
     fun warmPings(): Long = sync?.warmPings() ?: 0L
 
+    /** True when the phone is parked on a connection it is keeping warm - the state the view-model
+     *  leaves the phone in when a list is on screen and nobody has pressed anything. */
+    fun keepingWarm(): Boolean = sync?.keepingWarm() == true
+
     /**
      * The address the phone names on `AUTH`, for a check that speaks against the recorded session.
      *

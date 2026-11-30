@@ -295,6 +295,20 @@ class SyncPageTest {
     }
 
     @Test
+    fun `a row of the player's list names the recording at 18 sp, and its length stays at 12 sp`() {
+        val activity = opened()
+        settle()
+        activity.trackAdapter.add(TrackRow("Ain't In LA", "3:12"))
+        val row = activity.trackAdapter.getView(0, null, activity.trackList) as ViewGroup
+        val label = row.findViewById<TextView>(TrackRowAdapter.LABEL_ID)
+        val duration = row.findViewById<TextView>(TrackRowAdapter.DURATION_ID)
+        val sp = activity.resources.displayMetrics.scaledDensity
+        assertEquals("the row's name is not written at 18 sp", 18f, label.textSize / sp, 0.01f)
+        assertEquals("the length at the row's right end moved off the size it is written at",
+            12f, duration.textSize / sp, 0.01f)
+    }
+
+    @Test
     fun `the lists are weighted children of their own page, which is the no-scroll-view rule`() {
         val activity = opened()
         settle()
