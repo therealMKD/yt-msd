@@ -210,6 +210,21 @@ class ChainStore(context: Context) {
         return bounded
     }
 
+    /**
+     * Whether this phone shows the numbers behind its own words.
+     *
+     * Read rather than remembered, like the interval: a person who set it on a phone that then died in a
+     * pocket gets the same app back, and a phone that has never been asked has never shown them.
+     */
+    fun developerMode(): Boolean =
+        prefs.getBoolean(KEY_DEVELOPER_MODE, ChainSettings.DEFAULT_DEVELOPER_MODE)
+
+    /** Written down before it is announced, for the same reason the interval is. */
+    fun setDeveloperMode(on: Boolean): Boolean {
+        prefs.edit().putBoolean(KEY_DEVELOPER_MODE, on).apply()
+        return on
+    }
+
     /** Forget every chain. */
     fun clear() {
         prefs.edit().remove(KEY_CHAINS).apply()
@@ -312,6 +327,13 @@ class ChainStore(context: Context) {
         const val LEGACY_KEY = "hosts"
         const val KEY_INTERVAL = "auto_sync_interval_mins"
 
+        /**
+         * Developer mode, in the same file the chains are in. It is a word about how this phone says
+         * things and not a field of a chain: one answer per phone, and every chain's card, row and sync
+         * line follow it.
+         */
+        const val KEY_DEVELOPER_MODE = "developer_mode"
+
         const val KEY_IP = "ip"
         const val KEY_PORT = "port"
         const val KEY_CODE = "code"
@@ -334,18 +356,28 @@ class ChainStore(context: Context) {
 }
 
 /**
- * The phone's own sync settings, in the one place the Settings page writes.
+ * The phone's own settings, in the one place the Settings page writes.
  *
  * The desktop keeps `auto_sync_interval_mins` in its shared config file, defaulting to 30 and offered
  * on a spin box from 1 to 1440; this is the same number, with zero added, because a phone's radio is
  * not a desktop's always-on machine and "only when I press it" is a setting a person asks for.
+ *
+ * Developer mode is the other box on that page, and it is off for a person who has never pressed it:
+ * the byte counts, the host's address and the host's protocol are the numbers behind the app's words,
+ * and a music player that shows its own plumbing to a listener shows it to nobody who asked.
  */
 object ChainSettings {
     const val DEFAULT_INTERVAL_MINUTES = 30
     const val MIN_INTERVAL_MINUTES = 0
     const val MAX_INTERVAL_MINUTES = 1440
 
+    /** The state a phone that has never been asked for developer mode is in. */
+    const val DEFAULT_DEVELOPER_MODE = false
+
     /** The interval in the words the Settings page and the status line use. */
     fun words(minutes: Int): String =
         if (minutes <= 0) "only when pressed" else "every $minutes minute(s)"
+
+    /** Developer mode in the words the Settings page and the status line use. */
+    fun developerWords(on: Boolean): String = if (on) "on" else "off"
 }

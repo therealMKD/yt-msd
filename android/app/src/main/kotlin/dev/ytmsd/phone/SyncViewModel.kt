@@ -80,6 +80,16 @@ class SyncViewModel : ViewModel() {
     private val _interval = MutableStateFlow(ChainSettings.DEFAULT_INTERVAL_MINUTES)
     val intervalMinutes: StateFlow<Int> = _interval.asStateFlow()
 
+    /**
+     * Whether this phone shows the numbers behind its words.
+     *
+     * A flow and not a field the window reads, because a press of it changes what the rows, the cards and
+     * the next sync line say without changing any value behind them: the window watches this and repaints
+     * what it had painted from the other flows.
+     */
+    private val _developer = MutableStateFlow(ChainSettings.DEFAULT_DEVELOPER_MODE)
+    val developerMode: StateFlow<Boolean> = _developer.asStateFlow()
+
     /** The chain a sync is running on right now, so its card can say so and no pass starts it twice. */
     private val _syncing = MutableStateFlow<String?>(null)
     val syncingKey: StateFlow<String?> = _syncing.asStateFlow()
@@ -146,6 +156,7 @@ class SyncViewModel : ViewModel() {
         sync = PhoneSync(context) { message -> _status.value = message }
         _chains.value = store!!.all()
         _interval.value = store!!.intervalMinutes()
+        _developer.value = store!!.developerMode()
         // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
         // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
         // it when the chain is made.
@@ -395,7 +406,7 @@ class SyncViewModel : ViewModel() {
         }
         val pass = syncPass.get()
         _syncing.value = chain.key
-        _status.value = "Syncing $title from " + chain.address + " ..."
+        _status.value = "Syncing $title" + syncingFrom(chain.address) + " ..."
         work.submit {
             if (pass != syncPass.get()) {
                 // A cancel came between this chain's place in the queue and its turn. It does not start,
@@ -443,7 +454,7 @@ class SyncViewModel : ViewModel() {
                 _chains.value = store.save(synced)
                 if (outcome.ok) showChain(synced, phone.lastHostFiles)
                 if (pass == syncPass.get()) {
-                    _status.value = outcome.words + " - " + title + " (" + chain.address + ")" +
+                    _status.value = outcome.words + " - " + title + hostTail(chain.address) +
                         if (outcome.ok) "" else "  Nothing was deleted."
                 } else {
                     // The sync ran to an answer after the press, on a socket the press closed. Its words
@@ -472,6 +483,21 @@ class SyncViewModel : ViewModel() {
             }
         }
     }
+
+    /**
+     * The two places a sync says which machine it is talking to, and the answer for a phone that is not in
+     * developer mode: nothing.
+     *
+     * A person following a sync on a phone reads the chain's name, and the card under their finger already
+     * names the machine its songs come from; an address in the middle of a sentence about files is the app
+     * reciting its own socket. It comes back with developer mode, where the number a chain's card does not
+     * carry and a support answer needs is exactly the thing being looked for.
+     */
+    private fun syncingFrom(address: String): String =
+        if (developerMode.value) " from $address" else ""
+
+    private fun hostTail(address: String): String =
+        if (developerMode.value) " ($address)" else ""
 
     /**
      * Stop the syncs running and queued, until the next sync check.
@@ -771,7 +797,7 @@ class SyncViewModel : ViewModel() {
 
     /** The chains, as their cards read right now. */
     fun cardRows(chain: PhoneChain): List<String> =
-        ChainSync.cardRows(chain, filesForChain(chain).size, System.currentTimeMillis())
+        ChainSync.cardRows(chain, filesForChain(chain).size, System.currentTimeMillis(), developerMode.value)
 
 
     /**
@@ -783,6 +809,29 @@ class SyncViewModel : ViewModel() {
      */
     fun setInterval(minutes: Int) {
         armAutoSync(minutes)
+    }
+
+    /**
+     * Developer mode's box: show this phone's own numbers, or hide them, and say which was chosen.
+     *
+     * Stored before it is announced, for the interval's reason: the setting is the phone's, so a phone that
+     * was put into developer mode and then restarted comes back in developer mode, and the words the press
+     * answered with are what the next paint of the rows, the cards and the next sync line will show.
+     *
+     * It is a word about how the app says things and not a request to a host: nothing here asks a PC anything,
+     * closes a socket or touches a chain's record, which is why it lives on the one page the phone's own
+     * settings are on and not on a chain's card, where a press would be one PC's and there would have to be
+     * one box per PC for one phone.
+     */
+    fun setDeveloperMode(on: Boolean) {
+        val store = store ?: return
+        val wanted = store.setDeveloperMode(on)
+        _developer.value = wanted
+        _status.value = "Developer mode " + ChainSettings.developerWords(wanted) +
+            if (wanted) " - the bytes each file is holding, the host's address on the sync line and the host's " +
+                "protocol on its card are showing. A sync already on the screen keeps its own words."
+            else " - a row is a file's name, a sync line is a chain's name, and a card ends with its pause and " +
+                "its network. A sync already on the screen keeps its own words."
     }
 
     /**

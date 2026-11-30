@@ -131,7 +131,7 @@ class SyncPageTest {
 
 
     @Test
-    fun `Settings carries the interval and no shape, because the shape is a chain's own choice`() {
+    fun `Settings carries the interval, developer mode, and no shape, because the shape is a chain's own choice`() {
         val activity = opened()
         settle()
         activity.syncButton.performClick()
@@ -140,6 +140,18 @@ class SyncPageTest {
         settle()
         assertEquals(View.VISIBLE, activity.settingsPage.visibility)
         assertEquals(activity.model.intervalMinutes.value, activity.shownIntervalMinutes())
+        // Developer mode is the phone's own answer and so is on the page the phone's own settings are on: off
+        // for a person who has never pressed it, and pressed - not typed - like every other control here.
+        assertFalse("the app ships with developer mode on", activity.shownDeveloperMode())
+        assertTrue("the Settings page has no developer mode tick to press: " +
+            activity.settingsPage.tree().size,
+            activity.settingsPage.tree().any { it === activity.developerBox })
+        assertEquals("the tick is not named for a screen reader: " + activity.developerBox.contentDescription,
+            "Developer mode", activity.developerBox.contentDescription.toString())
+        assertTrue("the Settings page does not say what the tick changes: " +
+            activity.settingsPage.tree().filterIsInstance<TextView>().map { it.text.toString() },
+            activity.settingsPage.tree().filterIsInstance<TextView>()
+                .any { it.text.toString().startsWith("Developer mode. Off is the plain app") })
         for (shape in listOf("Full copy", "128k copies", "96k copies")) {
             assertFalse("the $shape press is on the Settings page, where one press would set every chain " +
                 "the phone is joined to", captions(activity.settingsPage).contains(shape))
@@ -345,8 +357,8 @@ class SyncPageTest {
             listOf("two.mp3"), activity.model.tracks.value.map { it.local })
         assertTrue("the tab shows a file the phone is not holding, with the host's bytes on it",
             activity.model.tracks.value.single().isOnPhone(folderOf(activity, kitchen)))
-        assertEquals("the row is not titled by the name on the PC and the bytes on the phone",
-            "two.mp3  (1 KB on the phone)", activity.rowLabelForTest(0))
+        assertEquals("the plain app's row is the file's name, with the bytes it is holding kept in the row",
+            "two.mp3", activity.rowLabelForTest(0))
 
         activity.pressTabForTest("Front Room")
         settle()
@@ -456,6 +468,61 @@ class SyncPageTest {
             0, activity.queueForTest().next())
         assertEquals("three.mp3", activity.queueForTest().current())
         assertNull("the only row of the tab walked off the end of the list", activity.queueForTest().next())
+    }
+
+    @Test
+    fun `the plain app says no numbers, and its Settings tick puts them back on the rows and the cards`() {
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.syncButton.performClick()
+        settle()
+        val chain = activity.model.chains.value.first()
+        val folder = folderOf(activity, chain)
+        folder.mkdirs()
+        File(folder, "one.mp3").writeBytes(ByteArray(1_024))
+        activity.model.selectTab(chain.key)
+        settle()
+        assertEquals(1, activity.trackAdapter.count)
+
+        // A row of the plain app is the file's name, and a card of it ends with what a person can press about
+        // the chain. The bytes and the host's protocol are in the model either way - they are the numbers
+        // behind the app's words, and off for a person who is looking at their music and not at the app.
+        assertEquals("the plain app's row carries the phone's own bytes",
+            "one.mp3", activity.rowLabelForTest(0))
+        val plain = activity.syncPage.tree().filterIsInstance<TextView>().map { it.text.toString() }
+        // A card's rows are one view's text, so the lines are read out of it and not off its start.
+        assertTrue("the plain app's card carries a host protocol line: " + plain,
+            plain.none { it.contains("Host protocol") || it.contains("Sync host:") })
+        // The card keeps the host and port either way: that line is what the person typed, and it is what a
+        // card for a chain that stopped answering has to name.
+        assertTrue("the plain app's card lost the host its songs come from: " + plain,
+            plain.any { it.contains("Host: 192.168.1.20:") })
+
+        activity.settingsButton.performClick()
+        settle()
+        assertFalse("the app ships with developer mode on", activity.shownDeveloperMode())
+        // One tick for the whole phone, on the page the phone's own settings are on - not one on every card,
+        // which would be one phone's answer asked of two PCs.
+        activity.developerBox.performClick()
+        settle()
+        assertTrue("the tick did not move with the press", activity.shownDeveloperMode())
+        assertTrue("the model did not take the tick", activity.model.developerMode.value)
+        // The same rows and the same card, repainted: a press of the setting changes what they say and no
+        // value behind them, so nothing else would tell the window to draw them again.
+        assertEquals("the row did not gain the bytes developer mode asks for",
+            "one.mp3  (1 KB on the phone)", activity.rowLabelForTest(0))
+        val lines = activity.syncPage.tree().filterIsInstance<TextView>().map { it.text.toString() }
+        assertTrue("the card did not gain the host's protocol line: " + lines,
+            lines.any { it.contains("Host protocol") || it.contains("Sync host:") })
+
+        // And back off, with the rows and the card plain again.
+        activity.developerBox.performClick()
+        settle()
+        assertFalse("the tick came back on", activity.shownDeveloperMode())
+        assertFalse("the model came back on", activity.model.developerMode.value)
+        assertEquals("the row kept its bytes after the tick came back off",
+            "one.mp3", activity.rowLabelForTest(0))
     }
 
     private fun folderOf(activity: MainActivity, chain: PhoneChain) = activity.model.folderFor(chain)

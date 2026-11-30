@@ -146,8 +146,17 @@ class SyncViewModelTest {
                 rows.contains("2 file(s) on the phone"))
             assertTrue("the card does not say when it last finished: " + rows,
                 rows.any { it.startsWith("Last Synced: ") && !it.endsWith("never") })
-            assertTrue("the card does not say the protocol: " + rows,
-                rows.last().contains("1"))
+            // The host's protocol is the one line the phone learned from a host rather than wrote down, and
+            // the one line a person pressing this card can do nothing with: it is developer mode's, and with
+            // the app's own numbers off the card ends where the last sync is.
+            assertTrue("the card carries the host's protocol line with developer mode off: " + rows,
+                rows.none { it == chain.protocolWords() })
+            assertTrue("the card does not end with its last sync: " + rows,
+                rows.last().startsWith("Last Synced: "))
+            scene.model.setDeveloperMode(true)
+            val shown = scene.model.cardRows(chain)
+            assertTrue("the protocol line is not back on the card with developer mode on: " + shown,
+                shown.last() == chain.protocolWords())
         } finally {
             scene.close()
         }
@@ -433,6 +442,49 @@ class SyncViewModelTest {
             scene.model.setInterval(99999)
             assertTrue("a number off the end of the dial was stored as typed: " + scene.model.intervalMinutes.value,
                 scene.model.intervalMinutes.value in 1..ChainSettings.MAX_INTERVAL_MINUTES)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `developer mode is off, written down, read back by the next start, and moves the numbers the sync says`() {
+        val scene = hosted("ytmsd-phone-developer-mode")
+        try {
+            // Off is the app a person who never asked for the phone's numbers gets, and it has words.
+            assertFalse("the app starts in developer mode", scene.model.developerMode.value)
+            assertEquals("the phone has no words for the setting it starts on",
+                "off", ChainSettings.developerWords(scene.model.developerMode.value))
+
+            // The timer is put away first: this check reads one sync's answer, and a timed pass would write
+            // another sync's words over it while the check was looking.
+            scene.model.setInterval(0)
+            val chain = scene.connect()
+            assertTrue("the sync line named the machine it asked: " + scene.model.status.value,
+                !scene.model.status.value.contains("127.0.0.1"))
+            assertTrue("the card carried the host's protocol with developer mode off: " +
+                scene.model.cardRows(chain), scene.model.cardRows(chain).none { it == chain.protocolWords() })
+
+            // Pressed on, the same phone says its own numbers: the address each sync asked, the protocol each
+            // host answered with. They are the two facts a support answer is built from, and the two a person
+            // following a sync on a phone screen has no use for.
+            scene.model.setDeveloperMode(true)
+            assertTrue("developer mode on was not announced: " + scene.model.status.value,
+                scene.model.status.value.contains("Developer mode on"))
+            assertTrue("the card did not gain the host's protocol line: " + scene.model.cardRows(chain),
+                scene.model.cardRows(chain).last() == chain.protocolWords())
+            scene.model.forceSync(chain)
+            assertTrue("the sync line did not gain the address: " + scene.model.status.value,
+                await { scene.model.status.value.contains("(127.0.0.1:" + scene.host.port + ")") })
+
+            // Written down before it is announced, for the interval's reason: the setting is this phone's, so
+            // the next start of the same phone comes back in developer mode and its cards are painted from it.
+            val next = SyncViewModel()
+            next.init(scene.context)
+            assertTrue("the restarted app came back out of developer mode", next.developerMode.value)
+            assertTrue("the restarted app's card does not name the protocol it read: " + next.cardRows(chain),
+                next.cardRows(chain).last() == chain.protocolWords())
+            next.shutdown()
         } finally {
             scene.close()
         }

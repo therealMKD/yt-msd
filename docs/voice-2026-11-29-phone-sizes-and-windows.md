@@ -112,7 +112,8 @@ that is answered with the host's file keeps *nothing* (`landed.isEmpty()`, `pull
 `fullCopies == the host's names`, `fullyInSync == false`), and the card's sentence says
 "did not keep them". `SyncPageTest`'s Settings check asserts the three shape presses are **not** on the
 Settings page and **are** on the chain's card, and a new check presses a shape on one of two cards and
-asserts the other chain keeps its own shape.
+asserts the other chain keeps its own shape. *(Those three checks look for shape `Button`s; the card and
+the Add Chain page answer with a shape `Spinner` — see "Developer mode, off" below.)*
 
 ## A row carries the bytes the phone is holding
 
@@ -125,7 +126,9 @@ phone" over a phone that had them. A row that carries the bytes the phone was ho
 built is a row that *changes* when a file lands, which is the only way a list fills up row by row.
 `ChainSync.run`'s `onLanded` publishes the rows on every file, and the row's `heldBytes` is the phone's own
 number — `FileSize.words(heldBytes) + " on the phone"`, and `FileSize.isFullCopyOf` gets the host's number
-from `track.size`.
+from `track.size`. The words are in the row on a phone in developer mode, and off it on a phone that is not
+— see "Developer mode, off" below; `heldBytes` is in the row either way, because the take's answer is built
+from it and not from the label.
 
 ## A sync whose socket is gone stops where it stands
 
@@ -174,4 +177,58 @@ small copies with the same `transcode.py` the desktop uses; the emulator reaches
 failures**. `ChainSyncTest`'s new check is the dead socket one; `SyncViewModelTest`'s live-list check
 now reads the rows themselves (`isOnPhone`, `heldBytes`) and not the disk under them, which is the
 difference between a check on a list and a check on a folder.
+
+## Developer mode, off
+
+The row's bytes, the address a sync asked and the protocol a host answered with are the numbers **behind**
+the app's words. A phone in front of a person who is picking a song out of a list has no business reading
+them out — the same three things a desktop's log carries and a support answer asks for. So they are behind
+one setting, **off for a phone that has never been asked for them**: `ChainSettings.DEFAULT_DEVELOPER_MODE`,
+`ChainStore.developerMode()` reading `developer_mode` out of the same preferences file the chains are in,
+`SyncViewModel.developerMode` as a flow, and one `CheckBox` on the Settings page under the interval — the
+phone's own answer, in the one place the phone's own settings are, pressed like every other control there.
+
+| the plain app | the same window with developer mode on |
+|---|---|
+| `one.mp3` | `one.mp3  (480 KB on the phone)` |
+| `long take 45.mp3  - not on the phone` | `long take 45.mp3  - not on the phone  (1.6 MB on the host)` |
+| `Syncing Front Room ...` | `Syncing Front Room from 10.0.2.2:63351 ...` |
+| `Up to date - 2 file(s) on the phone. - Front Room` | `... - Front Room (10.0.2.2:63351)` |
+| a card ending at `Last Synced: 15:04:11` | the same card, last line `Host protocol: 1` |
+
+`SyncViewModel.syncingFrom` and `hostTail` are the two places the address is said; `ChainSync.cardRows`'s
+`developer` flag is the protocol line; `MainActivity.showTracks` reads `model.developerMode` once per paint,
+so every row on the screen is standing on the same side of the setting. The press is wired the way the
+interval is — `setDeveloperMode` writes the store *before* it announces, `init` reads it back, and the
+window watches the flow and repaints the cards and the rows, because a press of it changes what they **say**
+and nothing behind them, so no other flow moves to tell the window to draw them again.
+
+**What stays put, on purpose.** The card's `Host: <ip>:<port>` line is a row the person typed, and a card
+for a chain that has stopped answering is a card that has to say which machine stopped. The Add Chain
+echo — `Chain Front Room added at <ip>:<port>, keeping Full copy.` — is what the press wrote, echoed back.
+And a failed sync's words, `Chain Front Room - <ip>:<port>: No answer from the host. Check that the PC is
+hosting…`, keep the address because the address is the thing the sentence tells a person to check. The
+setting hides the app reciting its own plumbing, not the facts a person can act on.
+
+**One box, not one per chain** — byte counts say nothing a person can press about a folder, which is why
+they are not a chain's setting the shape is; and the protocol line is per host, so a box per card would be
+one phone's answer asked twice of two PCs. The phone answers once.
+
+Two checks on the row's bytes came with it: `SyncViewModelTest`'s
+`developer mode is off, written down, read back by the next start, and moves the numbers the sync says`
+(off at start, the sync line with no address, the card with no protocol line; on, all three back; read back
+by a second `init` on the same phone), and `SyncPageTest`'s
+`the plain app says no numbers, and its Settings tick puts them back on the rows and the cards` (the row,
+the card, the tick and the model agreeing, both ways). The card check
+`a card reads its own rows, in the desktop's order` no longer ends at `rows.last().contains("1")`: with
+the setting off the card's last line is its `Last Synced:`, and with it on it is `chain.protocolWords()`.
+A side effect of splitting the row's tail into named pieces: the full-copy row's
+`(480 KB on the phone, the host's full copy` had no closing parenthesis, because Kotlin read
+`"…" + if (full) ", the host's full copy" else "" + ")"` with the `")"` inside the `else`.
+
+**The state of the suite, said plainly.** Four window checks in `SyncPageTest` — `a chain's every control…`,
+`Add Chain carries a name…`, `the shape pressed on a card…` and the shape line at the end of the Settings
+check — are red at `HEAD`, before any of this: they look for `"Full copy" / "128k copies" / "96k copies"`
+among the page's `Button`s, and both the card and the Add Chain page have carried that choice as a `Spinner`
+since the shape moved onto the card. They are not this change's to fix; they read a `Spinner` as a `Button`.
 

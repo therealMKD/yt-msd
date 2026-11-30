@@ -5,8 +5,10 @@
 // desktop's sync window shows, at a size a phone screen is, with the presses a chain has on a phone:
 // Force Sync, Pause Sync, Bind Wi-Fi, Delete, and the shapes its files are kept in. Add Chain is where a
 // chain comes from, with the shape it will keep asked for as the chain is named; Settings is the interval
-// alone, because a size is a fact about one chain's folder and not about the phone; the player page is
-// what the phone is for: the chain's files, and the bar.
+// and developer mode, because a size is a fact about one chain's folder and not about the phone; the player
+// page is what the phone is for: the chain's files, and the bar. Developer mode is off, and a phone that
+// has it off says no byte counts on its rows, no host address on its sync line and no host protocol on a
+// card - the numbers behind the app's words, shown to the person who asks for them.
 //
 // The pages are reached in one order and left in the same order by the phone's own back press - Add Chain
 // to Sync to Player to out - so there is no back arrow anywhere: a phone has a back button on it, and an
@@ -40,6 +42,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -132,6 +135,8 @@ class MainActivity : ComponentActivity() {
     internal lateinit var codeBox: EditText
     internal lateinit var hostIpBox: EditText
     internal lateinit var intervalBox: EditText
+    /** The Settings page's developer mode tick. It is pressed, not typed, and a check reads its side. */
+    internal lateinit var developerBox: CheckBox
     private var pickedPort = Protocol.SYNC_PORT_START
 
     /** The shape the Add Chain page is about to write onto the chain it is making. */
@@ -673,15 +678,21 @@ class MainActivity : ComponentActivity() {
     // -- Settings ------------------------------------------------------------------------
 
     /**
-     * The Settings page: how often the phone asks its chains.
+     * The Settings page: how often the phone asks its chains, and whether it shows its own numbers.
      *
      * The interval is the desktop's `auto_sync_interval_mins` with zero added - "only when pressed" is a
      * setting a person asks a phone for, and a phone's radio is not a desktop's always-on machine.
      *
-     * The shapes a chain keeps - the full copy and the small copies of `docs/sync-protocol.md` section 2.1
-     * - are not here. They are on the chain's card and on its Add Chain page, because "400 tracks at
-     * 320 kbps is 57 GB on this phone" is a fact about one chain's folder, and a phone joined to two PCs
-     * has two folders to answer for. One Settings row for all of them is one answer to two questions.
+     * Developer mode is the other thing on this page because it is the phone's own answer in the same way the
+     * interval is: one phone, one answer, pressed on the page the phone's settings are on. The shapes a chain
+     * keeps are not here, and the row that used to be here set every chain to one shape at once. A chain is a
+     * particular PC's particular folder, and how big that folder is on the phone is a question about that
+     * folder: the shapes are on the chain's own card, and on its Add Chain page, where the chain is named.
+     *
+     * A size on a row is not the same kind of thing as a shape on a card - it says nothing a person can press
+     * about a folder, it is the number the app did its work with - and so it is not per chain either. It is
+     * the phone's own numbers, all of them on at once, for the person who is looking at the app rather than
+     * at their music.
      */
     private fun buildSettingsPage(): LinearLayout {
         val column = pageColumn()
@@ -720,6 +731,27 @@ class MainActivity : ComponentActivity() {
         })
         column.addView(intervalRow)
 
+        column.addView(TextView(this).apply {
+            text = "Developer mode. Off is the plain app: a row is a file's name, a sync line is a chain's " +
+                "name, and a card ends with its pause and its network. On, the same window says the bytes each " +
+                "file is holding on the phone, the address each sync asked, and the protocol each host answered " +
+                "with."
+            textSize = 14f
+        })
+        developerBox = CheckBox(this).apply {
+            text = "Developer mode"
+            contentDescription = "Developer mode"
+            setChecked(model.developerMode.value)
+            setOnClickListener {
+                // Pressing the tick asks for the other side of the setting. The framework moves the tick's
+                // own state after this handler runs, and the watcher below puts the tick where the model ended
+                // up, so the handler reads neither and cannot be wrong about which side it was standing on.
+                model.setDeveloperMode(!model.developerMode.value)
+                showSettingsMessage()
+            }
+        }
+        column.addView(developerBox)
+
         // The shape a chain keeps is not here, and the row that used to be here set every chain to one
         // shape at once. A chain is a particular PC's particular folder, and how big that folder is on the
         // phone is a question about that folder: the shapes are on the chain's own card, and on its Add
@@ -727,9 +759,10 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
-    /** What the Settings page says about the interval. */
+    /** What the Settings page says about the phone's own two settings. */
     private fun showSettingsMessage() {
-        settingsStatusLine.text = "Sync " + ChainSettings.words(model.intervalMinutes.value) + "."
+        settingsStatusLine.text = "Sync " + ChainSettings.words(model.intervalMinutes.value) +
+            ". Developer mode " + ChainSettings.developerWords(model.developerMode.value) + "."
     }
 
 
@@ -773,6 +806,7 @@ class MainActivity : ComponentActivity() {
         addChainPage.visibility = View.GONE
         settingsPage.visibility = View.VISIBLE
         intervalBox.setText(model.intervalMinutes.value.toString())
+        developerBox.setChecked(model.developerMode.value)
         showSettingsMessage()
         putKeyboardAway()
     }
@@ -810,6 +844,9 @@ class MainActivity : ComponentActivity() {
 
     /** The number the Settings page's box is showing, which is not necessarily the number saved. */
     internal fun shownIntervalMinutes(): Int = intervalBox.text.toString().toIntOrNull() ?: -1
+
+    /** Which side the Settings page's developer mode tick is standing on, which is not necessarily saved. */
+    internal fun shownDeveloperMode(): Boolean = developerBox.isChecked
 
     /** The number of chain cards the sync page is standing. */
     internal fun chainCardCountForTest(): Int = chainCards.childCount
@@ -1167,6 +1204,18 @@ class MainActivity : ComponentActivity() {
                 launch { model.selectedTabKey.collectLatest { showTab(it) } }
                 launch { model.tracks.collectLatest { showTracks(it) } }
                 launch {
+                    // Developer mode changes what the rows and the cards say without changing any value behind
+                    // them, so no other flow moves when it is pressed: this watch repaints the two lists that
+                    // show those words, and puts the Settings page's tick where the model ended up. The tick
+                    // follows the model and not the other way round - the framework moves a tick's own state
+                    // after the press's handler has run, and a setting kept once per phone is the model's.
+                    model.developerMode.collectLatest { shown ->
+                        developerBox.setChecked(shown)
+                        rebuildCards()
+                        showTracks(model.tracks.value)
+                    }
+                }
+                launch {
                     model.found.collectLatest { cards ->
                         foundChains = cards
                         foundAdapter.clear()
@@ -1181,12 +1230,16 @@ class MainActivity : ComponentActivity() {
      * The list of files the player page shows: the songs of the tab the player page is on, in the order the
      * view model puts them.
      *
-     * The rows carry the name and the size this phone is holding. The host's index names the size of the
-     * file as the host has it, which is the size of a small-copy row's file only on a PC that can make one;
-     * a row that printed the host's number printed the same number of megabytes for a full copy and for the
-     * small copy made from it, which is the whole of "the downscale is not working" before anybody looked
-     * at a byte. A phone's list also has to say which of its files it can play by itself, because the
-     * take's answer depends on it.
+     * The rows carry the name, and - for a phone in developer mode - the size this phone is holding. The
+     * host's index names the size of the file as the host has it, which is the size of a small-copy row's
+     * file only on a PC that can make one; a row that printed the host's number printed the same number of
+     * megabytes for a full copy and for the small copy made from it, which is the whole of "the downscale
+     * is not working" before anybody looked at a byte. That is why the byte count is worth having at all,
+     * and why it is developer mode's to read: it is the number the app did its work with, and a person
+     * picking a song out of a list of names does not ask how many megabytes the phone spent on it. The
+     * number stays in the row either way, because the take's answer and the card's sentence are built from
+     * it and not from the label. A phone's list also has to say which of its files it can play by itself,
+     * because the take's answer depends on it.
      */
     private fun showTracks(tracks: List<Track>) {
         // The list on the screen is the list the session plays out of, and the session has to be told every
@@ -1199,6 +1252,9 @@ class MainActivity : ComponentActivity() {
         playbar.paintShuffle(queue.shuffled)
 
         val chain = model.playingChain.value
+        // The bytes are read off the row, and shown by this: the phone's own answer about its own numbers,
+        // asked once per paint so every row on the screen is standing on the same side of the setting.
+        val developer = model.developerMode.value
         // The row carries what the phone is holding; the window says what the row says. Painting a row by
         // reading the disk at paint time is a paint that cannot be told about a file that just landed -
         // a list is a value, a value that has not changed is not sent again, and a window that reads the
@@ -1210,10 +1266,12 @@ class MainActivity : ComponentActivity() {
                     heldBytes = track.heldBytes,
                     hostBytes = track.size,
                 )
-                track.name + "  (" + FileSize.words(track.heldBytes) + " on the phone" +
-                    if (full) ", the host's full copy" else "" + ")"
+                val shape = if (full) ", the host's full copy" else ""
+                val held = "(" + FileSize.words(track.heldBytes) + " on the phone" + shape + ")"
+                track.name + if (developer) "  " + held else ""
             } else {
-                track.name + "  - not on the phone  (" + FileSize.words(track.size) + " on the host)"
+                val wanted = "(" + FileSize.words(track.size) + " on the host)"
+                track.name + "  - not on the phone" + if (developer) "  " + wanted else ""
             }
         }
         trackAdapter.clear()

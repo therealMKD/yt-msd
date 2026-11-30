@@ -351,8 +351,16 @@ class ChainSync(
          * name for the chain when the phone calls it by another, the shape the phone keeps and the mirror it
          * keeps it in, what is in the folder, when it last finished a sync, the pause, the Wi-Fi binding, and
          * the protocol the host answered with.
+         *
+         * `developer` asks whether this phone shows the last of those. The protocol line is the one line on
+         * a card that is a number the phone learned from a host rather than a thing the phone wrote down - a
+         * version the phone has no way to ask about while it plays, and one that says nothing to a person
+         * choosing a song - so it is shown only to a phone in developer mode, and the card ends with the pause
+         * and the Wi-Fi binding for everyone else. The card keeps the host and port above it either way: that
+         * line is what a person types when they add the chain, and a card for a chain that stopped answering
+         * has to say which machine stopped.
          */
-        fun cardRows(chain: PhoneChain, fileCount: Int, nowMillis: Long): List<String> {
+        fun cardRows(chain: PhoneChain, fileCount: Int, nowMillis: Long, developer: Boolean): List<String> {
             val rows = mutableListOf(
                 "Host: " + chain.ip + ":" + chain.port,
                 "Code: " + chain.code.ifEmpty { "not set" },
@@ -365,7 +373,7 @@ class ChainSync(
             rows += "Last Synced: " + chain.lastSyncedWords()
             chain.pauseWords(nowMillis).takeIf { it.isNotEmpty() }?.let { rows += it }
             if (chain.wifiSsid.isNotEmpty()) rows += "Wi-Fi: " + chain.wifiSsid
-            rows += chain.protocolWords()
+            if (developer) rows += chain.protocolWords()
             return rows
         }
     }
