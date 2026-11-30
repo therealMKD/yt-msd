@@ -15,9 +15,12 @@
 package dev.ytmsd.phone
 
 import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 
 /** One of the desktop's play-bar shapes. The KDoc names the codepoint the desktop spells it with. */
 enum class Glyph {
@@ -41,7 +44,15 @@ enum class Glyph {
     SHUFFLE,
 
     /** `U+25A0` - the black square of "stop after current". */
-    SQUARE;
+    SQUARE,
+
+    /**
+     * `U+E713` - the gear the desktop's settings button is captioned with (`topIconBtn` in
+     * `GUI Source Code/yt-msd-gui.pyw`, `QPushButton("\uE713")`). Segoe MDL2 Assets is a Windows font and
+     * draws a tofu box here, so the cog is drawn: a ring with teeth and a hole, the same reading the
+     * header's play-bar controls get.
+     */
+    GEAR;
 
     companion object {
 
@@ -111,6 +122,31 @@ enum class Glyph {
                     paint.style = Paint.Style.FILL; paint.color = colour
                     canvas.drawRoundRect(RectF(4.6f, 4.6f, 19.4f, 19.4f), 1f, 1f, paint)
                 }
+                GEAR -> {
+                    // A cog drawn as an outline: a ring of eight teeth and a centre hole, so it reads on
+                    // any background the way the desktop's gear reads on its pane.
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 2f
+                    paint.strokeJoin = Paint.Join.ROUND
+                    paint.color = colour
+                    val cx = 12f; val cy = 12f
+                    val teeth = 8
+                    val outer = 10.6f
+                    val inner = 7.4f
+                    val step = (2.0 * Math.PI) / teeth
+                    val half = step * 0.30
+                    val cog = Path()
+                    for (i in 0 until teeth) {
+                        val a = i * step
+                        cog.lineTo(cx + (outer * kotlin.math.cos(a - half)).toFloat(), cy + (outer * kotlin.math.sin(a - half)).toFloat())
+                        cog.lineTo(cx + (outer * kotlin.math.cos(a + half)).toFloat(), cy + (outer * kotlin.math.sin(a + half)).toFloat())
+                        cog.lineTo(cx + (inner * kotlin.math.cos(a + half)).toFloat(), cy + (inner * kotlin.math.sin(a + half)).toFloat())
+                        cog.lineTo(cx + (inner * kotlin.math.cos(a + step - half)).toFloat(), cy + (inner * kotlin.math.sin(a + step - half)).toFloat())
+                    }
+                    cog.close()
+                    canvas.drawPath(cog, paint)
+                    canvas.drawCircle(cx, cy, 3.1f, paint)
+                }
             }
             canvas.restore()
         }
@@ -127,4 +163,30 @@ enum class Glyph {
             canvas.drawPath(head, paint)
         }
     }
+}
+
+/**
+ * A [Glyph] as a `Drawable`, centred in its bounds at [sizePx] pixels.
+ *
+ * The header's settings press is a framework `Button`, and a `Button` takes a drawable, not a `View`;
+ * this wraps the drawn gear so the header's settings button carries the desktop's `U+E713` cog and not a
+ * codepoint that draws a tofu box without the Windows font.
+ */
+class GlyphDrawable(
+    private val glyph: Glyph,
+    private val colour: Int,
+    private val sizePx: Int,
+) : Drawable() {
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        canvas.save()
+        canvas.translate(b.exactCenterX() - sizePx / 2f, b.exactCenterY() - sizePx / 2f)
+        Glyph.draw(canvas, glyph, colour, sizePx.toFloat())
+        canvas.restore()
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

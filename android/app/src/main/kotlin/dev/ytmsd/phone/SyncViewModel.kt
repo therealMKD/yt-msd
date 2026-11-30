@@ -128,6 +128,20 @@ class SyncViewModel : ViewModel() {
     private val _tabs = MutableStateFlow(PlayerTabs.tabsFor(emptyList()))
     val tabs: StateFlow<List<PlayerTab>> = _tabs.asStateFlow()
 
+    /**
+     * The order the person dragged the player's tabs into, as their keys.
+     *
+     * The tabs are the chains, so their order is the chain cards' order until a person moves them; this is
+     * that moving, kept so the tabs come back where they were put. An empty list is a phone whose tabs have
+     * never been dragged. See [PlayerTabs.orderedTabs].
+     */
+    private val _tabOrder = MutableStateFlow<List<String>>(emptyList())
+    val tabOrder: StateFlow<List<String>> = _tabOrder.asStateFlow()
+
+    /** "Stop after current" left on "always" the last time this phone ran. */
+    private val _stopAfterAlways = MutableStateFlow(false)
+    val stopAfterAlways: StateFlow<Boolean> = _stopAfterAlways.asStateFlow()
+
     /** The tab the player page is showing. */
     private val _selectedTabKey = MutableStateFlow<String?>(null)
     val selectedTabKey: StateFlow<String?> = _selectedTabKey.asStateFlow()
@@ -182,6 +196,8 @@ class SyncViewModel : ViewModel() {
         _chains.value = store!!.all()
         _interval.value = store!!.intervalMinutes()
         _developer.value = store!!.developerMode()
+        _tabOrder.value = store!!.tabOrder()
+        _stopAfterAlways.value = store!!.stopAfterAlways()
         // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
         // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
         // it when the chain is made.
@@ -226,7 +242,8 @@ class SyncViewModel : ViewModel() {
      * the player on the tab at the front of the strip, which is the same place a phone with no chains is.
      */
     private fun publishTabs() {
-        val tabs = PlayerTabs.tabsFor(_chains.value)
+        val built = PlayerTabs.tabsFor(_chains.value)
+        val tabs = PlayerTabs.orderedTabs(built, _tabOrder.value)
         _tabs.value = tabs
         val chosen = _selectedTabKey.value
         if (chosen != null && tabs.any { it.key == chosen }) {
@@ -235,6 +252,32 @@ class SyncViewModel : ViewModel() {
         }
         _selectedTabKey.value = null
         selectTab(tabs.first().key)
+    }
+
+    /**
+     * Put the player's tabs in the order the person dragged them into.
+     *
+     * The order is written down before the tabs are laid out, for the same reason every other setting is:
+     * a person who moved the tabs and then restarted the app gets the tabs where they put them. The keys
+     * come from the strip's own row, so they are the tabs on the screen and in the order the drag left them.
+     */
+    fun reorderTabs(keys: List<String>) {
+        val store = store ?: return
+        _tabOrder.value = store.setTabOrder(keys)
+        publishTabs()
+    }
+
+    /**
+     * "Stop after current" left on "always".
+     *
+     * Stored before the square repaints, for the interval's reason: a phone put on "always" and restarted
+     * comes back on "always", and the square says so the moment the bar paints. A press that moved the
+     * square off "always" writes the state off, so the phone does not come back stopping tracks the person
+     * stopped asking it to stop on.
+     */
+    fun setStopAfterAlways(on: Boolean) {
+        val store = store ?: return
+        _stopAfterAlways.value = store.setStopAfterAlways(on)
     }
 
     /**

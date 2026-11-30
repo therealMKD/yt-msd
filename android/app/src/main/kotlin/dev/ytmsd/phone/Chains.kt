@@ -237,6 +237,46 @@ class ChainStore(context: Context) {
         return on
     }
 
+    /**
+     * Whether "stop after current" was left on "always" the last time this phone ran.
+     *
+     * The one state of the square that outlives a session: "once" is spent on the track it was set on and
+     * has no current track to be spent on at startup, and "off" is the state a phone never asked is in.
+     * "Always" is the person saying every track stops when it ends until they say otherwise - a phone that
+     * restarts with it off starts advancing past the tracks they told it to stop on.
+     */
+    fun stopAfterAlways(): Boolean = prefs.getBoolean(KEY_STOP_AFTER_ALWAYS, false)
+
+    fun setStopAfterAlways(on: Boolean): Boolean {
+        prefs.edit().putBoolean(KEY_STOP_AFTER_ALWAYS, on).apply()
+        return on
+    }
+
+    /**
+     * The order the person dragged the player's tabs into, as the tab keys in that order.
+     *
+     * The tabs are the chains, so their default order is the chain cards' order; a tab order is a thing the
+     * person makes by hand, and it is kept here so the player's tabs come back in the order they put them
+     * in the next time the app opens. An empty list is a phone whose tabs have never been moved.
+     */
+    fun tabOrder(): List<String> {
+        val text = prefs.getString(KEY_TAB_ORDER, null)
+        if (text.isNullOrEmpty()) return emptyList()
+        val parsed = try {
+            Json.parseToJsonElement(text)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val entries = parsed as? JsonArray ?: return emptyList()
+        return entries.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+    }
+
+    fun setTabOrder(keys: List<String>): List<String> {
+        val array = JsonArray(keys.map { JsonPrimitive(it) })
+        prefs.edit().putString(KEY_TAB_ORDER, array.toString()).apply()
+        return keys
+    }
+
     /** Forget every chain. */
     fun clear() {
         prefs.edit().remove(KEY_CHAINS).apply()
@@ -345,6 +385,12 @@ class ChainStore(context: Context) {
          * line follow it.
          */
         const val KEY_DEVELOPER_MODE = "developer_mode"
+
+        /** "Stop after current" left on "always" - the square's one state that outlives a session. */
+        const val KEY_STOP_AFTER_ALWAYS = "stop_after_always"
+
+        /** The player's tab order, as the tab keys in the order the person dragged them into. */
+        const val KEY_TAB_ORDER = "tab_order"
 
         const val KEY_IP = "ip"
         const val KEY_PORT = "port"

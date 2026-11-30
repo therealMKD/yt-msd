@@ -56,7 +56,7 @@ object BoostedAudio {
  * clamped one is not.
  */
 @OptIn(UnstableApi::class)
-class GainAudioProcessor(private val gain: Float = BoostedAudio.GAIN) : BaseAudioProcessor() {
+class GainAudioProcessor(var gain: Float = BoostedAudio.GAIN) : BaseAudioProcessor() {
 
     /** The format that comes out is the format that came in: loudness is not a format change. */
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
@@ -169,6 +169,17 @@ class GainAudioProcessor(private val gain: Float = BoostedAudio.GAIN) : BaseAudi
 @OptIn(UnstableApi::class)
 class BoostedRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
 
+    /**
+     * The gain processor, exposed so the volume bar can raise it above 100 percent.
+     *
+     * Above 100 the phone's dial is already at maximum; the extra 50 percent the desktop's slider goes to is
+     * applied as gain on the processor, the same mapping the desktop uses for VLC (slider 100→100, 150→200).
+     * The processor is set here and read there: [gainProcessor] is null until the player first builds its
+     * renderers, which is the first time a file is played.
+     */
+    var gainProcessor: GainAudioProcessor? = null
+        private set
+
     // The last parameter is `java.util.ArrayList` and not `List` on purpose: `DefaultRenderersFactory`'s
     // method is Java, and this Kotlin accepts the override only with the Java list type in it. Naming `List`
     // is a signature Kotlin says overrides nothing - which is a compile error, and a much better one than a
@@ -183,8 +194,10 @@ class BoostedRenderersFactory(context: Context) : DefaultRenderersFactory(contex
         eventListener: AudioRendererEventListener,
         audioRenderers: java.util.ArrayList<Renderer>,
     ) {
+        val processor = GainAudioProcessor()
+        gainProcessor = processor
         val boosted = DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(GainAudioProcessor()))
+            .setAudioProcessors(arrayOf(processor))
             .build()
         audioRenderers.add(
             MediaCodecAudioRenderer(context, mediaCodecSelector, eventHandler, eventListener, boosted),

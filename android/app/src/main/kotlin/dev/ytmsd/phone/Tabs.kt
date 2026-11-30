@@ -41,6 +41,24 @@ object PlayerTabs {
     fun tabsFor(chains: List<PhoneChain>): List<PlayerTab> =
         chains.map { tabFor(it) } + PlayerTab(SEARCH_KEY, SEARCH_LABEL, isSearch = true)
 
+    /**
+     * The tabs in the order [order] names them, with any tab [order] does not name left in its default
+     * place behind them.
+     *
+     * The tabs are the chains, and the chains arrive in the order the cards are in; a person who drags the
+     * tabs into a different order has a tab order the chain list does not say. This puts the tabs in the
+     * order the person dragged them to and keeps every tab that is not in that order - a chain added since
+     * the last drag, a search tab - in the default order behind what was dragged. An order the store never
+     * held is the empty list, which leaves the tabs in the order the cards are in.
+     */
+    fun orderedTabs(tabs: List<PlayerTab>, order: List<String>): List<PlayerTab> {
+        if (order.isEmpty()) return tabs
+        val byKey = tabs.associateBy { it.key }
+        val dragged = order.mapNotNull { byKey[it] }
+        val placed = dragged.map { it.key }.toSet()
+        return dragged + tabs.filterNot { it.key in placed }
+    }
+
     fun tabFor(chain: PhoneChain): PlayerTab = PlayerTab(chain.key, labelFor(chain))
 
     /** The tab's caption: the phone's own name for the chain, the host's name when the person never

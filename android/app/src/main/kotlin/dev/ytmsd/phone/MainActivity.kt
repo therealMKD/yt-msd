@@ -34,6 +34,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -271,13 +272,19 @@ class MainActivity : ComponentActivity() {
         // and then, so the way to them sits where the eye lands when the app opens and out of the way of the
         // bar a thumb is on the rest of the time. Both presses are named for a screen reader as well as
         // captioned, the way the bar's controls are.
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // The gear is a 44 dp square and the Sync press is taller than it; top-aligned, the gear rides
+            // high and reads half off the top of the header. Centering the row drops the gear onto the same
+            // middle line as the Sync button, so it sits in the header and not at its top edge.
+            gravity = Gravity.CENTER_VERTICAL
+        }
         header.addView(
             TextView(this).apply { text = "yt-msd"; textSize = 20f },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         syncButton = topButton("Sync", "Sync") { showSyncPage() }
-        settingsButton = topButton("Settings", "Settings") { showSettingsPage() }
+        settingsButton = gearButton { showSettingsPage() }
         header.addView(syncButton)
         header.addView(settingsButton)
         column.addView(header)
@@ -285,17 +292,24 @@ class MainActivity : ComponentActivity() {
         statusLine = TextView(this).apply {
             text = model.status.value
             textSize = 14f
-            setMinLines(2)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
         }
         column.addView(statusLine)
 
         // The player gets its own line. A take and a play can each have something to say at the same moment,
         // and one line telling both stories is a line that says the wrong thing about the thing being watched.
+        // The two lines sit close together: the status line carries no reserved min-height, and the player
+        // line follows it with a 1 dp top margin, so the pair reads as one block at the top of the page.
         playerLine = TextView(this).apply {
             text = "Nothing playing."
             textSize = 14f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
         }
-        column.addView(playerLine)
+        column.addView(playerLine, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = -dp(4) })
 
         // The tabs, under the status area: one per chain, and the YouTube search tab. A phone's chains are
         // the machines its songs come from, and the list of songs a person is looking at is the list of one
@@ -303,6 +317,10 @@ class MainActivity : ComponentActivity() {
         // every row.
         tabStrip = TabStrip(this)
         tabStrip.onPick = { key -> model.selectTab(key) }
+        // A tab dragged into a new order is the person's own order: the strip hands the row's keys over and
+        // the view-model keeps them, so the tabs come back where the person put them the next time the app
+        // opens.
+        tabStrip.onReorder = { keys -> model.reorderTabs(keys) }
         column.addView(tabStrip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
@@ -918,7 +936,26 @@ class MainActivity : ComponentActivity() {
         playbar.onShuffle = { pressShuffle() }
         playbar.onStopAfter = { pressStopAfter() }
         playbar.onSeek = { positionMs -> player.exo.seekTo(positionMs) }
-        playbar.onVolume = { percent -> volume.setLevel(percent * volume.maxLevel / 100) }
+        // The square comes back where the phone left it: "always" is the one state that outlives the
+        // session, so a phone restarted on "always" stands the queue on "always" before the first paint,
+        // and the square says so the moment the bar paints.
+        queue.restoreStopAfter(
+            if (model.stopAfterAlways.value) StopAfter.ALWAYS else StopAfter.OFF
+        )
+        playbar.paintStopAfter(queue.stopAfter)
+        playbar.onVolume = { percent ->
+            if (percent <= 100) {
+                volume.setLevel(percent * volume.maxLevel / 100)
+                player.setVolumeGain(BoostedAudio.GAIN)
+            } else {
+                // Above 100 the phone's dial is already at maximum; the extra 50 percent the desktop's slider
+                // goes to is applied as gain on the processor, the same mapping the desktop uses for VLC:
+                // slider 100→VLC 100, slider 150→VLC 200.
+                volume.setLevel(volume.maxLevel)
+                val vlcVol = 100 + (percent - 100) * 2
+                player.setVolumeGain(BoostedAudio.GAIN * vlcVol / 100f)
+            }
+        }
         playbar.showProgress(0L, 0L)
         startTicker()
     }
@@ -1085,6 +1122,9 @@ class MainActivity : ComponentActivity() {
         // the reason the square carries a field and not a caption.
         playbar.paintStopAfter(queue.stopAfter)
         playerLine.text = queue.stopAfterWords()
+        // "Always" is the square's one state that outlives the phone, so the press writes it down; "off" and
+        // "once" are written off, so a phone that was on "always" and was turned off comes back off.
+        model.setStopAfterAlways(queue.stopAfter == StopAfter.ALWAYS)
     }
 
     /**
@@ -1163,6 +1203,38 @@ class MainActivity : ComponentActivity() {
         contentDescription = tooltip
         tooltipText = tooltip
         textSize = 16f
+        setOnClickListener { action() }
+    }
+
+    /**
+     * The Settings button, as the desktop draws it: a gear and no word.
+     *
+     * Qt draws it from Segoe MDL2 Assets (`QPushButton("\uE713")` in `ui_builder.py:1413`); that font is not
+     * on Android, so the gear is drawn as a glyph and wrapped in a [GlyphDrawable] for the framework Button.
+     * The word goes in `contentDescription` and not in the button's text - the button carries the gear, and
+     * the word for a screen reader is its label, exactly as a check reads the gear from the button that
+     * draws the gear.
+     */
+    private fun gearButton(action: () -> Unit): Button = Button(this).apply {
+        text = ""
+        contentDescription = "Settings"
+        tooltipText = "Settings"
+        textSize = 16f
+        // The desktop's settings press is a bare gear on the pane - no box behind it. The framework Button's
+        // own background is the grey box the person asked to take away, so the background is cleared to match
+        // the header it sits on. The touch box stays a 44 dp square - the phone's accessibility floor - with
+        // the gear centred in it: the gear is a compound drawable with no caption beside it, so centring the
+        // button's content centres the gear, and the default 16 dp button padding is taken off so the gear is
+        // not pushed off the middle of the square.
+        minWidth = 0
+        minHeight = 0
+        background = null
+        stateListAnimator = null
+        gravity = Gravity.CENTER
+        setPadding(0, 0, 0, 0)
+        includeFontPadding = false
+        setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.GEAR, DesktopPalette.FOREGROUND, dp(24)), null, null)
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         setOnClickListener { action() }
     }
 
@@ -1367,6 +1439,18 @@ class PhonePlayer(
 
     /** How much louder a track is than the file on the phone, before the phone's dial does anything. */
     val boost: Float get() = BoostedAudio.GAIN
+
+    /**
+     * Raise the gain processor above the base boost, for a dial above 100 percent.
+     *
+     * The processor is built lazily by the renderers factory - it appears when the player first plays a file.
+     * A volume bar that moves before any file plays has no processor to move; a gain change arriving before
+     * the first play is a gain change the next play will pick up from the factory's `gainProcessor` field,
+     * which the factory sets when it builds the sink.
+     */
+    fun setVolumeGain(gain: Float) {
+        (renderers as? BoostedRenderersFactory)?.gainProcessor?.gain = gain
+    }
 
     val exo: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(renderers)

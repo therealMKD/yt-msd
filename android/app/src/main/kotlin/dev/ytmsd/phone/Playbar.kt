@@ -16,17 +16,18 @@
 // column, where the phone's thumb is, instead of under a video pane the phone has no use for.
 //
 // Three more things move at the request of the person using it. The play, prev and next buttons are drawn a
-// quarter larger than the desktop's mouse-driven boxes. Shuffle and "stop after current" stand in a column at
-// the row's end - the square directly above the shuffle - because a phone's row of six side-by-side controls
-// is a line a thumb picks along. And the volume is the number on the row: a press on it opens the dial in a
-// popup, because a 411 dp panel has no room for the desktop's 100 px dial beside a whole transport.
+// quarter larger than the desktop's mouse-driven boxes - the play button 20% larger than prev and next.
+// Shuffle sits to the left of the transport and "stop after current" to its right: the queue's two states
+// flank the three transport buttons, read left to right in one row. The volume is the number on the row:
+// a press on it opens the dial in a dropdown popup anchored to the number, because a 411 dp panel has no
+// room for the desktop's 100 px dial beside a whole transport. The time sits between the row and the
+// progress strip, close to the play head.
 // The accent of everything on the bar is the phone's own system accent - see [DesktopPalette.useSystemAccent].
 //
 // And it is always visible. `PlayerView` is out of this app: its controller is a bar that hides itself, and
 // its surface is a black box that draws a progress line for a file with no picture in it.
 package dev.ytmsd.phone
 
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -34,7 +35,9 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 
 /** The phone's play bar. One row of controls, the progress strip under them, both always on screen. */
@@ -51,8 +54,12 @@ class Playbar(context: Context) : LinearLayout(context) {
     val timeLabel: TextView
     val progress: BarSlider
 
+    /** The row of controls, exposed for the checks that read the order the controls are in - the row now
+     *  sits inside the frame the transport and the strip share, so it is not a direct child of the bar. */
+    val controlRow: LinearLayout
+
     /** The popup a press on the volume number opens: the dial, at the size a thumb works at. */
-    var volumePopup: AlertDialog? = null
+    var volumePopup: PopupWindow? = null
         private set
 
     /** The percent written in the open popup, painted with the dial and the number on the bar. */
@@ -73,9 +80,10 @@ class Playbar(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         val edge = dp(8)
-        // The top padding carries the lifted transport: the play button stands 6 dp above where centring it
-        // in the row would put it, and the pane has to be deep enough for it to sit in and not on the edge of.
-        setPadding(edge, dp(10), edge, dp(4))
+        // The bar carries the row, the time, and the strip. The lifted transport this bar used to have - the
+        // play button pulled 6 dp up off the strip - is gone, so the row sits on the same padding as the rest
+        // of the bar's edges.
+        setPadding(edge, edge, edge, dp(4))
         // `QFrame {{ background-color: frame_bg; border-radius: 6px; }}` - the pane is a rounded rect, which
         // is the one shape a flat `setBackgroundColor` cannot make.
         background = android.graphics.drawable.GradientDrawable().apply {
@@ -83,9 +91,10 @@ class Playbar(context: Context) : LinearLayout(context) {
             cornerRadius = dp(6).toFloat()
         }
 
-        // The row: the volume at the desktop's end of it, the controls in the desktop's order in the middle,
-        // and the time it reads out at the other.
-        val row = LinearLayout(context).apply {
+        // The row: the volume number at the desktop's end of it, the queue's two states flanking the three
+        // transport buttons in the desktop's order, and a spacer that keeps the time out of the row.
+        controlRow = LinearLayout(context)
+        val row = controlRow.apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -122,23 +131,28 @@ class Playbar(context: Context) : LinearLayout(context) {
         // a phone's row has.
         volumePercent = TextView(context).apply {
             text = "100%"
-            textSize = 13f
+            textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(DesktopPalette.FOREGROUND)
             contentDescription = "Volume 100% - press to set the volume"
             isClickable = true
             setOnClickListener { openVolumeMenu() }
         }
-        row.addView(volumePercent, LayoutParams(dp(44), dp(MIN_TOUCH_DP)))
+        // The box hugs the number - `WRAP_CONTENT`, so it is just wider than the characters it carries -
+        // and keeps the 44 dp height, which is the touch floor a thumb needs to land on. The desktop's
+        // `QLineEdit#volPct` is a 50 px box because its window is a metre wide; on a phone the number is
+        // the press that opens the dial, and a box wider than the digits is a press that reaches past it.
+        row.addView(volumePercent, LayoutParams(LayoutParams.WRAP_CONTENT, dp(MIN_TOUCH_DP)))
 
         row.addView(View(context), LayoutParams(0, 1, 1f))
 
         // The transport a thumb works on: a quarter larger than the desktop's mouse-driven boxes - 45 and 55
-        // against 36 and 44 - and lifted 6 dp in the row, which is where the eye expects the enlarged play
-        // button against the strip under it.
-        prevButton = glyph(Glyph.PREVIOUS, "Previous track", 45, 25, 7, topOffset = -dp(6)) { onPrevious?.invoke() }
-        playButton = glyph(Glyph.PLAY, "Play / Pause", 55, 37, 10, topOffset = -dp(6)) { onPlayPause?.invoke() }
-        nextButton = glyph(Glyph.NEXT, "Next track", 45, 25, 7, topOffset = -dp(6)) { onNext?.invoke() }
+        // against 36 and 44. It sits low in the row - the lifted transport this bar used to have, which pulled
+        // the play button 6 dp up off the strip under it, is gone: the play button is centred on the row and
+        // reads level with the progress strip, which is where the eye puts it.
+        prevButton = glyph(Glyph.PREVIOUS, "Previous track", 45, 25, 7) { onPrevious?.invoke() }
+        playButton = glyph(Glyph.PLAY, "Play / Pause", 66, 44, 12) { onPlayPause?.invoke() }
+        nextButton = glyph(Glyph.NEXT, "Next track", 45, 25, 7) { onNext?.invoke() }
         shuffleButton = glyph(Glyph.SHUFFLE, "Shuffle Playback (Toggle)", 36, 20, 6) { onShuffle?.invoke() }
         // `#stopAfterBtn` is 24 px, 20 px of ink and 6 px of padding under it: the square sits low in its own
         // line box, and that padding keeps it from looking parked at the bottom of the box that draws it.
@@ -152,31 +166,24 @@ class Playbar(context: Context) : LinearLayout(context) {
         ) {
             onStopAfter?.invoke()
         }
+        // Shuffle sits to the left of the transport, stop-after to the right: the row is read left to
+        // right as the queue's two states flanking the three transport buttons. The play button is 20%
+        // larger than its neighbours, and carries the desktop's three shapes: play, pause, and the
+        // circular replay arrow (U+E72C) when the file ran to its end.
+        row.addView(shuffleButton)
         row.addView(prevButton)
         row.addView(playButton)
         row.addView(nextButton)
+        row.addView(stopAfterButton)
 
-        // The two modes the bar carries stand in a column at the row's end: the square directly above the
-        // shuffle. Side by side they make the row six controls a thumb picks along; in a column they are the
-        // two states of the queue, read top to bottom, and the row keeps its transport for the middle of it.
-        val modes = LinearLayout(context).apply {
-            orientation = VERTICAL
-            gravity = Gravity.CENTER
-        }
-        modes.addView(stopAfterButton)
-        modes.addView(shuffleButton)
-        row.addView(modes)
-
+        // The play button is centred on the bar. Two weighted spacers of their own would centre the whole
+        // row, and the row is not symmetric: the volume number and the shuffle sit left of the transport
+        // and only stop-after sits right of it, so a play button between two equal spacers lands 22 dp left
+        // of the bar's middle. A fixed 44 dp block on the right - the width the volume number and shuffle
+        // carry on the left - makes the two spacers equal in effect, and the play button lands dead-centre
+        // on any bar width.
+        row.addView(View(context), LayoutParams(dp(44), 1))
         row.addView(View(context), LayoutParams(0, 1, 1f))
-
-        timeLabel = TextView(context).apply {
-            text = Playbar.wordsOf(0L, 0L)
-            textSize = 11f
-            setTextColor(DesktopPalette.FOREGROUND)
-            contentDescription = "Position and length of the track"
-        }
-        row.addView(timeLabel)
-        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // The strip: the desktop's `ClickableSlider`, 20 px, 0-10000, press anywhere to seek. A press paints
         // the bar where the finger is at once; the file is seeked where the finger let go.
@@ -191,7 +198,34 @@ class Playbar(context: Context) : LinearLayout(context) {
             onValueChanged = { tenThousandths -> paintScrub(tenThousandths) }
             onScrubFinish = { tenThousandths -> onSeek?.invoke((tenThousandths.toLong() * durationMs) / 10000L) }
         }
-        addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)))
+
+        // The play button's bottom lines up with the bottom of the duration readout - the `0:00 / 0:00`
+        // numbers, not the thin strip. The row of controls and the time label are put in one FrameLayout,
+        // both resting on its bottom edge, so the play button's lower edge and the numbers' lower edge read
+        // on the same horizontal line. The progress strip is the line below them, on its own.
+        val controlsAndReadout = FrameLayout(context)
+        controlsAndReadout.addView(row, FrameLayout.LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM,
+        ))
+
+        // The time sits at the right end of the same band as the controls, on the same bottom edge, so the
+        // play button and the duration numbers share one line.
+        timeLabel = TextView(context).apply {
+            text = Playbar.wordsOf(0L, 0L)
+            textSize = 11f
+            gravity = Gravity.END
+            setTextColor(DesktopPalette.FOREGROUND)
+            contentDescription = "Position and length of the track"
+        }
+        controlsAndReadout.addView(timeLabel, FrameLayout.LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END,
+        ))
+        addView(controlsAndReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // The strip is the line under the controls and the readout: the desktop's `ClickableSlider`, 20 px,
+        // 0-10000, press anywhere to seek. A press paints the bar where the finger is at once; the file is
+        // seeked where the finger let go.
+        addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(MIN_TOUCH_DP)))
     }
 
     /**
@@ -273,7 +307,7 @@ class Playbar(context: Context) : LinearLayout(context) {
     fun openVolumeMenu() {
         val caption = TextView(context).apply {
             text = "$volumePercentValue%"
-            textSize = 20f
+            textSize = 18f
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
             contentDescription = "Volume"
@@ -285,13 +319,41 @@ class Playbar(context: Context) : LinearLayout(context) {
         }
         body.addView(caption, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         (volumeDial.parent as? ViewGroup)?.removeView(volumeDial)
-        body.addView(volumeDial, LayoutParams(LayoutParams.MATCH_PARENT, dp(56)))
-        volumePopup = AlertDialog.Builder(context)
-            .setTitle("Volume")
-            .setView(body)
-            .setPositiveButton("Done") { dialog, _ -> dialog.dismiss() }
-            .setOnDismissListener { volumePopupCaption = null }
-            .show()
+        body.addView(volumeDial, LayoutParams(dp(200), dp(56)))
+        val popup = PopupWindow(
+            body,
+            LayoutParams.WRAP_CONTENT,
+            LayoutParams.WRAP_CONTENT,
+            /* focusable = */ true,
+        ).apply {
+            elevation = dp(8).toFloat()
+            setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+                setColor(DesktopPalette.FRAME)
+                cornerRadius = dp(6).toFloat()
+            })
+            setOnDismissListener { volumePopupCaption = null }
+        }
+        volumePopup = popup
+        // The bar sits at the bottom of the window, so the dial must open upward. A dropdown is used to
+        // decide where a popup lands, and on this bar - pinned to the bottom edge - it has repeatedly put
+        // the dial *below* the number and off the bottom of the screen. So the popup is not dropped from the
+        // number at all: it is placed by hand, high above it. The body is measured, the number's place in
+        // the window is read, and the popup is shown at an absolute point whose bottom edge sits just above
+        // the top of the number - so the dial is always above the volume, on any screen.
+        body.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val popupHeight = body.measuredHeight
+        val where = IntArray(2)
+        volumePercent.getLocationInWindow(where)
+        val numberTop = where[1]
+        val numberLeft = where[0]
+        val popupWidth = body.measuredWidth
+        val windowWidth = volumePercent.rootView.width
+        val x = numberLeft.coerceAtMost(windowWidth - popupWidth).coerceAtLeast(0)
+        val y = (numberTop - popupHeight - dp(6)).coerceAtLeast(0)
+        popup.showAtLocation(volumePercent, Gravity.TOP or Gravity.START, x, y)
     }
 
     /** The phone's dial, written on the desktop's percent axis. */

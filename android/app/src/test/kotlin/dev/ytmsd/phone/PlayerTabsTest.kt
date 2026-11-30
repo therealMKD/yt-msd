@@ -91,4 +91,29 @@ class PlayerTabsTest {
         assertTrue("the search tab does not send a person to the chain tabs: " + words,
             words.contains("chain"))
     }
+
+    @Test
+    fun `the tabs come back in the order a drag put them in`() {
+        val tabs = PlayerTabs.tabsFor(chains)
+        // A person dragged the Kitchen tab to the front; the studio follows it and the tab the drag did not
+        // name - Front Room - keeps its place behind what was dragged.
+        val moved = PlayerTabs.orderedTabs(tabs, listOf(kitchen.key, studio.key))
+        assertEquals("the tabs are not in the order the drag named: " + moved.map { it.label },
+            listOf("Kitchen", "Studio", "Front Room", PlayerTabs.SEARCH_LABEL),
+            moved.map { it.label })
+        assertEquals("a tab was dropped by the reorder", tabs.size, moved.size)
+    }
+
+    @Test
+    fun `an order that names no tab leaves the tabs as the cards lay them out`() {
+        val tabs = PlayerTabs.tabsFor(chains)
+        assertEquals("an empty drag order moved the tabs",
+            tabs.map { it.key }, PlayerTabs.orderedTabs(tabs, emptyList()).map { it.key })
+        // A tab that was in the saved order and is gone from the chain list is left out, and the chain
+        // added since the last drag takes its default place behind what was dragged.
+        val moved = PlayerTabs.orderedTabs(tabs, listOf("gone:8000:0000", kitchen.key))
+        assertEquals("a stale key in the order made a tab, or the chain that was dragged did not come first",
+            listOf("Kitchen", "Front Room", "Studio", PlayerTabs.SEARCH_LABEL),
+            moved.map { it.label })
+    }
 }

@@ -72,37 +72,44 @@ class PlaybarTest {
     @Test
     fun `the bar carries the desktop's controls in the desktop's order`() {
         val bar = bar()
-        val row = bar.getChildAt(0) as LinearLayout
+        val row = bar.controlRow
         val controls = row.tree().filterIsInstance<GlyphButton>()
-        // The phone's order: the transport first, then the mode column - the square above the shuffle -
-        // walked the way the row lays it out, top of the column before its bottom.
+        // The phone's order: shuffle to the left of the transport, stop-after to the right - the queue's two
+        // states flanking the three transport buttons, read left to right.
         assertEquals(
-            listOf("Previous track", "Play / Pause", "Next track",
-                PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF), "Shuffle Playback (Toggle)"),
+            listOf("Shuffle Playback (Toggle)", "Previous track", "Play / Pause", "Next track",
+                PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF)),
             controls.map { it.contentDescription.toString() },
         )
-        // The play button is the bigger box and the square the small one, as on the desktop - a quarter
-        // larger than the desktop's on the phone, where a mouse-driven 44 px is a thumb that misses.
-        assertEquals(55, bar.playButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
+        // The play button is 20% larger than the transport buttons beside it, which are the desktop's
+        // sizes enlarged for a thumb.
+        assertEquals(66, bar.playButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
         assertEquals(45, bar.prevButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
         assertEquals(45, bar.nextButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
     }
 
     @Test
-    fun `the square stands directly above the shuffle, in one column`() {
+    fun `shuffle sits left of the transport and stop-after to its right`() {
         val bar = bar()
-        val stack = bar.stopAfterButton.parent as LinearLayout
-        assertTrue("the square and the shuffle are not in one column at all",
-            bar.shuffleButton.parent === stack)
-        assertEquals(LinearLayout.VERTICAL, stack.orientation)
-        assertEquals("the square is not the top of the column", 0, stack.indexOfChild(bar.stopAfterButton))
-        assertEquals("the shuffle is not directly under the square", 1, stack.indexOfChild(bar.shuffleButton))
+        val row = bar.controlRow
+        val controls = row.tree().filterIsInstance<GlyphButton>()
+        val order = controls.map { it.contentDescription.toString() }
+        val shuffleAt = order.indexOf("Shuffle Playback (Toggle)")
+        val prevAt = order.indexOf("Previous track")
+        val nextAt = order.indexOf("Next track")
+        val stopAt = order.indexOf(PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF))
+        assertTrue("shuffle is not left of prev", shuffleAt < prevAt)
+        assertTrue("stop-after is not right of next", stopAt > nextAt)
+        // All five controls are in the row directly - no sub-column.
+        val directChildren = (0 until row.childCount).map { row.getChildAt(it) }
+        assertTrue("the controls are not all direct children of the row",
+            controls.all { it in directChildren })
     }
 
     @Test
     fun `the volume is a number on the bar, and the dial is in the popup the number opens`() {
         val bar = bar()
-        val row = bar.getChildAt(0) as LinearLayout
+        val row = bar.controlRow
         // The row carries the number, not the dial: the only slider built into the bar's layout is the
         // progress strip, and the dial belongs to the popup.
         assertTrue("the volume dial is painted into the row beside the number",

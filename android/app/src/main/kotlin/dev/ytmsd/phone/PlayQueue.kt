@@ -185,6 +185,18 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     }
 
     /**
+     * Stand the session on a "stop after current" state the phone remembered from the last time it ran.
+     *
+     * A "once" is not restored - it is spent on the track it was set on, and there is no track that is the
+     * current one at startup - and "off" is the state a session that was never asked is in. "Always" is the
+     * one the person set and left on, and a phone that came back with it off is a phone that stopped
+     * playing the tracks the person said to keep playing.
+     */
+    fun restoreStopAfter(state: StopAfter) {
+        stopAfter = state
+    }
+
+    /**
      * Move to the next state in the Off -> Once -> Always -> Off cycle. A click is the person taking the
      * state in hand, which is the only way this state is ever chosen.
      */

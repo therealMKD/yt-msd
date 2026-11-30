@@ -999,5 +999,66 @@ class SyncViewModelTest {
             scene.close()
         }
     }
+
+    @Test
+    fun `stop-after on always outlives the session, and the square turned off stays off`() {
+        val scene = hosted("stop-after-persist")
+        try {
+            assertFalse("a phone that never asked starts on the square's \"always\"",
+                scene.model.stopAfterAlways.value)
+            scene.model.setStopAfterAlways(true)
+            assertTrue("the square put on \"always\" did not stand", scene.model.stopAfterAlways.value)
+            // A phone restarted on the same preferences comes back on "always" - the one square state that
+            // outlives a session.
+            val back = SyncViewModel()
+            back.init(scene.context)
+            try {
+                assertTrue("a phone restarted on \"always\" came back off", back.stopAfterAlways.value)
+                back.setStopAfterAlways(false)
+            } finally {
+                back.shutdown()
+            }
+            // A press that moved the square off "always" writes it off, so the phone does not come back
+            // stopping tracks the person stopped asking it to stop on.
+            val after = SyncViewModel()
+            after.init(scene.context)
+            try {
+                assertFalse("a phone turned off \"always\" came back on it", after.stopAfterAlways.value)
+            } finally {
+                after.shutdown()
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `the tabs, dragged into a new order, come back in that order`() {
+        val scene = hosted("tab-order-persist")
+        try {
+            scene.connect("Front Room")
+            scene.model.addChain("Kitchen", "127.0.0.1", "9999", scene.host.port)
+            assertTrue("the second chain never appeared: " + scene.model.status.value,
+                await { scene.model.chains.value.size >= 2 })
+            val keys = scene.model.tabs.value.map { it.key }
+            // Drag the search tab - last by default - to the front of the tabs.
+            val dragged = listOf(PlayerTabs.SEARCH_KEY) + keys.filterNot { it == PlayerTabs.SEARCH_KEY }
+            scene.model.reorderTabs(dragged)
+            assertEquals("the tabs did not take the order the drag left them",
+                dragged, scene.model.tabs.value.map { it.key })
+            // The order is kept, so a phone restarted on the same preferences gets the tabs where the person
+            // put them.
+            val back = SyncViewModel()
+            back.init(scene.context)
+            try {
+                assertEquals("the tab order did not outlive the session",
+                    dragged, back.tabs.value.map { it.key })
+            } finally {
+                back.shutdown()
+            }
+        } finally {
+            scene.close()
+        }
+    }
 }
 

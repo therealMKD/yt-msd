@@ -48,6 +48,20 @@ class SyncPageTest {
     private fun captions(page: View): List<String> =
         page.tree().filterIsInstance<Button>().map { it.text.toString() }
 
+    /**
+     * What a page's presses are named, reading a press's caption and, when it carries a drawn icon and no
+     * word, the word it carries for a screen reader.
+     *
+     * The Settings press is the desktop's gear: it draws a cog and carries the word in `contentDescription`
+     * and not in its text, because Segoe MDL2 Assets - the font Qt draws the gear from - is not on Android.
+     * A check that asks "is the Settings press on this page" asks for the press's name, and the gear button's
+     * name is its `contentDescription`.
+     */
+    private fun pressNames(page: View): List<String> =
+        page.tree().filterIsInstance<Button>().map {
+            if (it.text.isNotEmpty()) it.text.toString() else it.contentDescription?.toString().orEmpty()
+        }
+
     private fun button(page: View, caption: String): Button {
         val found = page.tree().filterIsInstance<Button>()
         return found.firstOrNull { it.text.toString() == caption }
@@ -127,8 +141,10 @@ class SyncPageTest {
             "Full copy", shapeChosen(shape))
 
         // The Settings press is on the player's header, where a person who is not looking at a chain list
-        // can reach it.
-        assertTrue(captions(activity.playerPage).contains("Settings"))
+        // can reach it. It is the desktop's gear - a drawn cog with the word in its `contentDescription`,
+        // because the gear's font is not on Android - so its name is read from the press's name, not its
+        // caption.
+        assertTrue(pressNames(activity.playerPage).contains("Settings"))
         // The plan's subtractions, said by their absence: no Clear, no Forget host, no Sync Now, no Pair.
         for (gone in listOf("Clear", "Forget host", "Sync Now", "Pair", "Back")) {
             assertFalse("the $gone press is still on the sync page", captions(activity.syncPage).contains(gone))
@@ -669,7 +685,9 @@ class SyncPageTest {
         val header = activity.playerPage.getChildAt(0)
         assertTrue("the top of the player page is not the page's own header row: " + header,
             header is LinearLayout)
-        val presses = (header as LinearLayout).tree().filterIsInstance<Button>().map { it.text.toString() }
+        // The presses are read by their names: "Sync" carries its caption, and the Settings press is the
+        // desktop's gear, which names itself in its `contentDescription` and not in a caption.
+        val presses = pressNames(header)
         assertTrue("the page's own presses are not in its header: " + presses,
             presses.containsAll(listOf("Sync", "Settings")))
     }
