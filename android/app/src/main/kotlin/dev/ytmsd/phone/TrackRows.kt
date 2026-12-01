@@ -40,6 +40,7 @@ class TrackRowAdapter(
     private val sidePaddingPx: Int,
     private val rowPaddingPx: Int,
     private val durationInsetPx: Int = 0,
+    private val labelGapPx: Int = 0,
 ) : ArrayAdapter<TrackRow>(context, android.R.layout.simple_list_item_activated_1, ArrayList()) {
 
     /**
@@ -77,7 +78,15 @@ class TrackRowAdapter(
                 textSize = durationSizeSp
                 includeFontPadding = false
             }
-            addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            // The 10 dp buffer: a title long enough to wrap onto two lines fills the weighted column,
+            // and without a gap its lower line crowds the length pinned at the row's right end. The
+            // buffer is the label's own end margin, so a two-line name stops short of the duration badge.
+            addView(
+                label,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = labelGapPx
+                },
+            )
             addView(
                 duration,
                 LinearLayout.LayoutParams(

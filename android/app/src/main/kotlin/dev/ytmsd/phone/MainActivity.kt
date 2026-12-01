@@ -51,6 +51,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -213,7 +214,13 @@ class MainActivity : ComponentActivity() {
         // The play bar's button says what pressing it would do right now - start a stopped track, pause a
         // playing one, start a finished one again from the beginning - which is the desktop's rule for the
         // same button, and the reason it is redrawn from the player's states rather than from our presses.
-        player.reportPlayback { state -> playbar.paintPlay(state) }
+        // The bar's middle button says what pressing it would do. A track that has finished and nothing
+        // started after it is replayed from the top, so its button is the replay glyph - keyed off the
+        // session's own finished-track flag, the desktop's rule. Keying here (not from a one-off paint)
+        // is deliberate: the player keeps reporting states after a finish (a stopped player reports IDLE,
+        // which is the play glyph), and those later states must not wipe the replay out from under a
+        // track that is sitting finished.
+        player.reportPlayback { state -> playbar.paintPlay(if (finishedTrack != null) Playback.ENDED else state) }
         // A track that ran to its end is where "stop after current" and shuffle are decided, exactly as it
         // is on the desktop: this is the only place a session advances itself, and the only place a "once"
         // is spent.
@@ -296,15 +303,28 @@ class MainActivity : ComponentActivity() {
         // captioned, the way the bar's controls are.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            // Top-aligned, so the gear box's own top margin (set in [gearButton]) is honoured: a
-            // CENTER_VERTICAL parent centres its children and drops their top margin, which is why the
-            // gear never moved from a margin before. The title, Sync press and gear are top-aligned and
-            // the gear's margin drops it onto the Sync press's centre line.
-            gravity = Gravity.TOP
+            // Centre-vertical, so the logo, the Sync press and the gear share one middle line - the
+            // presses sit level with the logo's centre. (The gear box carries no top margin any more;
+            // the header's own centring is what lines the three up.)
+            gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(
-            TextView(this).apply { text = "yt-msd"; textSize = 20f },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            // The app's mark where its name used to be spelled out: the shipped logo at the header's
+            // left end. A wrapping width at a fixed height keeps the art's own square proportion and pins
+            // it to the left, exactly where "yt-msd" began.
+            ImageView(this).apply {
+                setImageResource(R.drawable.logo)
+                scaleType = ImageView.ScaleType.FIT_START
+                adjustViewBounds = true
+                contentDescription = "yt-msd"
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)),
+        )
+        // The weighted empty view eats the row's middle, so the Sync press and the gear stay pinned to
+        // the header's right end the way the "yt-msd" text left them.
+        header.addView(
+            View(this),
+            LinearLayout.LayoutParams(0, 0, 1f),
         )
         syncButton = topButton("Sync", "Sync") { showSyncPage() }
         settingsButton = gearButton { showSettingsPage() }
@@ -443,6 +463,7 @@ class MainActivity : ComponentActivity() {
             sidePaddingPx = dp(4),
             rowPaddingPx = dp(7),
             durationInsetPx = dp(2),
+            labelGapPx = dp(10),
         )
         trackList.adapter = trackAdapter
         // One tap stands on the row; two taps on it take the file and play it, which is a press a thumb
@@ -1365,15 +1386,14 @@ class MainActivity : ComponentActivity() {
         background = null
         stateListAnimator = null
         // The gear is a compound drawable with no caption, so the box's own gravity places it - and a
-        // centred compound drawable on Android draws a touch above the box centre (measured: cog centre
-        // sat ~49 px above the Sync press). The fix is measured, not assumed: the gear box is the Sync
-        // press's 30 dp visible box, centred in the header, and the box is pushed down by a topMargin
-        // that drops the cog centre onto the Sync box centre (measured 239 px on the 1080-wide emulator).
+        // centred compound drawable on Android draws a touch above the box centre. The header is centre-
+        // vertical now and the gear box is centred in it with no top margin, so the cog rides on the same
+        // middle line as the logo and the Sync press.
         gravity = Gravity.CENTER
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
         setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.GEAR, DesktopPalette.FOREGROUND, dp(24)), null, null)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30)).apply { topMargin = dp(22) }
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30))
         setOnClickListener { action() }
     }
 
