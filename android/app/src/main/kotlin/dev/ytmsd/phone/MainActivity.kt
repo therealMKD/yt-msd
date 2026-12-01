@@ -1387,13 +1387,13 @@ class MainActivity : ComponentActivity() {
         stateListAnimator = null
         // The gear is a compound drawable with no caption, so the box's own gravity places it - and a
         // centred compound drawable on Android draws a touch above the box centre. The header is centre-
-        // vertical now and the gear box is centred in it with no top margin, so the cog rides on the same
-        // middle line as the logo and the Sync press.
+        // vertical and the gear box carries a 4 dp top margin, which nudges the cog down onto the same
+        // middle line as the logo and the Sync press (its centre sat a hair high on the centred row).
         gravity = Gravity.CENTER
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
         setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.GEAR, DesktopPalette.FOREGROUND, dp(24)), null, null)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30))
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30)).apply { topMargin = dp(4) }
         setOnClickListener { action() }
     }
 
