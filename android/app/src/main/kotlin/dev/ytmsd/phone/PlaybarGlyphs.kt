@@ -60,7 +60,14 @@ enum class Glyph {
      * no more than it has the gear's, so the glass is drawn: a lens and a handle, the same reading the
      * gear and the play-bar shapes get.
      */
-    SEARCH;
+    SEARCH,
+
+    /**
+     * `U+E894` - the X the desktop uses for clearing/closing (`Cancel` in Segoe MDL2 Assets). The search
+     * field carries a press at its right end that empties it; the phone has no font for the codepoint, so
+     * the cross is drawn: two strokes crossing, the same reading the gear and the glass get.
+     */
+    CLEAR;
 
     companion object {
 
@@ -183,6 +190,19 @@ enum class Glyph {
                     paint.color = colour
                     canvas.drawCircle(10.2f, 10.2f, 6.0f, paint)
                     path.moveTo(14.6f, 14.6f); path.lineTo(20.4f, 20.4f)
+                    canvas.drawPath(path, paint)
+                }
+                CLEAR -> {
+                    // An X: two strokes crossing the box corner to corner, the way the desktop's `U+E894`
+                    // reads as "clear". Strokes with round caps, the same weight as the glass and the gear.
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 2.4f
+                    paint.strokeCap = Paint.Cap.ROUND
+                    paint.color = colour
+                    path.moveTo(6f, 6f); path.lineTo(18f, 18f)
+                    canvas.drawPath(path, paint)
+                    path.reset()
+                    path.moveTo(18f, 6f); path.lineTo(6f, 18f)
                     canvas.drawPath(path, paint)
                 }
             }

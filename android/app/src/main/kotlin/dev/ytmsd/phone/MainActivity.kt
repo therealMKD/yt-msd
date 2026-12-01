@@ -30,6 +30,7 @@ package dev.ytmsd.phone
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +45,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -56,6 +58,8 @@ import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -117,6 +121,10 @@ class MainActivity : ComponentActivity() {
     /** The tab row's magnifying glass, and the search field it opens under the tabs. */
     internal lateinit var searchButton: Button
     internal lateinit var searchField: EditText
+    /** The search field's row (the field plus its clear press), shown and hidden as one. */
+    internal lateinit var searchRow: LinearLayout
+    /** The press at the right end of the search field that empties it, showing the whole tab again. */
+    internal lateinit var searchClear: Button
 
     /** The rows the player list is showing, so a row's number is the model's track number. */
     private var trackRows: List<Track> = emptyList()
@@ -160,6 +168,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var playbar: Playbar
     private val ticker = Handler(Looper.getMainLooper())
     private val beatMs = 250L
+    // The keyboard's state on the last insets pass. The search field's focus is taken away only when the
+    // keyboard falls from up to down - never on the open animation, where the keyboard is on its way up
+    // and the insets briefly read it as not-yet-visible.
+    private var keyboardWasUp = false
 
     /** The host's list as a playing session - shuffle, prev/next and stop-after all read this. */
     private var queue = PlayQueue(emptyList())
@@ -186,6 +198,7 @@ class MainActivity : ComponentActivity() {
         setContentView(buildWindow())
         player = PhonePlayer(this)
         bindPlaybar()
+        watchKeyboard()
         // The player's own reasons for stopping belong on the window's status line. Without this a pull that
         // never landed, a file that is not audio, and a decoder that refused are all the same silent
         // nothing, which is exactly what the first run on the emulator produced.
@@ -341,28 +354,82 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         tabBar.addView(tabStrip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        tabBar.addView(searchButton, LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.WRAP_CONTENT))
+        tabBar.addView(searchButton, LinearLayout.LayoutParams(dp(44), dp(44)))
         column.addView(tabBar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(4) })
 
         // The search field, under the tabs. Pressing the glass opens it; typing narrows the tab's rows as
         // each letter goes in - no enter is pressed - and pressing the glass again closes it and shows the
-        // whole tab again.
+        // whole tab again. A clear press at the right end of the field empties it (which writes the whole
+        // tab back) without closing it, so the keyboard stays up and the person can type a new word.
         searchField = EditText(this).apply {
             hint = "Search this tab"
             textSize = 15f
             maxLines = 1
-            visibility = View.GONE
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) = model.setQuery(s?.toString().orEmpty())
             })
+            // The field sits under the tab bar. Its underline carries a generous top inset that reads as
+            // a wide gap under the tabs; measured on the emulator the gap ran about 20 px (dp8). The
+            // request is half of it, so 10 px (dp4) is taken off the top inset - the field moves up to
+            // the tabs without touching its text.
+            setPadding(paddingLeft, paddingTop - dp(4), paddingRight, paddingBottom)
+            // The dark theme paints its caret as a drawable with no intrinsic size, so the cursor renders
+            // as a zero-wide line and is invisible - the field takes text and blinks, and nothing shows.
+            // The field is given its own caret: a real, visible line in the page's foreground colour, with a
+            // size of its own so it has something to draw. The framework takes the caret as a single
+            // drawable and paints it as-is. (The setter is API 29 up; on older phones the theme's own caret
+            // shows, so the fix is only applied where the invisible caret exists.)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val caret = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    setColor(DesktopPalette.FOREGROUND)
+                    setSize(dp(2), dp(22))
+                }
+                textCursorDrawable = caret
+            }
+            // The keyboard's own visibility, read from the window's insets in [watchKeyboard], is what
+            // decides the play bar and closes the search - so the field does not touch the bar here. The
+            // field only sets the window's keyboard mode for the moment its keyboard is being put on it
+            // (panned over the controls while typing), and takes the keyboard away the instant the field
+            // loses focus: an unfocused field is never left holding a keyboard up.
+            onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
+                window.setSoftInputMode(
+                    if (hasFocus) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                    else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                )
+                if (!hasFocus) putKeyboardAway()
+            }
         }
-        column.addView(searchField, LinearLayout.LayoutParams(
+        // The clear press, drawn as the X, in the same shape the search glass is drawn - a framework
+        // `Button` carrying the glyph as its background so it sits centred in the box, level with the
+        // field's text. Pressing it empties the field; the field keeps the keyboard and the focus.
+        searchClear = Button(this).apply {
+            text = ""
+            contentDescription = "Clear search"
+            tooltipText = "Clear search"
+            stateListAnimator = null
+            includeFontPadding = false
+            setPadding(0, 0, 0, 0)
+            background = GlyphDrawable(Glyph.CLEAR, DesktopPalette.FOREGROUND, dp(20))
+            setOnClickListener {
+                searchField.setText("")
+                searchField.requestFocus()
+            }
+        }
+        searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            addView(searchField, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(searchClear, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+        column.addView(searchRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-        ))
+        ).apply { topMargin = -dp(4) })
 
         trackList = ListView(this).apply {
             choiceMode = ListView.CHOICE_MODE_SINGLE
@@ -1103,6 +1170,11 @@ class MainActivity : ComponentActivity() {
         playbar.showProgress(0L, 0L)
         player.play(file)
         putKeyboardAway()
+        // A track started from a search result: the keyboard and the field's focus are taken away, which
+        // runs the field's focus listener and brings the play bar - with its controls for the track now
+        // playing - back to the bottom of the page.
+        searchField.clearFocus()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         // The chain whose file just played becomes the most recently played, so its tab moves to the front
         // of the strip - the tab the person is looking at the moment they press play.
         model.playingChainOrNull()?.let { model.markChainPlayed(it.key) }
@@ -1316,8 +1388,13 @@ class MainActivity : ComponentActivity() {
         stateListAnimator = null
         includeFontPadding = false
         setPadding(0, 0, 0, 0)
-        setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.SEARCH, DesktopPalette.FOREGROUND, dp(22)), null, null)
-        layoutParams = LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.WRAP_CONTENT)
+        // The glass is drawn as the button's background, which fills the box and centres the glyph in
+        // it. A compound *top* drawable - the way the header's gear rides - draws in the box's upper
+        // band, so the glass sat a touch above the tab line (measured: the glass rose above the tab
+        // captions it shares the row with). A background has no top-band bias, so the glass lands on
+        // the tab's middle line. The box is a fixed square so the centring has room to work in.
+        background = GlyphDrawable(Glyph.SEARCH, DesktopPalette.FOREGROUND, dp(22))
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         setOnClickListener { action() }
     }
 
@@ -1337,11 +1414,15 @@ class MainActivity : ComponentActivity() {
      * again - and takes the field off the screen.
      */
     private fun toggleSearch() {
-        if (searchField.visibility == View.VISIBLE) closeSearch() else openSearch()
+        if (searchRow.visibility == View.VISIBLE) closeSearch() else openSearch()
     }
 
     private fun openSearch() {
-        searchField.visibility = View.VISIBLE
+        searchRow.visibility = View.VISIBLE
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
+        // The keyboard, once it is up, hides the play bar and leaves the list the room the bar held, so
+        // more of the tab's rows stay on screen while a person types (see [watchKeyboard]).
+        keyboardWasUp = false
         searchField.requestFocus()
         val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         manager.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT)
@@ -1349,10 +1430,47 @@ class MainActivity : ComponentActivity() {
 
     /** Closing the search clears the query (the empty text writes the whole tab back) and hides the field. */
     private fun closeSearch() {
+        // The keyboard is put away first, while the field still holds the window token the keyboard is
+        // hidden from. Hiding it after the focus is cleared has nothing left to hide from, and a keyboard
+        // left up under a search that has closed is a keyboard over a page that is no longer searching.
+        val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        manager.hideSoftInputFromWindow(searchField.windowToken, 0)
         searchField.setText("")
-        searchField.visibility = View.GONE
+        searchRow.visibility = View.GONE
         searchField.clearFocus()
-        putKeyboardAway()
+        keyboardWasUp = false
+        // The page goes back to sizing around the keyboard, and the keyboard's visibility pass returns the
+        // play bar (see [watchKeyboard]).
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    }
+
+    /**
+     * The one place the keyboard's own state drives the page. What follows is only the keyboard being up
+     * or down - never whether the search is open, which is decided on its own (by the glass, and by
+     * moving to the search tab):
+     *  - the play bar steps aside while the keyboard is up and returns the moment it is down, handing the
+     *    controls back for a result that has just been pressed to play;
+     *  - a keyboard dismissed by anything - its own hide press, the phone's back key - takes the field's
+     *    focus away and leaves the search on the screen exactly as it was typed, so the bar comes back, the
+     *    words stay, and re-focusing the field (a press on it) brings the keyboard up again.
+     */
+    private fun watchKeyboard() {
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+            val typing = insets.isVisible(WindowInsetsCompat.Type.ime())
+            playbar.visibility = if (typing) View.GONE else View.VISIBLE
+            // The keyboard is taken as dismissed only on the fall from up to down. On the open animation
+            // the insets read the keyboard as not-yet-visible for a beat while it slides up, and clearing
+            // the focus on that beat is what left the field focused-without-a-caret - the underline losing
+            // its accent, keyboard up, no caret. So focus goes only when the keyboard was genuinely up and
+            // has now gone down; the field, the search row and the words typed into it all stay put, and
+            // re-focusing the field (a press on it) brings the keyboard back. Posted so a view state is not
+            // changed inside the pass that is only meant to read the insets.
+            if (keyboardWasUp && !typing && searchField.hasFocus()) {
+                window.decorView.post { searchField.clearFocus() }
+            }
+            keyboardWasUp = typing
+            insets
+        }
     }
 
     /**
@@ -1532,7 +1650,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (search) {
-            searchField.visibility = View.GONE
+            // The search tab has no list of files to search, so the field - and the play bar it hid - come
+            // back to their resting state.
+            closeSearch()
             // The list of rows is gone from the screen. The press pair is forgotten only then: the rows of a
             // chain that came back are the same rows, and a person mid-pair on a list that merely repainted is
             // a person whose second press means the same thing the first one meant.
