@@ -128,6 +128,11 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
                 )
             }
         }.sortedWith(compareBy({ !it.visible }, { it.port }, { it.ip }))
+            // One host answers the probe sent to its own address *and* the probe sent to its subnet's
+            // broadcast address, and the two answers carry the same chain - the same address, port, code and
+            // name - so a scan that reached a host both ways listed that chain twice. A chain is named by
+            // those four, and a list that named one chain once is the list a person reads.
+            .distinctBy { listOf(it.ip, it.port, it.code, it.name) }
         return found to scanWords(found, targets, ports, code)
     }
 

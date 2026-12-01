@@ -274,9 +274,9 @@ class MainActivity : ComponentActivity() {
         // captioned, the way the bar's controls are.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            // The gear is a 44 dp square and the Sync press is taller than it; top-aligned, the gear rides
-            // high and reads half off the top of the header. Centering the row drops the gear onto the same
-            // middle line as the Sync button, so it sits in the header and not at its top edge.
+            // The gear is a 44 dp square and the Sync press is taller than it; the gear is centred
+            // vertically within a MATCH_PARENT-height box that spans the header row, aligning it with
+            // the Sync button's centre. The header's own CENTER_VERTICAL gravity handles the title text.
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(
@@ -335,7 +335,7 @@ class MainActivity : ComponentActivity() {
             labelSizeSp = 18f,
             durationSizeSp = 12f,
             sidePaddingPx = dp(4),
-            rowPaddingPx = dp(14),
+            rowPaddingPx = dp(7),
         )
         trackList.adapter = trackAdapter
         // One tap stands on the row; two taps on it take the file and play it, which is a press a thumb
@@ -640,34 +640,10 @@ class MainActivity : ComponentActivity() {
         })
         column.addView(codeRow)
 
-        foundList = ListView(this)
-        foundAdapter = readableRows(android.R.layout.simple_list_item_1)
-        foundList.adapter = foundAdapter
-        // A chain found by a scan is the address, the code, the name and the port - all four, from the
-        // host's own answer. Pressing it puts them in the boxes, which is what the desktop's dialog does
-        // with the row a person picks, and leaves the person able to change the name this phone will call
-        // the chain by before pressing Connect.
-        foundList.setOnItemClickListener { _, _, position, _ ->
-            val found = foundChains.getOrNull(position)?.chain ?: return@setOnItemClickListener
-            chainNameBox.setText(found.name)
-            codeBox.setText(found.code)
-            hostIpBox.setText(found.ip)
-            pickedPort = found.port
-            putKeyboardAway()
-        }
-        column.addView(foundList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        hostIpBox = EditText(this).apply {
-            hint = "Host IP"
-            inputType = InputType.TYPE_CLASS_TEXT
-            setSingleLine()
-            textSize = 16f
-        }
-        column.addView(hostIpBox)
-
-        // The shape this chain's files will be kept in, chosen here, at the moment the chain is made,
-        // because it is a choice about this chain's folder and not about the phone. A dropdown: the chosen
-        // shape is readable in the closed spinner, and one press opens the list.
+        // The copy this chain's files will be kept in, chosen here, at the moment the chain is made, under
+        // the sync code and above the scan results - it is a choice about this chain's folder, made while
+        // the chain is being named. A dropdown: the chosen copy is readable in the closed spinner, and one
+        // press opens the list.
         shapeLabel = TextView(this).apply {
             text = "Files on the phone: " + ChainSync.qualityWords(pickedQuality)
             textSize = 14f
@@ -693,6 +669,31 @@ class MainActivity : ComponentActivity() {
         column.addView(addChainQualitySpinner, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
+
+        foundList = ListView(this)
+        foundAdapter = readableRows(android.R.layout.simple_list_item_1)
+        foundList.adapter = foundAdapter
+        // A chain found by a scan is the address, the code, the name and the port - all four, from the
+        // host's own answer. Pressing it puts them in the boxes, which is what the desktop's dialog does
+        // with the row a person picks, and leaves the person able to change the name this phone will call
+        // the chain by before pressing Connect.
+        foundList.setOnItemClickListener { _, _, position, _ ->
+            val found = foundChains.getOrNull(position)?.chain ?: return@setOnItemClickListener
+            chainNameBox.setText(found.name)
+            codeBox.setText(found.code)
+            hostIpBox.setText(found.ip)
+            pickedPort = found.port
+            putKeyboardAway()
+        }
+        column.addView(foundList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        hostIpBox = EditText(this).apply {
+            hint = "Host IP"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine()
+            textSize = 16f
+        }
+        column.addView(hostIpBox)
 
         column.addView(fileButton("Connect") {
 
@@ -779,6 +780,18 @@ class MainActivity : ComponentActivity() {
             }
         }
         column.addView(developerBox)
+
+        // The build number rides at the bottom-right of the window, out of the way of every setting. It is
+        // the version of the window a person is reading - the number that tells two windows built minutes
+        // apart - so it is small, grey, and the last thing on the page. The spacer above it carries the
+        // page's slack, pinning the line to the bottom edge with the number on its right.
+        column.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+        column.addView(TextView(this).apply {
+            text = "v${BuildConfig.DEV_VERSION}"
+            textSize = 11f
+            setTextColor(DesktopPalette.SECONDARY)
+            gravity = Gravity.END
+        })
 
         // The shape a chain keeps is not here, and the row that used to be here set every chain to one
         // shape at once. A chain is a particular PC's particular folder, and how big that folder is on the
@@ -1230,11 +1243,17 @@ class MainActivity : ComponentActivity() {
         minHeight = 0
         background = null
         stateListAnimator = null
+        // The gear is a compound drawable with no caption, so a `topMargin` on a fixed-height box only
+        // grows the header to fit it and leaves the gear in the same place - which is why every top-margin
+        // change so far did nothing. The gear box is taken to the Sync button's visible height (the Sync
+        // press is a Material Button whose 6 dp top and bottom insets leave a 30 dp visible box inside its
+        // 42 dp bounds); the header's CENTER_VERTICAL gravity then drops that 30 dp box onto the same
+        // middle line as the Sync press, and the gear, centred in the box, reads on that line.
         gravity = Gravity.CENTER
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
         setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.GEAR, DesktopPalette.FOREGROUND, dp(24)), null, null)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30))
         setOnClickListener { action() }
     }
 

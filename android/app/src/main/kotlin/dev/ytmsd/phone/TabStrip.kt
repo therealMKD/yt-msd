@@ -102,9 +102,9 @@ class TabStrip(context: Context) : HorizontalScrollView(context) {
         // Button under the app's theme carries about 6 dp of transparent inset above and below its box, and
         // it is folded into the view's padding where `setPadding` and `minHeight` cannot reach it. So the
         // tab is a plain `TextView`, which carries no inset - the only space around the word is the padding
-        // named here, four dp above and below the letters.
+        // named here, seven dp above and six below the letters.
         includeFontPadding = false
-        setPadding(dp(12), dp(4), dp(12), dp(4))
+        setPadding(dp(12), dp(7), dp(12), dp(6))
         // The key rides on the tab so a drag can read the order off the row as the tabs move.
         tag = tab.key
         // `[active="true"]` in the desktop's stylesheet is the accent field with the accent's own

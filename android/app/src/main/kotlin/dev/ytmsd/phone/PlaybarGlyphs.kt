@@ -81,10 +81,18 @@ enum class Glyph {
                     canvas.drawRoundRect(RectF(13.8f, 3.6f, 18.4f, 20.4f), 1.4f, 1.4f, paint)
                 }
                 REPLAY -> {
-                    // A ring with a gap where the arrow head sits, and the head.
-                    paint.style = Paint.Style.STROKE; paint.strokeWidth = 2.2f; paint.color = colour
-                    canvas.drawArc(RectF(4f, 4f, 20f, 20f), -60f, 280f, false, paint)
-                    path.moveTo(15.2f, 1.6f); path.lineTo(21.4f, 5.4f); path.lineTo(14.4f, 8.6f); path.close()
+                    // A circular arrow, the way the desktop's `U+E72C` reads: a near-complete ring open at
+                    // the top, with the arrowhead at the upper-left end of the ring pointing clockwise, so
+                    // the shape says "go round, from the top". A ring with the gap at the bottom reads as a
+                    // broken circle, not a replay, which is what the previous drawing looked like.
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 2.2f
+                    paint.strokeCap = Paint.Cap.ROUND
+                    paint.color = colour
+                    canvas.drawArc(RectF(4f, 4f, 20f, 20f), 305f, 290f, false, paint)
+                    // The head sits at the arc's end (235 degrees, upper-left) aimed along the clockwise
+                    // tangent - up and to the right, into the gap at the top of the ring.
+                    path.moveTo(10.0f, 3.6f); path.lineTo(8.8f, 7.4f); path.lineTo(6.0f, 3.5f); path.close()
                     paint.style = Paint.Style.FILL
                     canvas.drawPath(path, paint)
                 }
@@ -185,6 +193,15 @@ class GlyphDrawable(
         Glyph.draw(canvas, glyph, colour, sizePx.toFloat())
         canvas.restore()
     }
+
+    // The gear rides in a framework Button as a top compound drawable. A TextView places a compound drawable
+    // by its intrinsic size: the base Drawable reports its bounds (0x0 for a fresh one), so a compound
+    // drawable built from this class was given a 0x0 footprint pinned to the top of the content, and the
+    // gear - drawn centred in that 0x0 box - sat on the top edge, its top half clipped off the header.
+    // Naming the intrinsic size the size it is drawn at gives the compound drawable a real 24-unit square,
+    // so the Button's content is that square and Gravity.CENTER drops it onto the box's middle line.
+    override fun getIntrinsicWidth(): Int = sizePx
+    override fun getIntrinsicHeight(): Int = sizePx
 
     override fun setAlpha(alpha: Int) {}
     override fun setColorFilter(colorFilter: ColorFilter?) {}

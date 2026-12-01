@@ -81,9 +81,9 @@ class PlaybarTest {
                 PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF)),
             controls.map { it.contentDescription.toString() },
         )
-        // The play button is 20% larger than the transport buttons beside it, which are the desktop's
-        // sizes enlarged for a thumb.
-        assertEquals(66, bar.playButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
+        // The play button's field is drawn close around the play glyph - a 52 dp box hugging a 44 dp glyph -
+        // and the transport buttons beside it carry the desktop's sizes enlarged for a thumb.
+        assertEquals(52, bar.playButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
         assertEquals(45, bar.prevButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
         assertEquals(45, bar.nextButton.layoutParams.let { (it as LinearLayout.LayoutParams).height })
     }

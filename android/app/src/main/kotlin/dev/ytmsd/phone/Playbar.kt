@@ -151,15 +151,20 @@ class Playbar(context: Context) : LinearLayout(context) {
         // the play button 6 dp up off the strip under it, is gone: the play button is centred on the row and
         // reads level with the progress strip, which is where the eye puts it.
         prevButton = glyph(Glyph.PREVIOUS, "Previous track", 45, 25, 7) { onPrevious?.invoke() }
-        playButton = glyph(Glyph.PLAY, "Play / Pause", 66, 44, 12) { onPlayPause?.invoke() }
+        // The play button's field is drawn close around the play glyph - an outline nearer the icon's own
+        // size than the wide 66 dp box - so the field's bottom sits close under the glyph and the button
+        // reads lower in the row.
+        playButton = glyph(Glyph.PLAY, "Play / Pause", 66, 44, 12, outline = 52) { onPlayPause?.invoke() }
         nextButton = glyph(Glyph.NEXT, "Next track", 45, 25, 7) { onNext?.invoke() }
         shuffleButton = glyph(Glyph.SHUFFLE, "Shuffle Playback (Toggle)", 36, 20, 6) { onShuffle?.invoke() }
-        // `#stopAfterBtn` is 24 px, 20 px of ink and 6 px of padding under it: the square sits low in its own
-        // line box, and that padding keeps it from looking parked at the bottom of the box that draws it.
+        // The square is the desktop's 24 px control, 20 px of ink. The field is taken 4 dp smaller than the
+        // 44 dp touch box it sat in, and the glyph is centred in that box with no bottom offset, so the
+        // square reads in the middle of its outline and not parked at the bottom.
         stopAfterButton = glyph(
             Glyph.SQUARE,
             PlaybackWords.stopAfterTooltips.getValue(StopAfter.OFF),
-            24, 20, 6, dp(6),
+            24, 20, 6,
+            outline = 40,
             // `#stopAfterBtn {{ color: {secondary_fg}; }}` - the square rests grey, not white, because it is a
             // mode and not a command.
             atRest = DesktopPalette.SECONDARY,
@@ -170,6 +175,13 @@ class Playbar(context: Context) : LinearLayout(context) {
         // right as the queue's two states flanking the three transport buttons. The play button is 20%
         // larger than its neighbours, and carries the desktop's three shapes: play, pause, and the
         // circular replay arrow (U+E72C) when the file ran to its end.
+        // The transport is spread 2 dp wider between each button - play to next, next to stop-after, and
+        // so on - while keeping the play button centred: every button right of the volume/shuffle pair
+        // gains the same 2 dp on its left edge, so the left and right of the play button grow equally and
+        // the fixed 44 dp block on the right keeps it dead-centre.
+        for (button in listOf(prevButton, playButton, nextButton, stopAfterButton)) {
+            (button.layoutParams as LinearLayout.LayoutParams).marginStart = dp(2)
+        }
         row.addView(shuffleButton)
         row.addView(prevButton)
         row.addView(playButton)
@@ -206,7 +218,7 @@ class Playbar(context: Context) : LinearLayout(context) {
         val controlsAndReadout = FrameLayout(context)
         controlsAndReadout.addView(row, FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM,
-        ))
+        ).apply { bottomMargin = -dp(4) })
 
         // The time sits at the right end of the same band as the controls, on the same bottom edge, so the
         // play button and the duration numbers share one line.
@@ -219,7 +231,7 @@ class Playbar(context: Context) : LinearLayout(context) {
         }
         controlsAndReadout.addView(timeLabel, FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END,
-        ))
+        ).apply { bottomMargin = -dp(2) })
         addView(controlsAndReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // The strip is the line under the controls and the readout: the desktop's `ClickableSlider`, 20 px,
@@ -247,13 +259,17 @@ class Playbar(context: Context) : LinearLayout(context) {
         radius: Int,
         bottomPadding: Int = 0,
         topOffset: Int = 0,
+        outline: Int = 0,
         atRest: Int = DesktopPalette.FOREGROUND,
         action: () -> Unit,
     ): GlyphButton = GlyphButton(context, shape, tooltip, dp(ink), dp(radius), bottomPadding).apply {
         atRestColour = atRest
         setOnClickListener { action() }
-        val touchSize = maxOf(box, MIN_TOUCH_DP)
-        layoutParams = LayoutParams(dp(touchSize), dp(touchSize)).apply { topMargin = topOffset }
+        // The outline is the field the button draws, which fills the view's own bounds. `outline` names that
+        // box directly when a control wants one closer to its glyph than the 44 dp touch floor; left at 0 it
+        // is the larger of the box and the touch floor, as the transport has always been.
+        val sizeDp = if (outline > 0) outline else maxOf(box, MIN_TOUCH_DP)
+        layoutParams = LayoutParams(dp(sizeDp), dp(sizeDp)).apply { topMargin = topOffset }
     }
 
     /** The play button's shape and tooltip - the desktop's rule for the same button. */
@@ -300,26 +316,36 @@ class Playbar(context: Context) : LinearLayout(context) {
      * The volume, opened.
      *
      * The row carries the number; the dial it names opens when the number is pressed - the desktop's 0-150
-     * axis at the size a thumb works at, in a popup with the percent written above it. The bar's number
+     * axis at the size a thumb works at, in a popup with the percent written beside it. The bar's number
      * paints with the slider and the slider paints with the bar's number, and a volume the phone's own keys
      * moved arrives in an open popup the same way, because [showVolume] paints this very widget.
      */
     fun openVolumeMenu() {
+        // The percent reads horizontally, centred under the bar - the desktop writes the number beside its
+        // slider; stacked at the phone's bottom edge it reads as a vertical strip, so it is kept on one line.
         val caption = TextView(context).apply {
             text = "$volumePercentValue%"
             textSize = 18f
+            maxLines = 1
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(12))
             contentDescription = "Volume"
         }
         volumePopupCaption = caption
+        // A horizontal slider, the way the desktop's volume slider reads: a long groove the thumb drags
+        // along, and the number to its right. The [BarSlider] draws its groove along its layout width and
+        // measures its own height to the handle (28 dp), so a 220 dp-wide slot gives a 220 dp bar 28 dp
+        // tall - a real slider, short and wide. The 44-long stub in a 255-tall box it was in read as a
+        // tall, narrow, near-empty slab, which is what this replaces.
         val body = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(10))
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        body.addView(caption, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         (volumeDial.parent as? ViewGroup)?.removeView(volumeDial)
-        body.addView(volumeDial, LayoutParams(dp(200), dp(56)))
+        body.addView(volumeDial, LinearLayout.LayoutParams(dp(220), LinearLayout.LayoutParams.WRAP_CONTENT))
+        body.addView(caption, LinearLayout.LayoutParams(
+            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+        ).apply { leftMargin = dp(14) })
         val popup = PopupWindow(
             body,
             LayoutParams.WRAP_CONTENT,

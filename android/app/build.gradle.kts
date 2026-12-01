@@ -18,6 +18,37 @@ val buildRoot = File(System.getenv("LOCALAPPDATA")
     .resolve("yt-msd-build/app")
 layout.buildDirectory.set(buildRoot)
 
+// --- DEVELOPMENT BUILD NUMBER ---
+// The version is 3.5.<build>, where <build> is a zero-padded counter that rises by exactly 1 on every
+// build. The counter lives outside OneDrive (beside the redirected build output, in `yt-msd-build/`, the
+// parent of `app/`) so the build can read and rewrite it without OneDrive locking it. The configuration
+// phase only reads it - configuration runs several times per invocation, so a write here would jump the
+// number by more than 1. The single write is the `bumpBuildNumber` task below, registered to run once at
+// the end of the build. The name a person reads on the Settings page is this name.
+val buildNumberFile = buildRoot.parentFile.resolve("build_number.txt")
+val buildNumber = if (buildNumberFile.exists()) {
+    (buildNumberFile.readText().trim().toIntOrNull() ?: 1)
+} else {
+    1
+}
+val devVersionName = "3.5.%03d".format(buildNumber)
+
+// The one place the counter is advanced. It is a task (which runs once, in the execution phase, not the
+// multi-run configuration phase) and is wired to run after the debug APK is assembled, so every build of
+// the debug APK leaves the file one past the number that build baked in.
+tasks.register("bumpBuildNumber") {
+    notCompatibleWithConfigurationCache("advances the build counter; must run every build")
+    doLast {
+        buildNumberFile.parentFile.mkdirs()
+        buildNumberFile.writeText((buildNumber + 1).toString())
+    }
+}
+// The Android plugin creates `assembleDebug` late, after this script is evaluated, so the wiring is
+// done in afterEvaluate, by which time the task exists. The bump runs after each debug assembly.
+afterEvaluate {
+    tasks.named("assembleDebug") { finalizedBy("bumpBuildNumber") }
+}
+
 // The acceptance contract is the recording the desktop suite already keeps. Its path is a property so a
 // machine that keeps the suite elsewhere can point at it without editing a build file.
 val phoneSessionFixture: String =
@@ -39,8 +70,17 @@ android {
         // layer uses exist on a phone, so no compatibility shim is needed between the two copies of it.
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = devVersionName
+        // The header shows the version a person is reading, so the build's `3.5.<build>` name is handed
+        // to the code as a field; BuildConfig is generated for the app (see buildFeatures below).
+        buildConfigField("String", "DEV_VERSION", "\"$devVersionName\"")
+    }
+
+    // AGP 8 stopped generating BuildConfig by default. The header needs the version string the build
+    // computed, so the generated file is switched on here.
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
