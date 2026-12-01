@@ -69,6 +69,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
@@ -1751,7 +1752,7 @@ class MainActivity : ComponentActivity() {
 
     /** Hand the player a stream a search row asked for. The signed URL is never put on a status line. */
     private fun playYouTubeStream(request: StreamPlay) {
-        player.playStream(request.url, request.headers)
+        player.playStream(request.url, request.headers, request.type)
         playerLine.text = request.title
     }
 
@@ -1837,12 +1838,17 @@ class PhonePlayer(
      * any cookie it carried - the way the desktop hands VLC its `:http-user-agent`. Nothing about the URL
      * is written to the log; a signed URL is a short-lived token, not a name.
      */
-    fun playStream(url: String, headers: Map<String, String>) {
+    fun playStream(url: String, headers: Map<String, String>, type: String = "progressive") {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(headers["User-Agent"] ?: "com.google.android.youtube")
             .setDefaultRequestProperties(headers)
-        val mediaSource = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(appContext, http))
-            .createMediaSource(MediaItem.fromUri(url))
+        val dataSource = DefaultDataSource.Factory(appContext, http)
+        // A direct signed url plays as a progressive stream; a DASH manifest (what a plain web client is
+        // given, since the signed direct urls need a PO token) plays through Media3's own DASH source.
+        val mediaSource = when (type.lowercase()) {
+            "dash" -> DashMediaSource.Factory(dataSource).createMediaSource(MediaItem.fromUri(url))
+            else -> ProgressiveMediaSource.Factory(dataSource).createMediaSource(MediaItem.fromUri(url))
+        }
         exo.setMediaSource(mediaSource)
         exo.prepare()
         exo.playWhenReady = true

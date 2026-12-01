@@ -1,64 +1,33 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.phone).
 //
-// The phone's YouTube search, checked with no network: the real `assets/extractor.js` run by QuickJS against
-// a bridge that names a recorded YouTube answer. This is the same seam every other check in this app uses -
-// a check names a scripted host and a fixed clock; a search check names a bridge and a canned answer. The
-// whole search-and-resolve pipeline, the script and the parsing included, runs offline and deterministically.
+// The parse layer of the phone's YouTube engine, checked with no network and no device.
+//
+// The engine is yt-dlp under Chaquopy, whose interpreter runs only on a device - so the offline seam a
+// check can use is the parsing Kotlin does on the JSON `search` / `resolve` return: recorded answers in,
+// [YouTubeHit]s and a [StreamInfo] out. The device side is proven by running the app; this file proves the
+// Kotlin half of the pipeline is shaped right.
 package dev.ytmsd.phone
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
-
-/** The bridge a check names: it answers from recorded bytes and reaches nothing. */
-private class CannedBridge(
-    private val searchAnswer: String,
-    private val playerAnswer: String,
-) : HttpBridge {
-    var lastSearchBody: String = ""
-    override fun post(url: String, method: String, headersJson: String, body: String): String =
-        when {
-            url.contains("/search") -> { lastSearchBody = body; searchAnswer }
-            url.contains("/player") -> playerAnswer
-            else -> throw java.io.IOException("The bridge was asked for " + url)
-        }
-}
 
 class YouTubeSearchTest {
 
-    private fun extractor(bridge: HttpBridge): YouTubeExtractor =
-        quickJsExtractor(File(readExtractorPath()).readText(), bridge)
-
-    private fun readExtractorPath(): String {
-        val candidates = listOf(
-            "src/main/assets/extractor.js",
-            "../app/src/main/assets/extractor.js",
-            "app/src/main/assets/extractor.js",
-        )
-        return candidates.firstOrNull { File(it).isFile }
-            ?: error("The check cannot find assets/extractor.js from " + File(".").absolutePath)
-    }
-
-    private val searchAnswer =
-        """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
-          {"itemSectionRenderer":{"contents":[
-            {"videoRenderer":{"videoId":"abc123","title":{"runs":[{"text":"First Result"}]},
-             "ownerText":{"runs":[{"text":"Channel A"}]},"lengthText":{"simpleText":"3:21"}}},
-            {"videoRenderer":{"videoId":"def456","title":{"runs":[{"text":"Second Result"}]},
-             "ownerText":{"runs":[{"text":"Channel B"}]},"lengthText":{"simpleText":"10:05"}}}
-          ]}}]}}}}}"""
-
     @Test
-    fun `the extractor turns a search answer into rows the phone can show`() {
-        val hits = extractor(CannedBridge(searchAnswer, "{}")).search("anything")
-        assertEquals("the answer had two videos and the search did not find two", 2, hits.size)
+    fun `the parse layer turns a search answer into rows the phone can show`() {
+        val answer = """[
+          {"id":"abc123","title":"First Result","channel":"Channel A","duration":201},
+          {"id":"def456","title":"Second Result","channel":"Channel B","duration":605}
+        ]"""
+        val hits = parseHits(answer)
+        assertEquals("the answer had two videos and the parse did not find two", 2, hits.size)
         assertEquals("the first row names the wrong video", "abc123", hits[0].id)
         assertEquals("the first row's title is wrong", "First Result", hits[0].title)
         assertEquals("the first row's channel is wrong", "Channel A", hits[0].channel)
-        assertEquals("3:21 did not read as 201 seconds", 201, hits[0].durationSeconds)
-        assertEquals("10:05 did not read as 605 seconds", 605, hits[1].durationSeconds)
+        assertEquals("201 did not read as 201 seconds", 201, hits[0].durationSeconds)
+        assertEquals("605 did not read as 605 seconds", 605, hits[1].durationSeconds)
         assertTrue("a row's label does not carry its title: " + hits[0].label(),
             hits[0].label().contains("First Result"))
         assertTrue("a row's label does not carry its length: " + hits[0].label(),
@@ -66,35 +35,36 @@ class YouTubeSearchTest {
     }
 
     @Test
-    fun `the extractor sends the query and the Android client it is told to send`() {
-        val bridge = CannedBridge(searchAnswer, "{}")
-        extractor(bridge).search("neon light")
-        assertTrue("the search body did not carry the query: " + bridge.lastSearchBody,
-            bridge.lastSearchBody.contains("neon light"))
-        assertTrue("the search body did not name the Android client: " + bridge.lastSearchBody,
-            bridge.lastSearchBody.contains("ANDROID"))
-    }
-
-    @Test
-    fun `the extractor picks the richest audio out of a player answer, with its header`() {
-        val player =
-            """{"streamingData":{"adaptiveFormats":[
-              {"url":"https://example/stream-96","mimeType":"audio/mp4","bitrate":96000},
-              {"url":"https://example/stream-128","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000},
-              {"url":"https://example/video","mimeType":"video/mp4","bitrate":4000000}
-            ]}}"""
-        val stream = extractor(CannedBridge("[]", player)).resolve("abc123")
-        assertTrue("the resolve found no stream", stream != null)
-        assertEquals("the resolve took the wrong audio", "https://example/stream-128", stream!!.url)
+    fun `a direct audio answer parses to a progressive stream with its header`() {
+        val answer = """{"url":"https://example/stream-128","type":"progressive",
+          "headers":{"User-Agent":"com.google.ios.youtube"}}"""
+        val stream = parseStream(answer)
+        assertTrue("the parse found no stream", stream != null)
+        assertEquals("the parse took the wrong audio", "https://example/stream-128", stream!!.url)
+        assertEquals("a direct audio url must play as progressive, not dash", "progressive", stream.type)
         assertTrue("the stream carries no User-Agent to send with it: " + stream.headers,
             stream.headers.containsKey("User-Agent"))
     }
 
     @Test
-    fun `an empty query searches nothing, and a player with no audio resolves nothing`() {
-        assertTrue("an empty query asked YouTube",
-            extractor(CannedBridge(searchAnswer, "{}")).search("   ").isEmpty())
-        assertTrue("a player with no audio resolved a stream",
-            extractor(CannedBridge("[]", """{"streamingData":{}}""")).resolve("abc123") == null)
+    fun `a manifest-only answer parses to a dash stream`() {
+        val answer = """{"url":"https://manifest.googlevideo.com/api/manifest/dash/nid/x",
+          "type":"dash","headers":{"User-Agent":"Mozilla/5.0"}}"""
+        val stream = parseStream(answer)
+        assertTrue("the manifest-only answer parsed to nothing", stream != null)
+        assertEquals("a manifest stream must play as dash", "dash", stream!!.type)
+        assertEquals("the manifest stream url is wrong",
+            "https://manifest.googlevideo.com/api/manifest/dash/nid/x", stream.url)
+    }
+
+    @Test
+    fun `an empty answer parses to no stream, and a headerless one keeps the url`() {
+        assertTrue("an empty answer parsed to a stream", parseStream("{}") == null)
+        assertTrue("a blank answer parsed to a stream", parseStream("") == null)
+        val headerless = parseStream("""{"url":"https://example/a","type":"progressive"}""")
+        assertTrue("the parse dropped a url with no headers", headerless != null)
+        assertTrue("the parse invented headers it was not given: " + headerless!!.headers,
+            headerless.headers.isEmpty())
+        assertTrue("an empty search answer parsed to rows", parseHits("[]").isEmpty())
     }
 }

@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.chaquopy)
 }
 
 // --- BUILD PERFORMANCE: redirect build output outside OneDrive ---
@@ -72,6 +73,11 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = devVersionName
+        // Chaquopy's CPython is a native component: name the ABIs to bundle. arm64-v8a for phones, x86_64
+        // for the current emulator. (armeabi-v7a / x86 only carry Python 3.11-and-older; 3.8 runs on all.)
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
         // The header shows the version a person is reading, so the build's `3.5.<build>` name is handed
         // to the code as a field; BuildConfig is generated for the app (see buildFeatures below).
         buildConfigField("String", "DEV_VERSION", "\"$devVersionName\"")
@@ -133,6 +139,19 @@ kotlin {
     }
 }
 
+// The YouTube engine is yt-dlp, run by CPython embedded by Chaquopy. The host interpreter is pinned to the
+// 3.12 Chaquopy supports (3.15 on PATH is too new). `pip install yt-dlp` pulls yt-dlp and its wheels
+// (pure-Python plus Chaquopy's Android wheels for brotli/pycryptodomex/websockets) into the APK per ABI.
+chaquopy {
+    defaultConfig {
+        buildPython("C:/Users/mason/AppData/Local/Programs/Python/Python312/python.exe")
+        version = "3.12"
+        pip {
+            install("yt-dlp")
+        }
+    }
+}
+
 dependencies {
     implementation(project(":protocol"))
     implementation(libs.kotlinx.serialization.json)
@@ -147,32 +166,16 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.common)
     implementation(libs.media3.ui)
 
-    // The YouTube extractor engine: the volatile InnerTube request shape is a replaceable script
-    // (`assets/extractor.js`), run by this interpreter engine, so a key rotation is an `adb push`.
-    implementation(libs.quickjs)
-
     testImplementation(libs.junit)
-    // The extractor engine on the check's classpath: the whole search-and-resolve pipeline runs offline
-    // against a named bridge, the same seam a check names a scripted host and a fixed clock. Robolectric
-    // runs these checks on this desktop's JVM, so it needs the JVM flavor of quickjs-kt (desktop native),
-    // not the android AAR whose .so a host JVM cannot load.
-    testImplementation(libs.quickjs.jvm)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.core)
     // The recorded Python session, the scripted host and the fixture files, from `:protocol`.
     testImplementation(testFixtures(project(":protocol")))
-}
-
-// Robolectric runs the app's own checks on this desktop's JVM, so the unit-test classpath must carry the
-// JVM flavor of quickjs-kt (added above as `libs.quickjs.jvm`) and NOT the android AAR - whose per-ABI .so
-// a host JVM cannot load. Drop the android flavor from every unit-test classpath; the app build (the
-// non-unit classpaths) keeps it.
-configurations.configureEach {
-    if (name.contains("UnitTest")) exclude(group = "io.github.dokar3", module = "quickjs-kt-android")
 }
 
 description = "The yt-msd phone client: scan, pair, list, pull, play - on top of :protocol"

@@ -420,7 +420,7 @@ class SyncViewModel : ViewModel() {
                 setStatus("That result has no playable audio.", StatusKind.ERROR)
                 return@submit
             }
-            _streamRequest.value = StreamPlay(stream.url, hit.title, stream.headers)
+            _streamRequest.value = StreamPlay(stream.url, hit.title, stream.headers, stream.type)
         }
     }
 

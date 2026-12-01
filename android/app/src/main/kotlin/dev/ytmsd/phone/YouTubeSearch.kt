@@ -1,21 +1,19 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.phone).
 //
-// YouTube search on the phone, with no host and no yt-dlp.
+// YouTube search and playback on the phone, driven by yt-dlp.
 //
-// The thing that talks to YouTube here is not Kotlin, it is a script (`assets/extractor.js`) run by the
-// QuickJS engine. Kotlin is a generic engine and a network bridge; the *shape of a YouTube request* - the
-// endpoint, the client headers, the InnerTube key, the field paths a title and a stream URL are read out
-// of - lives in the script and nowhere else. That is the phone's answer to the desktop's "yt-dlp lives
-// outside the program, updated by winget": when YouTube rotates its internal API, the fix is a new
-// `extractor.js`, dropped in with `adb push`, not a new app version.
-//
-// Nothing here reaches the network on its own. Every request goes through [HttpBridge], and a check names
-// the bridge it wants - the way a check names a scripted host and a fixed clock - so the whole pipeline
-// runs offline against a recorded answer.
+// The thing that talks to YouTube is yt-dlp, run by the CPython Chaquopy embeds in the app. Kotlin is the
+// host: it starts the interpreter, calls the two functions in `python/engine.py` (`search`, `resolve`), and
+// reads the JSON they return back into [YouTubeHit]s and a [StreamInfo]. Every word about how a YouTube
+// request is shaped - the clients, the signature decoding, the field paths - lives in yt-dlp and the engine
+// script, not here. This mirrors the desktop, which drives the same yt-dlp; on the phone it is embedded
+// (Chaquopy), and updating it is an app rebuild, not a winget run.
 package dev.ytmsd.phone
 
 import android.content.Context
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -24,18 +22,6 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.BufferedReader
-import java.io.File
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.StandardCharsets
-import com.dokar.quickjs.QuickJs
-import com.dokar.quickjs.binding.define
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-
 
 /**
  * One row a YouTube search found.
@@ -54,7 +40,7 @@ data class YouTubeHit(
         val tail = buildString {
             if (channel.isNotEmpty()) append(channel)
             if (durationSeconds > 0) {
-                if (isNotEmpty()) append("  ·  ")
+                if (isNotEmpty()) append("  \u00b7  ")
                 append(DurationWords.of(durationSeconds))
             }
         }
@@ -62,195 +48,89 @@ data class YouTubeHit(
     }
 }
 
-/** The playable audio a resolve found, and the headers the phone must send with it. */
-data class StreamInfo(val url: String, val headers: Map<String, String>)
+/** The playable audio a resolve found, the headers the phone must send with it, and how to play it.
+ *  [type] is "progressive" for a direct signed url, or "dash" for a DASH manifest the player fetches. */
+data class StreamInfo(val url: String, val headers: Map<String, String>, val type: String = "progressive")
 
 /** A play order the view model publishes for the window to hand the player. */
-data class StreamPlay(val url: String, val title: String, val headers: Map<String, String>)
+data class StreamPlay(val url: String, val title: String, val headers: Map<String, String>, val type: String = "progressive")
 
-/**
- * The phone's only way to reach YouTube: one POST, one string back.
- *
- * The headers travel as a JSON string on purpose. The bridge is handed to the script engine as a single
- * Java object; a script that built a Java `Map` from a JS object would be a script at the mercy of the
- * engine's object conversion, and a plain string is exactly the same on a phone, in a check, and in a
- * check that names a canned answer.
- */
-interface HttpBridge {
-    fun post(url: String, method: String, headersJson: String, body: String): String
-}
+private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
-/** The bridge that talks: `HttpURLConnection`, over HTTPS, with the headers the script asks for. */
-class NetworkHttpBridge(
-    private val connectTimeoutMs: Int = 8_000,
-    private val readTimeoutMs: Int = 12_000,
-) : HttpBridge {
-
-    private val json = Json
-
-    override fun post(url: String, method: String, headersJson: String, body: String): String {
-        val headers = parseHeaders(headersJson)
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = if (method.isBlank()) "POST" else method
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            doInput = true
-            doOutput = body.isNotEmpty()
-            headers.forEach { (name, value) -> setRequestProperty(name, value) }
-        }
-        try {
-            if (body.isNotEmpty()) {
-                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body) }
-            }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            if (stream == null) throw java.io.IOException("YouTube answered ${conn.responseCode}")
-            return BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8))
-                .use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
+/** The search rows a `search` answer names. A check calls this on a recorded answer with no device. */
+fun parseHits(answer: String): List<YouTubeHit> =
+    lenientJson.parseToJsonElement(answer.ifBlank { "[]" }).jsonArray.mapNotNull { row ->
+        val obj = row as? JsonObject ?: return@mapNotNull null
+        val id = obj.string("id") ?: obj.string("videoId") ?: return@mapNotNull null
+        YouTubeHit(
+            id = id,
+            title = obj.string("title").orEmpty(),
+            channel = obj.string("channel").orEmpty(),
+            durationSeconds = obj.intAt("duration") ?: obj.intAt("lengthSeconds") ?: 0,
+        )
     }
 
-    private fun parseHeaders(headersJson: String): Map<String, String> {
-        if (headersJson.isBlank()) return emptyMap()
-        return try {
-            json.parseToJsonElement(headersJson).jsonObject
-                .mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }
-                .toMap()
-        } catch (_: Exception) {
-            emptyMap()
-        }
-    }
+/** The stream a `resolve` answer names, or nothing when it names no url. A check calls this directly. */
+fun parseStream(answer: String): StreamInfo? {
+    val obj = lenientJson.parseToJsonElement(answer.ifBlank { "{}" }).jsonObject
+    val url = obj.string("url") ?: return null
+    val type = obj.string("type") ?: "progressive"
+    val headers = (obj["headers"] as? JsonObject)
+        ?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }
+        ?.toMap()
+        ?: emptyMap()
+    return StreamInfo(url, headers, type)
 }
 
-/** A YouTube request the phone cannot make - the words a search line is written with, not a stack trace. */
-
 /**
- * The phone's YouTube search and resolve, driven by the extractor script.
+ * The phone's YouTube search and resolve, driven by yt-dlp through Chaquopy.
  *
- * The script defines two functions - `ytSearch(query)` and `ytResolve(videoId)` - each returning a JSON
- * string. This runs them with the injected [bridge] visible to the script as `bridge`, and reads the JSON
- * back into [YouTubeHit]s and a [StreamInfo]. Every word about how a YouTube request is shaped is in the
- * script; this class only asks for the two things the app needs and parses what comes back.
+ * The engine script (`python/engine.py`) defines `search(query)` and `resolve(videoId)`, each returning a
+ * JSON string; this starts the interpreter, calls them, and reads the JSON into [YouTubeHit]s and a
+ * [StreamInfo] with [parseHits] / [parseStream].
  */
-class YouTubeExtractor(private val quickJs: QuickJs) {
+class YouTubeExtractor(context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val engine by lazy {
+        PythonRuntime.ensure(context)
+        Python.getInstance().getModule("engine")
+    }
 
-    /** The search rows for [query], in the order YouTube answered them. */
+    /** The search rows for [query], in the order yt-dlp answered them. */
     fun search(query: String): List<YouTubeHit> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
-        val array = json.parseToJsonElement(call("ytSearch", trimmed)).jsonArray
-        return array.mapNotNull { row ->
-            val obj = row as? JsonObject ?: return@mapNotNull null
-            val id = obj.string("id") ?: obj.string("videoId") ?: return@mapNotNull null
-            YouTubeHit(
-                id = id,
-                title = obj.string("title").orEmpty(),
-                channel = obj.string("channel").orEmpty(),
-                durationSeconds = obj.string("duration")?.toIntOrNull()
-                    ?: obj.intAt("duration") ?: obj.intAt("lengthSeconds") ?: 0,
-            )
-        }
+        return parseHits(call("search", trimmed))
     }
 
     /** The playable audio for [videoId], or nothing when the answer names no stream. */
     fun resolve(videoId: String): StreamInfo? {
         val id = videoId.trim()
         if (id.isEmpty()) return null
-        val obj = json.parseToJsonElement(call("ytResolve", id)).jsonObject
-        val url = obj.string("url") ?: return null
-        val headers = (obj["headers"] as? JsonObject)
-            ?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }
-            ?.toMap()
-            ?: emptyMap()
-        return StreamInfo(url, headers)
+        return parseStream(call("resolve", id))
     }
 
-    private fun call(function: String, argument: String): String {
-        // The script's `ytSearch` / `ytResolve` take one string and return a JSON string. The argument is
-        // handed over as a JSON-encoded JS string literal, so a quote in a query cannot break out of it.
-        val jsArg = jsStringLiteral(argument)
-        return try {
-            runBlocking { quickJs.evaluate<String>("$function($jsArg)", ExtractorSource.SCRIPT_NAME) }
-                .ifEmpty { "[]" }
+    private fun call(function: String, argument: String): String =
+        try {
+            engine.callAttr(function, argument)?.toJava(String::class.java) ?: ""
         } catch (problem: Exception) {
-            throw YouTubeUnavailable(scriptReason(problem))
+            android.util.Log.e("ytmsd-chaquo", "engine call '$function' failed", problem)
+            throw YouTubeUnavailable(engineReason(problem))
         }
-    }
 
-    private fun scriptReason(problem: Exception): String {
+    private fun engineReason(problem: Exception): String {
         val message = problem.message.orEmpty()
         return if (message.contains("reach YouTube", ignoreCase = true))
             "The phone could not reach YouTube."
         else
-            "The YouTube answer did not read as expected (extractor ${ExtractorSource.BUNDLED_VERSION})."
-    }
-
-    private fun JsonObject.string(key: String): String? =
-        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
-
-    private fun JsonObject.intAt(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
-
-    /** [value] as a JavaScript string literal, so a quote or newline in a query cannot break out. */
-    private fun jsStringLiteral(value: String): String = buildString {
-        append('"')
-        for (ch in value) when (ch) {
-            '"' -> append("\\\"")
-            '\\' -> append("\\\\")
-            '\n' -> append("\\n")
-            '\r' -> append("\\r")
-            '\t' -> append("\\t")
-            else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
-        }
-        append('"')
+            "The YouTube answer did not read as expected."
     }
 }
 
-/**
- * Where the extractor script and its version come from.
- *
- * A file in the app's own external folder wins over the bundled one, so `adb push` of a new
- * `extractor.js` (and its `extractor.version`) updates the phone's YouTube logic with no new app - the
- * desktop's winget model, on a phone. When that file is absent the app runs the copy it shipped.
- */
-object ExtractorSource {
+private fun JsonObject.string(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
 
-    const val SCRIPT_NAME = "extractor.js"
-    const val VERSION_NAME = "extractor.version"
-    const val BUNDLED_VERSION = "2026.11.30"
-
-    /** The folder a person pushes a new extractor to. */
-    fun externalDir(context: Context): File =
-        File(context.getExternalFilesDir(null) ?: context.filesDir, "youtube").apply { mkdirs() }
-
-    private fun externalFile(context: Context, name: String): File = File(externalDir(context), name)
-
-    /** The script to run: the pushed one when it is there, the bundled one otherwise. */
-    fun loadScript(context: Context): String {
-        val external = externalFile(context, SCRIPT_NAME)
-        if (external.isFile) return external.readText()
-        return context.assets.open(SCRIPT_NAME).use { stream ->
-            BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }
-        }
-    }
-
-    /** The version the phone is running: the pushed stamp when it is there, the bundled one otherwise. */
-    fun loadVersion(context: Context): String {
-        val external = externalFile(context, VERSION_NAME)
-        val text = when {
-            external.isFile -> external.readText()
-            else -> try {
-                context.assets.open(VERSION_NAME)
-                    .use { BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).readText() }
-            } catch (_: Exception) {
-                BUNDLED_VERSION
-            }
-        }
-        return text.trim().ifEmpty { BUNDLED_VERSION }
-    }
-}
+private fun JsonObject.intAt(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
 
 /** The minute:second words a search row shows for a length in seconds. */
 object DurationWords {
@@ -260,37 +140,32 @@ object DurationWords {
     }
 }
 
-/** Build the phone's extractor engine from the script in [context], on a fresh QuickJS runtime. */
-fun newExtractor(context: Context, bridge: HttpBridge = NetworkHttpBridge()): YouTubeExtractor =
-    quickJsExtractor(ExtractorSource.loadScript(context), bridge)
-
 /**
- * Run [script] on a fresh QuickJS runtime and hand back the extractor. QuickJS is a pure interpreter - it
- * never defines a Java class, so it runs on a phone where Rhino's bytecode codegen (`ClassLoader.defineClass`,
- * "can't load this type of class file") is forbidden. The bridge is attached as the global `bridge` the
- * script calls, and the script's top-level code defines `ytSearch` / `ytResolve`. A check uses this
- * directly with a bridge that names a recorded YouTube answer.
+ * The one CPython Chaquopy starts per process.
+ *
+ * [ensure] is idempotent: the interpreter is started once, on the application context, and every
+ * [YouTubeExtractor] shares it. Chaquopy calls are thread-safe, so the worker the view model runs the
+ * search and resolve on is the right place for them.
  */
-fun quickJsExtractor(script: String, bridge: HttpBridge): YouTubeExtractor {
-    val quickJs = QuickJs.create(Dispatchers.IO)
-    try {
-        // The one tool the script gets: `bridge.post(url, method, headersJson, body)` -> a string.
-        quickJs.define("bridge") {
-            function("post") { args: Array<Any?> ->
-                bridge.post(
-                    args[0] as String,
-                    args[1] as String,
-                    args[2] as String,
-                    args[3] as String,
-                )
-            }
+private object PythonRuntime {
+    @Volatile private var started = false
+
+    /**
+     * The one CPython per process, started Chaquopy's Android way: `Python.start(AndroidPlatform(app))`.
+     * Chaquopy's androidx.startup initializer is not relied on here - starting on the search worker keeps
+     * the interpreter's start cost off the main thread, and it is idempotent, guarded by [started].
+     */
+    fun ensure(context: Context) {
+        if (started) return
+        synchronized(this) {
+            if (started) return
+            Python.start(AndroidPlatform(context.applicationContext))
+            started = true
         }
-        runBlocking { quickJs.evaluate<Unit>(script, ExtractorSource.SCRIPT_NAME) }
-    } catch (problem: Exception) {
-        quickJs.close()
-        throw problem
     }
-    return YouTubeExtractor(quickJs)
 }
+
+/** Build the phone's YouTube engine from [context]: the yt-dlp Chaquopy embeds. */
+fun newExtractor(context: Context): YouTubeExtractor = YouTubeExtractor(context)
 
 class YouTubeUnavailable(message: String) : Exception(message)
