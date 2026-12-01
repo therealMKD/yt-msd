@@ -80,16 +80,16 @@ class PlayerTabsTest {
     }
 
     @Test
-    fun `the search tab says what it is, in the plan's own milestones`() {
+    fun `the search tab says what it is, now that the phone searches YouTube itself`() {
         val words = SearchTab.rows.joinToString(" ")
-        assertTrue("the search tab does not say it is not this build: " + words,
-            words.contains("not this build"))
-        assertTrue("the search tab does not name the milestones the plan puts it in: " + words,
-            words.contains("M2") && words.contains("M3"))
-        assertTrue("the search tab does not say the yt-dlp is the PC's: " + words,
-            words.contains("yt-dlp") && words.contains("PC"))
-        assertTrue("the search tab does not send a person to the chain tabs: " + words,
-            words.contains("chain"))
+        assertTrue("the search tab does not say the phone asks YouTube itself: " + words,
+            words.contains("YouTube"))
+        assertTrue("the search tab does not say there is no PC and no yt-dlp: " + words,
+            words.contains("no PC") && words.contains("no yt-dlp"))
+        assertTrue("the search tab does not tell a person to press Search: " + words,
+            words.contains("Search"))
+        assertTrue("the search tab does not say the request shape is a push-able script: " + words,
+            words.contains("adb push"))
     }
 
     @Test

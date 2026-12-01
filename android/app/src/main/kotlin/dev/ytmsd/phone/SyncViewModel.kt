@@ -208,6 +208,28 @@ class SyncViewModel : ViewModel() {
     private val _searchRows = MutableStateFlow(SearchTab.rows)
     val searchRows: StateFlow<List<String>> = _searchRows.asStateFlow()
 
+    /** The hits behind the current [searchRows], so a row press names the video its row shows. */
+    private var searchHits: List<YouTubeHit> = emptyList()
+
+    /** A search a press ordered: the newest query wins, and the rows a stale answer paints are dropped. */
+    private val searchToken = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** A stream a search row asked to play, published for the window to hand the player. */
+    private val _streamRequest = MutableStateFlow<StreamPlay?>(null)
+    val streamRequest: StateFlow<StreamPlay?> = _streamRequest.asStateFlow()
+
+    /** The context the phone searches YouTube with. Held from [init] so the extractor can read its script. */
+    private var appContext: Context? = null
+
+    /** The extractor the phone searches YouTube with. Built on the worker the first time it is needed. */
+    private var extractor: YouTubeExtractor? = null
+
+    /**
+     * The extractor a check injects, so the whole search pipeline runs offline against a named bridge -
+     * the same seam a check names a scripted host and a fixed clock. Set it before [init].
+     */
+    internal var extractorForChecks: YouTubeExtractor? = null
+
     /** The host's list per chain, from the last time this phone read that chain's list. */
     private val _hostLists = MutableStateFlow<Map<String, List<HostFile>>>(emptyMap())
 
@@ -241,6 +263,7 @@ class SyncViewModel : ViewModel() {
      * about a phone with forty files on it would be a window lying about what it can do.
      */
     fun init(context: Context) {
+        appContext = context
         store = ChainStore(context)
         sync = PhoneSync(context) { message -> setStatus(message) }
         tagCache = TagCache(sourceOf = { tagSourceForChecks ?: mediaTagSource })
@@ -339,6 +362,77 @@ class SyncViewModel : ViewModel() {
     fun setQuery(text: String) {
         _query.value = text
         showTabRows()
+    }
+
+    /**
+     * Search YouTube from the phone - no host, no yt-dlp. The request shape is the extractor script; this
+     * queues the ask on the worker and paints the rows the newest query answered.
+     */
+    fun searchYouTube(query: String) {
+        val wanted = query.trim()
+        val token = searchToken.incrementAndGet()
+        if (wanted.isEmpty()) {
+            searchHits = emptyList()
+            _searchRows.value = SearchTab.prompt()
+            return
+        }
+        _searchRows.value = listOf("Searching YouTube ...")
+        setStatus("Searching YouTube for \"$wanted\" ...")
+        work.submit {
+            val hits = try {
+                ensureExtractor().search(wanted)
+            } catch (problem: Exception) {
+                val words = problem.message ?: "The phone could not reach YouTube."
+                if (token == searchToken.get()) {
+                    searchHits = emptyList()
+                    _searchRows.value = listOf(words)
+                    setStatus(words, StatusKind.ERROR)
+                }
+                return@submit
+            }
+            // A newer search has been ordered since this one ran; its rows are the rows on the screen.
+            if (token != searchToken.get()) return@submit
+            searchHits = hits
+            _searchRows.value = if (hits.isEmpty()) SearchTab.noResults() else hits.map { it.label() }
+            setStatus(
+                if (hits.isEmpty()) "No YouTube results for \"$wanted\"."
+                else "${hits.size} result(s) for \"$wanted\". Tap a row to play it.",
+                if (hits.isEmpty()) StatusKind.INFO else StatusKind.SUCCESS,
+            )
+        }
+    }
+
+    /**
+     * Play the [index]th search row. The stream is resolved on the worker and handed to the window as a
+     * [streamRequest]; the signed URL travels in that value and is never written on a status line or a log.
+     */
+    fun playSearchResult(index: Int) {
+        val hit = searchHits.getOrNull(index) ?: return
+        setStatus("Loading \"${hit.title}\" ...")
+        work.submit {
+            val stream = try {
+                ensureExtractor().resolve(hit.id)
+            } catch (problem: Exception) {
+                setStatus(problem.message ?: "The phone could not reach YouTube.", StatusKind.ERROR)
+                return@submit
+            }
+            if (stream == null) {
+                setStatus("That result has no playable audio.", StatusKind.ERROR)
+                return@submit
+            }
+            _streamRequest.value = StreamPlay(stream.url, hit.title, stream.headers)
+        }
+    }
+
+    /**
+     * The extractor, built on the worker the first time YouTube is asked for. A check's injected extractor
+     * wins over the phone's own, so the search pipeline is testable with a bridge that names a canned answer.
+     */
+    private fun ensureExtractor(): YouTubeExtractor {
+        extractorForChecks?.let { return it }
+        extractor?.let { return it }
+        val context = appContext ?: throw YouTubeUnavailable("The phone is not ready to search YouTube.")
+        return newExtractor(context).also { extractor = it }
     }
 
     /**

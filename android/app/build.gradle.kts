@@ -150,12 +150,29 @@ dependencies {
     implementation(libs.media3.common)
     implementation(libs.media3.ui)
 
+    // The YouTube extractor engine: the volatile InnerTube request shape is a replaceable script
+    // (`assets/extractor.js`), run by this interpreter engine, so a key rotation is an `adb push`.
+    implementation(libs.quickjs)
+
     testImplementation(libs.junit)
+    // The extractor engine on the check's classpath: the whole search-and-resolve pipeline runs offline
+    // against a named bridge, the same seam a check names a scripted host and a fixed clock. Robolectric
+    // runs these checks on this desktop's JVM, so it needs the JVM flavor of quickjs-kt (desktop native),
+    // not the android AAR whose .so a host JVM cannot load.
+    testImplementation(libs.quickjs.jvm)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.core)
     // The recorded Python session, the scripted host and the fixture files, from `:protocol`.
     testImplementation(testFixtures(project(":protocol")))
+}
+
+// Robolectric runs the app's own checks on this desktop's JVM, so the unit-test classpath must carry the
+// JVM flavor of quickjs-kt (added above as `libs.quickjs.jvm`) and NOT the android AAR - whose per-ABI .so
+// a host JVM cannot load. Drop the android flavor from every unit-test classpath; the app build (the
+// non-unit classpaths) keeps it.
+configurations.configureEach {
+    if (name.contains("UnitTest")) exclude(group = "io.github.dokar3", module = "quickjs-kt-android")
 }
 
 description = "The yt-msd phone client: scan, pair, list, pull, play - on top of :protocol"

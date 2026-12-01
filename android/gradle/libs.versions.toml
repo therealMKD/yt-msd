@@ -20,6 +20,15 @@ coroutines = "1.9.0"
 coreKtx = "1.13.1"
 lifecycle = "2.8.7"
 media3 = "1.5.1"
+# Rhino cannot run a script on Android: its public APIs (evaluateString/compileString) always compile a
+# script to a generated Java class and hand it to ClassLoader.defineClass, which ART forbids at runtime -
+# the "can't load this type of class file" a YouTube search hit. Verified across Rhino 1.7.15, 1.7.13 and
+# 1.7.7.2; no optimization level avoids it. So the engine is QuickJS (a pure interpreter that defines no
+# Java classes), via quickjs-kt: same product shape - the volatile InnerTube request shape lives in a
+# replaceable `assets/extractor.js`, and a key rotation is an `adb push`, not an app rebuild. quickjs-kt
+# is Kotlin Multiplatform: Gradle metadata hands the Android target the engine as a .so per ABI, and the
+# JVM target (with desktop native) to the Robolectric checks, from one coordinate.
+quickjs = "1.0.0-alpha13"
 # The activity/lifecycle pieces the window needs without Compose: `ComponentActivity` (a view-model store, a
 # lifecycle, a saved-state registry), `viewModels()` for the view model, and `lifecycleScope` for the flows.
 activity = "1.8.2"
@@ -43,6 +52,8 @@ androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtim
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 media3-common = { module = "androidx.media3:media3-common", version.ref = "media3" }
 media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
+quickjs = { module = "io.github.dokar3:quickjs-kt", version.ref = "quickjs" }
+quickjs-jvm = { module = "io.github.dokar3:quickjs-kt-jvm", version.ref = "quickjs" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

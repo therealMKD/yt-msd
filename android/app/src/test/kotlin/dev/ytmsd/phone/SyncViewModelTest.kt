@@ -828,10 +828,10 @@ class SyncViewModelTest {
                 scene.model.tracks.value.map { it.local },
                 scene.model.tracks.value.any { it.local == "kitchen-only.mp3" })
 
-            // The search tab is the plan's M2/M3 placeholder: words, and no files, and no chain to take from.
+            // The search tab is the phone's own YouTube search: words, and no files, and no chain to take from.
             scene.model.selectTab(PlayerTabs.SEARCH_KEY)
-            assertTrue("the search tab is not the plan's words: " + scene.model.searchRows.value,
-                scene.model.searchRows.value.joinToString(" ").contains("not this build"))
+            assertTrue("the search tab is not the phone's own search prompt: " + scene.model.searchRows.value,
+                scene.model.searchRows.value.joinToString(" ").contains("YouTube"))
             assertTrue("the search tab shows files it cannot name: " + scene.model.tracks.value,
                 scene.model.tracks.value.isEmpty())
             assertNull("the search tab names a chain to take from", scene.model.playingChainOrNull())

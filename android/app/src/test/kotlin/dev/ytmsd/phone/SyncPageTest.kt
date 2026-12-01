@@ -461,7 +461,7 @@ class SyncPageTest {
     }
 
     @Test
-    fun `the YouTube search tab is the plan's words, and no files and no press`() {
+    fun `the YouTube search tab shows the phone's own search, and no files and no chain`() {
         val activity = opened()
         settle()
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
@@ -471,8 +471,8 @@ class SyncPageTest {
         assertEquals(View.VISIBLE, activity.searchPane.visibility)
         assertEquals(View.GONE, activity.trackList.visibility)
         val words = activity.searchPane.tree().filterIsInstance<TextView>().joinToString(" ") { it.text.toString() }
-        assertTrue("the search tab does not say what it is for: " + words,
-            words.contains("YouTube search") && words.contains("M2") && words.contains("M3"))
+        assertTrue("the search tab does not say the phone asks YouTube itself: " + words,
+            words.contains("YouTube") && words.contains("no PC") && words.contains("no yt-dlp"))
         assertTrue("the search tab names a file it cannot name", activity.model.tracks.value.isEmpty())
 
         // And back to a chain, where the list is.

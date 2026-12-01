@@ -108,18 +108,26 @@ object PlayerTabs {
  * (`feature-android-client-2026-11-26.md`). A tab that shows a search box with nothing behind it is a
  * control that lies, so this tab says what is coming, in the plan's own words.
  */
+/**
+ * The words the search tab shows before a search, and when a search found nothing.
+ *
+ * The tab used to be the plan's M2/M3 placeholder - words and no feature. The feature is here now: the
+ * phone searches YouTube itself, through the extractor script, with no PC and no yt-dlp. These are the
+ * lines the tab shows before the first search and when a search answers empty; a real search replaces
+ * them with the rows it found.
+ */
 object SearchTab {
 
-    val rows: List<String> = listOf(
-        "YouTube search - the next feature, not this build.",
-        "M2  A link played through the PC: the phone asks this host to resolve a YouTube link with its " +
-            "yt-dlp, and plays what it answers with. The desktop already does this (Settings -> YouTube, " +
-            "and the Playlink box); the phone has no wire to the PC's yt-dlp yet.",
-        "M3  A search run on the PC's filters: the phone searches YouTube with the filters, history and " +
-            "tags the desktop already keeps, and plays what it picks out of the answers.",
-        "Until then the phone plays what its chains have: Take a file on a chain tab, and it plays here.",
-        "Nothing on this tab is a file, and no file is on this tab.",
+    val rows: List<String> get() = prompt()
+
+    /** What the tab says with nothing typed yet. */
+    fun prompt(): List<String> = listOf(
+        "Type a search in the box and press Search. The phone asks YouTube itself - no PC, no yt-dlp.",
+        "Tap a row to play it. The request shape lives in a script the phone updates with adb push.",
     )
+
+    /** What the tab says when a search answered empty. */
+    fun noResults(): List<String> = listOf("No YouTube results.")
 }
 
 /**

@@ -49,6 +49,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -65,6 +66,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
@@ -118,6 +122,11 @@ class MainActivity : ComponentActivity() {
      *  is not a chain. */
     internal lateinit var tabStrip: TabStrip
     internal lateinit var searchPane: LinearLayout
+
+    /** The YouTube tab's own search box and Search press, and the scrollable list of rows it fills. */
+    internal lateinit var ytSearchField: EditText
+    internal lateinit var ytSearchButton: Button
+    internal lateinit var ytResults: LinearLayout
 
     /** The tab row's magnifying glass, and the search field it opens under the tabs. */
     internal lateinit var searchButton: Button
@@ -478,15 +487,47 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        model.searchRows.value.forEach { line ->
-            searchPane.addView(
-                TextView(this).apply {
-                    text = line
-                    textSize = 15f
-                    setPadding(0, dp(6), 0, 0)
-                },
-            )
+        // The YouTube tab has its own search box: the tab closes the global field (see [showTab]), so the
+        // ask goes through a box on the tab. The phone asks YouTube on its own - the request shape is the
+        // extractor script, and this box is only the words to search for.
+        val ytRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ytSearchField = EditText(this).apply {
+            hint = "Search YouTube"
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                    model.searchYouTube(text.toString()); true
+                } else false
+            }
         }
+        ytSearchButton = Button(this).apply {
+            text = "Search"
+            setOnClickListener { model.searchYouTube(ytSearchField.text.toString()) }
+        }
+        ytRow.addView(
+            ytSearchField,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        ytRow.addView(
+            ytSearchButton,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+        )
+        searchPane.addView(
+            ytRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+        )
+        ytResults = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        searchPane.addView(
+            ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                addView(ytResults, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+                ))
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        renderYouTubeResults(model.searchRows.value)
         column.addView(searchPane, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT,
         ))
@@ -1555,6 +1596,12 @@ class MainActivity : ComponentActivity() {
                 // A tab pinned with a long press moves in the strip, and the strip repaints the pins.
                 launch { model.pinnedTabs.collectLatest { showTab(model.selectedTabKey.value) } }
                 launch { model.tracks.collectLatest { showTracks(it) } }
+                launch { model.searchRows.collectLatest { renderYouTubeResults(it) } }
+                launch {
+                    model.streamRequest.collectLatest { request ->
+                        if (request != null) playYouTubeStream(request)
+                    }
+                }
                 launch {
                     // Developer mode changes what the rows and the cards say without changing any value behind
                     // them, so no other flow moves when it is pressed: this watch repaints the two lists that
@@ -1680,6 +1727,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Paint the YouTube tab's rows: one clickable line per search answer, in the order YouTube gave them.
+     *
+     * A row is the words the view model built - the title, and the channel and length under it - and a
+     * press on a row plays the video behind that row. A YouTube row carries no file the phone has taken;
+     * pressing it is the press that asks the extractor for the stream and puts it on the player.
+     */
+    private fun renderYouTubeResults(rows: List<String>) {
+        ytResults.removeAllViews()
+        rows.forEachIndexed { index, line ->
+            ytResults.addView(
+                TextView(this).apply {
+                    text = line
+                    textSize = 15f
+                    setPadding(0, dp(8), 0, dp(8))
+                    isClickable = true
+                    setOnClickListener { model.playSearchResult(index) }
+                },
+            )
+        }
+    }
+
+    /** Hand the player a stream a search row asked for. The signed URL is never put on a status line. */
+    private fun playYouTubeStream(request: StreamPlay) {
+        player.playStream(request.url, request.headers)
+        playerLine.text = request.title
+    }
+
     /** The window's own back press, so a relaunch after a system kill opens where it opened. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -1706,6 +1781,9 @@ class PhonePlayer(
     context: Context,
     private val renderers: RenderersFactory = BoostedRenderersFactory(context),
 ) {
+
+    /** The context the player was built with, kept so a stream's data source can be built with it. */
+    private val appContext: Context = context
 
     /** The renderers this player plays with, which is what a check reads. */
     val renderersFactory: RenderersFactory get() = renderers
@@ -1747,6 +1825,25 @@ class PhonePlayer(
 
     fun play(file: File) {
         exo.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    /**
+     * Play a YouTube stream from a URL, sending the headers the extractor says must go with it.
+     *
+     * A YouTube stream answers a signed URL only to a matching client header, so the player is handed a
+     * media source built on an HTTP source carrying the extractor's headers - the phone's User-Agent and
+     * any cookie it carried - the way the desktop hands VLC its `:http-user-agent`. Nothing about the URL
+     * is written to the log; a signed URL is a short-lived token, not a name.
+     */
+    fun playStream(url: String, headers: Map<String, String>) {
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(headers["User-Agent"] ?: "com.google.android.youtube")
+            .setDefaultRequestProperties(headers)
+        val mediaSource = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(appContext, http))
+            .createMediaSource(MediaItem.fromUri(url))
+        exo.setMediaSource(mediaSource)
         exo.prepare()
         exo.playWhenReady = true
     }
