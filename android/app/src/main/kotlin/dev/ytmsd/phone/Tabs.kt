@@ -59,6 +59,29 @@ object PlayerTabs {
         return dragged + tabs.filterNot { it.key in placed }
     }
 
+    /**
+     * The player's tabs, ordered by how recently each chain's files were last played.
+     *
+     * The chain played most recently comes first; the chains never played come after, in the order the
+     * cards are in. The YouTube search tab is pinned at the second place - the first place belongs to the
+     * chain you just played, and a person looking for something not on a PC looks in the place after it.
+     *
+     * A tab pinned with a long press overrides recency: the pinned tabs come first, in the order they
+     * were pinned, and recency orders only the tabs left behind them.
+     */
+    fun orderByRecency(chains: List<PhoneChain>, pinned: List<String>): List<PlayerTab> {
+        val byKey = chains.associateBy { it.key }
+        val pinnedTabs = pinned.mapNotNull { byKey[it] }.map { tabFor(it) }
+        val pinnedSet = pinned.toSet()
+        val recency = chains.filterNot { it.key in pinnedSet }
+            .sortedWith(compareByDescending<PhoneChain> { it.lastPlayedAt })
+            .map { tabFor(it) }
+        val orderedChains = pinnedTabs + recency
+        val search = PlayerTab(SEARCH_KEY, SEARCH_LABEL, isSearch = true)
+        return if (orderedChains.isEmpty()) listOf(search)
+        else listOf(orderedChains[0], search) + orderedChains.drop(1)
+    }
+
     fun tabFor(chain: PhoneChain): PlayerTab = PlayerTab(chain.key, labelFor(chain))
 
     /** The tab's caption: the phone's own name for the chain, the host's name when the person never
@@ -97,4 +120,16 @@ object SearchTab {
         "Until then the phone plays what its chains have: Take a file on a chain tab, and it plays here.",
         "Nothing on this tab is a file, and no file is on this tab.",
     )
+}
+
+/**
+ * The rule the player page's search field filters a tab's rows by.
+ *
+ * Typing narrows the rows to the ones whose name contains what was typed, without regard to case and with
+ * no need to press enter - the match is a plain substring. An empty query keeps every row, so closing the
+ * search shows the whole tab again.
+ */
+object TrackFilter {
+    fun matches(label: String, query: String): Boolean =
+        query.isEmpty() || label.contains(query, ignoreCase = true)
 }

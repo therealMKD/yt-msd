@@ -293,7 +293,7 @@ class SyncViewModelTest {
             scene.model.take(track) { _, words, _ -> note = words }
 
             assertTrue("the first take sat on the window: " + scene.model.status.value,
-                await(millis = 90000) { scene.model.status.value != taking })
+                await(millis = 90000) { scene.model.status.value.text != taking })
             assertTrue("the first take did not say what a person can act on: " + note,
                 note.contains("Check that the PC is hosting", ignoreCase = true))
             assertTrue("the first take left a file behind: " + note, !File(folder, "two.mp3").exists())
@@ -303,7 +303,7 @@ class SyncViewModelTest {
             var again = ""
             scene.model.take(track) { _, words, _ -> again = words }
             assertTrue("the second take sat on the window saying Taking forever: " + scene.model.status.value,
-                await(millis = 90000) { scene.model.status.value != taking })
+                await(millis = 90000) { scene.model.status.value.text != taking })
             assertTrue("the second take did not name the lost connection: " + again,
                 again.contains("Check that the PC is hosting", ignoreCase = true))
         } finally {
@@ -333,7 +333,7 @@ class SyncViewModelTest {
                 note = words
             }
             assertTrue("the take sat on the window: " + scene.model.status.value,
-                await(millis = 90000) { scene.model.status.value != taking })
+                await(millis = 90000) { scene.model.status.value.text != taking })
             assertTrue("the take said nothing about the file: " + note, note.contains("one.mp3"))
             assertTrue("the take landed a file and said it did not: " + note,
                 arrived == File(folder, "one.mp3").isFile)
@@ -362,14 +362,14 @@ class SyncViewModelTest {
             // the status line and on the card.
             scene.model.autoSyncPass()
             assertTrue("a timed pass ran a paused chain: " + scene.model.status.value,
-                scene.model.status.value.startsWith("Skipped Front Room - Paused forever"))
+                scene.model.status.value.text.startsWith("Skipped Front Room - Paused forever"))
             assertTrue("the card does not say the chain is paused: " + scene.model.cardRows(paused),
                 scene.model.cardRows(paused).contains("Paused forever"))
 
             // A press is an order. Force Sync checks no gate at all, the desktop's card's press included.
             scene.model.forceSync(chain)
             assertTrue("Force Sync did not run through the pause: " + scene.model.status.value,
-                await(millis = 25000) { scene.model.status.value.contains("Syncing Front Room") })
+                await(millis = 25000) { scene.model.status.value.text.contains("Syncing Front Room") })
             assertTrue(await(millis = 25000) { scene.model.syncingKey.value == null })
             assertTrue("a press ended the pause",
                 scene.model.chains.value.first { it.key == chain.key }.isPausedAt(System.currentTimeMillis()))
@@ -393,10 +393,10 @@ class SyncViewModelTest {
             val bound = scene.model.chains.value.first { it.key == chain.key }
             assertEquals("Kitchen", bound.wifiSsid)
             assertTrue("a timed pass ran a chain bound to another network: " + scene.model.status.value,
-                run { scene.model.autoSyncPass(); scene.model.status.value.contains("Skipped Front Room - Wi-Fi: Kitchen") })
+                run { scene.model.autoSyncPass(); scene.model.status.value.text.contains("Skipped Front Room - Wi-Fi: Kitchen") })
             assertTrue("the skip did not say what a person can act on: " + scene.model.status.value,
-                scene.model.status.value.contains("cannot read this network's name") ||
-                    scene.model.status.value.contains("the phone is on"))
+                scene.model.status.value.text.contains("cannot read this network's name") ||
+                    scene.model.status.value.text.contains("the phone is on"))
             assertTrue("the card does not say the binding: " + scene.model.cardRows(bound),
                 scene.model.cardRows(bound).contains("Wi-Fi: Kitchen"))
 
@@ -405,7 +405,7 @@ class SyncViewModelTest {
             val free = scene.model.chains.value.first { it.key == chain.key }
             assertEquals("", free.wifiSsid)
             assertTrue("clearing the binding was not said: " + scene.model.status.value,
-                scene.model.status.value.contains("syncs on any network", ignoreCase = true))
+                scene.model.status.value.text.contains("syncs on any network", ignoreCase = true))
         } finally {
             scene.close()
         }
@@ -418,13 +418,13 @@ class SyncViewModelTest {
             scene.model.setInterval(15)
             assertEquals(15, scene.model.intervalMinutes.value)
             assertTrue("the interval was not announced: " + scene.model.status.value,
-                scene.model.status.value.contains("Auto sync is on - every 15 minute(s)"))
+                scene.model.status.value.text.contains("Auto sync is on - every 15 minute(s)"))
 
             // Zero is the setting the desktop's spin box does not have and a phone needs.
             scene.model.setInterval(0)
             assertEquals(0, scene.model.intervalMinutes.value)
             assertTrue("zero is not only when pressed: " + scene.model.status.value,
-                scene.model.status.value.contains("Auto sync is off - only when pressed"))
+                scene.model.status.value.text.contains("Auto sync is off - only when pressed"))
 
             // The number is written down before it is announced, so the next start of the same phone starts
             // on the interval the person set - the desktop reads `auto_sync_interval_mins` the same way.
@@ -460,7 +460,7 @@ class SyncViewModelTest {
             scene.model.setInterval(0)
             val chain = scene.connect()
             assertTrue("the sync line named the machine it asked: " + scene.model.status.value,
-                !scene.model.status.value.contains("127.0.0.1"))
+                !scene.model.status.value.text.contains("127.0.0.1"))
             assertTrue("the card carried the host's protocol with developer mode off: " +
                 scene.model.cardRows(chain), scene.model.cardRows(chain).none { it == chain.protocolWords() })
 
@@ -469,16 +469,16 @@ class SyncViewModelTest {
             // following a sync on a phone screen has no use for.
             scene.model.setDeveloperMode(true)
             assertEquals("developer mode on did not say what it moved to",
-                "Developer mode On.", scene.model.status.value)
+                "Developer mode On.", scene.model.status.value.text)
             scene.model.setDeveloperMode(false)
             assertEquals("developer mode off did not say what it moved to",
-                "Developer mode Off.", scene.model.status.value)
+                "Developer mode Off.", scene.model.status.value.text)
             scene.model.setDeveloperMode(true)
             assertTrue("the card did not gain the host's protocol line: " + scene.model.cardRows(chain),
                 scene.model.cardRows(chain).last() == chain.protocolWords())
             scene.model.forceSync(chain)
             assertTrue("the sync line did not gain the address: " + scene.model.status.value,
-                await { scene.model.status.value.contains("(127.0.0.1:" + scene.host.port + ")") })
+                await { scene.model.status.value.text.contains("(127.0.0.1:" + scene.host.port + ")") })
 
             // Written down before it is announced, for the interval's reason: the setting is this phone's, so
             // the next start of the same phone comes back in developer mode and its cards are painted from it.
@@ -590,7 +590,7 @@ class SyncViewModelTest {
                 scene.model.chains.value.isEmpty())
             assertTrue("crossing a chain off took its files with it", folder.listFiles().size == 2)
             assertTrue("the phone did not say the files stay: " + scene.model.status.value,
-                scene.model.status.value.contains("files stay on the phone"))
+                scene.model.status.value.text.contains("files stay on the phone"))
             assertTrue("the player kept a list for a chain that is gone", scene.model.tracks.value.isEmpty())
             assertTrue("the player is still showing a chain that is gone", scene.model.playingChainOrNull() == null)
         } finally {
@@ -615,7 +615,7 @@ class SyncViewModelTest {
             assertTrue("a row named a file the phone is not holding: " + rows,
                 rows.all { File(folder, it).isFile })
             assertTrue("the shape was not said: " + scene.model.status.value,
-                scene.model.status.value.contains("128k copies"))
+                scene.model.status.value.text.contains("128k copies"))
             // The shape is a fact of the record and of the bytes, never of the name: the chain asks for 128k
             // and its folder is still the full copies, which is exactly what the next sync reads as work to
             // do. No sync has run since the press, so nothing small has arrived.
@@ -790,7 +790,7 @@ class SyncViewModelTest {
             scene.model.addChain("Kitchen", "127.0.0.1", "5678", scene.host.port)
             assertTrue("the second chain did not get its own tab: " + scene.model.tabs.value.map { it.label },
                 await { scene.model.tabs.value.map { it.label } ==
-                    listOf("Kitchen", "Front Room", "YouTube search") })
+                    listOf("Kitchen", "YouTube search", "Front Room") })
 
             scene.model.deleteChain(front)
             assertEquals("a chain crossed off left its tab on the strip: " +
@@ -959,8 +959,8 @@ class SyncViewModelTest {
 
             assertTrue("Cancel left a chain marked as syncing: " + scene.model.status.value,
                 await(5_000) { scene.model.syncingKey.value == null })
-            assertTrue("the status line does not say what the press did: " + scene.model.status.value,
-                scene.model.status.value.contains("Sync canceled"))
+            assertTrue("the status line does not say what the press did: " + scene.model.status.value.text,
+                scene.model.status.value.text.contains("Sync canceled"))
             Thread.sleep(1_500L)
             assertEquals("a cancel let the chain queued behind the running one sync anyway",
                 kitchenSynced, scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced)
@@ -986,8 +986,8 @@ class SyncViewModelTest {
             scene.model.setQuality(front, Protocol.PULL_PROFILE_96K)
             scene.model.dropConnectionForChecks()
             scene.model.forceSync(front)
-            assertTrue("the sync of the 96k chain never finished: " + scene.model.status.value,
-                await(12_000) { scene.model.status.value.contains("full copies") })
+            assertTrue("the sync of the 96k chain never finished: " + scene.model.status.value.text,
+                await(12_000) { scene.model.status.value.text.contains("full copies") })
 
             val after = scene.model.chains.value.first { it.key == front.key }
             assertEquals(Protocol.PULL_PROFILE_96K, after.quality)
@@ -1033,26 +1033,34 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `the tabs, dragged into a new order, come back in that order`() {
-        val scene = hosted("tab-order-persist")
+    fun `the tabs are ordered by recency with the search tab second, and a pinned tab overrides recency`() {
+        val scene = hosted("tab-recency")
         try {
             scene.connect("Front Room")
             scene.model.addChain("Kitchen", "127.0.0.1", "9999", scene.host.port)
-            assertTrue("the second chain never appeared: " + scene.model.status.value,
+            assertTrue("the second chain never appeared: " + scene.model.status.value.text,
                 await { scene.model.chains.value.size >= 2 })
-            val keys = scene.model.tabs.value.map { it.key }
-            // Drag the search tab - last by default - to the front of the tabs.
-            val dragged = listOf(PlayerTabs.SEARCH_KEY) + keys.filterNot { it == PlayerTabs.SEARCH_KEY }
-            scene.model.reorderTabs(dragged)
-            assertEquals("the tabs did not take the order the drag left them",
-                dragged, scene.model.tabs.value.map { it.key })
-            // The order is kept, so a phone restarted on the same preferences gets the tabs where the person
-            // put them.
+            val front = scene.model.chains.value.first { it.name == "Front Room" }.key
+            val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }.key
+
+            // Playing from a chain puts its tab first, with the YouTube search tab pinned at the second place.
+            scene.model.markChainPlayed(front)
+            assertEquals("the chain just played is not first, with the search tab second",
+                listOf(front, PlayerTabs.SEARCH_KEY, kitchen),
+                scene.model.tabs.value.map { it.key })
+
+            // Recency and pins outlive the session, and a long-press pin comes ahead of recency.
             val back = SyncViewModel()
             back.init(scene.context)
             try {
-                assertEquals("the tab order did not outlive the session",
-                    dragged, back.tabs.value.map { it.key })
+                assertEquals("the recency did not outlive the session",
+                    listOf(front, PlayerTabs.SEARCH_KEY, kitchen),
+                    back.tabs.value.map { it.key })
+
+                back.togglePinned(kitchen)
+                assertEquals("the pinned tab did not come first, with the search tab second",
+                    listOf(kitchen, PlayerTabs.SEARCH_KEY, front),
+                    back.tabs.value.map { it.key })
             } finally {
                 back.shutdown()
             }

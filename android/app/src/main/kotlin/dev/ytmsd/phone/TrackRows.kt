@@ -39,6 +39,7 @@ class TrackRowAdapter(
     private val durationSizeSp: Float,
     private val sidePaddingPx: Int,
     private val rowPaddingPx: Int,
+    private val durationInsetPx: Int = 0,
 ) : ArrayAdapter<TrackRow>(context, android.R.layout.simple_list_item_activated_1, ArrayList()) {
 
     /**
@@ -82,7 +83,13 @@ class TrackRowAdapter(
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL },
+                ).apply {
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    // The length sits at the very right edge, where the list's scroll bar is painted over
+                    // it as the person runs down the list. An inset of the length's own width pulls it off
+                    // the bar so the number a thumb is reading is never under the bar.
+                    marginEnd = durationInsetPx
+                },
             )
         }
         val item = getItem(position)

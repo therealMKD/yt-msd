@@ -12,12 +12,10 @@
 // it thinks is on.
 package dev.ytmsd.phone
 
-import android.content.ClipData
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.util.TypedValue
-import android.view.DragEvent
 import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
@@ -30,22 +28,19 @@ class TabStrip(context: Context) : HorizontalScrollView(context) {
     private val row = LinearLayout(context)
     private val column = LinearLayout(context)
     private var keys: List<String> = emptyList()
+    private var pinned: Set<String> = emptySet()
 
     /** The tab a press named. The window hands it to the view-model, which is where a tab being the
      *  player's list is decided. */
     var onPick: ((String) -> Unit)? = null
 
-    /** The tabs, left to right, after a drag put them in a new order. The window hands them to the
-     *  view-model, which keeps the order so the tabs come back where the person put them. */
-    var onReorder: ((List<String>) -> Unit)? = null
+    /** The tab a long press named: the strip asks the window to pin it, or to let it follow recency
+     *  again. The order itself is the view-model's rule (see [PlayerTabs.orderByRecency]). */
+    var onTogglePin: ((String) -> Unit)? = null
 
     /** The tab the strip is painting as the one showing. */
     var selectedKey: String? = null
         private set
-
-    /** The tab a drag is carrying. The drag's shadow is drawn by the framework; the live tab in the row
-     *  is the one this names, and the row is walked around it as the finger moves. */
-    private var dragging: View? = null
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -66,12 +61,12 @@ class TabStrip(context: Context) : HorizontalScrollView(context) {
             LayoutParams(LayoutParams.MATCH_PARENT, dp(2)),
         )
         addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        row.setOnDragListener { _, event -> onTabDrag(event) }
     }
 
-    /** Paint the tabs, with [selectedKey] as the one showing. */
-    fun show(tabs: List<PlayerTab>, selectedKey: String?) {
+    /** Paint the tabs, with [selectedKey] as the one showing and [pinnedKeys] as the ones pinned. */
+    fun show(tabs: List<PlayerTab>, selectedKey: String?, pinnedKeys: List<String> = emptyList()) {
         this.selectedKey = selectedKey
+        this.pinned = pinnedKeys.toSet()
         keys = tabs.map { it.key }
         row.removeAllViews()
         tabs.forEach { tab -> row.addView(tabButton(tab, tab.key == selectedKey)) }
@@ -91,7 +86,10 @@ class TabStrip(context: Context) : HorizontalScrollView(context) {
             .firstOrNull { it.text.toString() == caption }
 
     private fun tabButton(tab: PlayerTab, selected: Boolean): TextView = TextView(context).apply {
-        text = tab.label
+        // A pinned tab is a tab recency cannot move; a dot on its caption says so, the way a pinned
+        // thing is marked everywhere else. The search tab is never pinned, so it never carries the dot.
+        val pinnedThis = tab.key in pinned && !tab.isSearch
+        text = if (pinnedThis) "• ${tab.label}" else tab.label
         contentDescription = tab.label
         textSize = 14f
         gravity = Gravity.CENTER
@@ -111,56 +109,23 @@ class TabStrip(context: Context) : HorizontalScrollView(context) {
         // foreground on it; a tab that is not the showing one is a control at rest, which is the pane's
         // colour and the secondary foreground the bar's square rests at. The box is rounded at the top and
         // squared off at the bottom - the tab is flat where it meets the line under the strip.
-        background = tabShape(selected)
+        background = tabShape(selected, pinnedThis)
         setTextColor(if (selected) DesktopPalette.accentForeground else DesktopPalette.SECONDARY)
         isClickable = true
         setOnClickListener { onPick?.invoke(tab.key) }
-        // A tab is dragged to rearrange it: a long press picks the tab up, and the row is walked under the
-        // finger. A press that is not held stays a press that picks the tab.
-        setOnLongClickListener { startTabDrag(this); true }
+        // A tab is pinned with a long press: it moves to the front of the strip and recency leaves it
+        // where the person put it. A press that is not held stays a press that picks the tab.
+        setOnLongClickListener { onTogglePin?.invoke(tab.key); true }
     }
 
     /** A tab's box: rounded at the top two corners, flat and squared at the bottom two, so it sits on the
-     *  line under the strip. */
-    private fun tabShape(selected: Boolean): GradientDrawable = GradientDrawable().apply {
+     *  line under the strip. A pinned tab is outlined in the accent so it reads as locked. */
+    private fun tabShape(selected: Boolean, pinned: Boolean): GradientDrawable = GradientDrawable().apply {
         setColor(if (selected) DesktopPalette.accent else DesktopPalette.FRAME)
         val r = dp(6).toFloat()
         // topLeft, topRight rounded; bottomRight, bottomLeft flat.
         cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-    }
-
-    private fun startTabDrag(tab: View) {
-        dragging = tab
-        startDrag(ClipData.newPlainText("tab", tab.tag as? String ?: ""), DragShadowBuilder(tab), null, 0)
-    }
-
-    private fun onTabDrag(event: DragEvent): Boolean {
-        when (event.action) {
-            DragEvent.ACTION_DRAG_LOCATION -> { moveDraggedTo(event.x); return true }
-            DragEvent.ACTION_DRAG_ENDED -> { dragging = null; publishOrder(); return true }
-            else -> return true
-        }
-    }
-
-    /** Slide the tab being dragged to the place under the finger, so the tabs part around it live. */
-    private fun moveDraggedTo(x: Float) {
-        val carried = dragging ?: return
-        val from = row.indexOfChild(carried)
-        if (from < 0) return
-        var to = 0
-        for (i in 0 until row.childCount) {
-            val child = row.getChildAt(i)
-            if (x > (child.left + child.right) / 2f) to = i + 1
-        }
-        if (to == from || to == from + 1) return
-        row.removeView(carried)
-        row.addView(carried, to.coerceAtMost(row.childCount))
-    }
-
-    /** The tabs in the row's order, read off the keys the tabs carry. */
-    private fun publishOrder() {
-        val order = (0 until row.childCount).mapNotNull { row.getChildAt(it).tag as? String }
-        if (order.isNotEmpty()) onReorder?.invoke(order)
+        if (pinned) setStroke(dp(1), DesktopPalette.accent)
     }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(

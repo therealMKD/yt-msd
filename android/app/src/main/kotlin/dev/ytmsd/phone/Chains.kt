@@ -65,6 +65,15 @@ data class PhoneChain(
     val lastSynced: Long = 0L,
     val protocolVersion: Int? = null,
     val lastSeen: Long = 0L,
+    /**
+     * The wall-clock time a track from this chain last started playing on this phone, in millis, and zero
+     * for a chain whose files the phone has never played.
+     *
+     * The player's tabs are ordered by recency - the chain you played from most recently comes first -
+     * and recency is a fact the phone has to remember on the chain's own record so a phone restarted after
+     * a play comes back with the tabs where the last play left them.
+     */
+    val lastPlayedAt: Long = 0L,
 ) {
     /** The address, in the words a window prints. */
     val address: String get() = "$ip:$port"
@@ -277,6 +286,44 @@ class ChainStore(context: Context) {
         return keys
     }
 
+    /**
+     * The chain tabs the person pinned with a long press, in the order they pinned them.
+     *
+     * The player's tabs are ordered by recency; a pinned tab is a tab the person locked so recency does
+     * not move it, and the pinned tabs sit at the front of the strip in the order they were pinned. An
+     * empty list is a phone whose tabs all follow recency. The keys are chain keys, so the search tab -
+     * which is always second by rule - never appears in here.
+     */
+    fun pinnedTabs(): List<String> {
+        val text = prefs.getString(KEY_PINNED_TABS, null)
+        if (text.isNullOrEmpty()) return emptyList()
+        val parsed = try {
+            Json.parseToJsonElement(text)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val entries = parsed as? JsonArray ?: return emptyList()
+        return entries.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+    }
+
+    /** Write the pinned tabs down, in the order they are pinned. See [pinnedTabs]. */
+    fun setPinnedTabs(keys: List<String>): List<String> {
+        val array = JsonArray(keys.map { JsonPrimitive(it) })
+        prefs.edit().putString(KEY_PINNED_TABS, array.toString()).apply()
+        return keys
+    }
+
+    /**
+     * Note that a chain's file just started playing, so the tabs can be ordered by how recently each chain
+     * was played. The record is updated in place and the list's order left as it is; the tab strip reads
+     * the recency off the records, not off the order they are written in.
+     */
+    fun markPlayed(key: String, atMillis: Long): List<PhoneChain> {
+        val records = read().map { if (it.key == key) it.copy(lastPlayedAt = atMillis) else it }
+        write(records)
+        return records
+    }
+
     /** Forget every chain. */
     fun clear() {
         prefs.edit().remove(KEY_CHAINS).apply()
@@ -337,6 +384,7 @@ class ChainStore(context: Context) {
             lastSynced = number(record[KEY_LAST_SYNCED]) ?: 0L,
             protocolVersion = number(record[KEY_VERSION])?.toInt(),
             lastSeen = number(record[KEY_SEEN]) ?: 0L,
+            lastPlayedAt = number(record[KEY_LAST_PLAYED]) ?: 0L,
         )
     }
 
@@ -356,6 +404,7 @@ class ChainStore(context: Context) {
                     KEY_LAST_SYNCED to JsonPrimitive(chain.lastSynced),
                     KEY_VERSION to (chain.protocolVersion?.let { JsonPrimitive(it) } ?: JsonNull),
                     KEY_SEEN to JsonPrimitive(chain.lastSeen),
+                    KEY_LAST_PLAYED to JsonPrimitive(chain.lastPlayedAt),
                 ),
             )
         })
@@ -391,6 +440,12 @@ class ChainStore(context: Context) {
 
         /** The player's tab order, as the tab keys in the order the person dragged them into. */
         const val KEY_TAB_ORDER = "tab_order"
+
+        /** The player's tab keys the person pinned with a long press, in the order they pinned them. */
+        const val KEY_PINNED_TABS = "pinned_tabs"
+
+        /** The wall-clock time a chain's file last played on this phone, in millis. */
+        const val KEY_LAST_PLAYED = "lastPlayedAt"
 
         const val KEY_IP = "ip"
         const val KEY_PORT = "port"

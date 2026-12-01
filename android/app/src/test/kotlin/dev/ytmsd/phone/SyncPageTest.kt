@@ -411,16 +411,17 @@ class SyncPageTest {
         activity.addChainForTest("Kitchen", "192.168.1.30", "4321")
         settle()
         assertEquals(
-            "the player's tabs are not one per chain with the search tab last: " + activity.tabCaptionsForTest(),
-            listOf("Kitchen", "Front Room", "YouTube search"),
+            "the player's tabs are not one per chain with the search tab second: " + activity.tabCaptionsForTest(),
+            listOf("Kitchen", "YouTube search", "Front Room"),
             activity.tabCaptionsForTest(),
         )
 
         // The tabs sit under the status area, where a person looking at the player is already looking, and
-        // above the list of songs they are the tabs of.
+        // above the list of songs they are the tabs of. The tab strip is inside the tab row (the strip plus
+        // the search press), so the row is the page's child that sits between the status line and the list.
         val page = activity.playerPage
         val status = page.indexOfChild(activity.statusLine)
-        val tabs = page.indexOfChild(activity.tabStrip)
+        val tabs = page.indexOfChild(activity.tabStrip.parent as View)
         val list = page.indexOfChild(activity.trackList)
         assertTrue("the tabs are not under the status line: $status then $tabs", status < tabs)
         assertTrue("the tabs are not above the songs: $tabs then $list", tabs < list)
@@ -626,7 +627,7 @@ class SyncPageTest {
         // The press says the setting and nothing else. The words of what it changes are for the person who
         // pressed it, and they are two words long.
         assertTrue("the tick did not say what it moved to: " + activity.model.status.value,
-            activity.model.status.value == "Developer mode Off.")
+            activity.model.status.value.text == "Developer mode Off.")
     }
 
     @Test

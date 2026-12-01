@@ -33,7 +33,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
@@ -112,8 +114,15 @@ class MainActivity : ComponentActivity() {
     internal lateinit var tabStrip: TabStrip
     internal lateinit var searchPane: LinearLayout
 
+    /** The tab row's magnifying glass, and the search field it opens under the tabs. */
+    internal lateinit var searchButton: Button
+    internal lateinit var searchField: EditText
+
     /** The rows the player list is showing, so a row's number is the model's track number. */
     private var trackRows: List<Track> = emptyList()
+
+    /** The tab last painted, so moving to a new tab clears the search field and staying does not. */
+    private var lastShownKey: String? = null
 
     /** Which row was pressed twice. A row pressed once is the row the bar works on; a row pressed twice is
      *  the press that takes the file and plays it. */
@@ -274,10 +283,11 @@ class MainActivity : ComponentActivity() {
         // captioned, the way the bar's controls are.
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            // The gear is a 44 dp square and the Sync press is taller than it; the gear is centred
-            // vertically within a MATCH_PARENT-height box that spans the header row, aligning it with
-            // the Sync button's centre. The header's own CENTER_VERTICAL gravity handles the title text.
-            gravity = Gravity.CENTER_VERTICAL
+            // Top-aligned, so the gear box's own top margin (set in [gearButton]) is honoured: a
+            // CENTER_VERTICAL parent centres its children and drops their top margin, which is why the
+            // gear never moved from a margin before. The title, Sync press and gear are top-aligned and
+            // the gear's margin drops it onto the Sync press's centre line.
+            gravity = Gravity.TOP
         }
         header.addView(
             TextView(this).apply { text = "yt-msd"; textSize = 20f },
@@ -290,7 +300,9 @@ class MainActivity : ComponentActivity() {
         column.addView(header)
 
         statusLine = TextView(this).apply {
-            text = model.status.value
+            val start = model.status.value
+            text = start.text
+            setTextColor(statusColor(start.kind))
             textSize = 14f
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -314,14 +326,41 @@ class MainActivity : ComponentActivity() {
         // The tabs, under the status area: one per chain, and the YouTube search tab. A phone's chains are
         // the machines its songs come from, and the list of songs a person is looking at is the list of one
         // of them - which is what a tab says, and is why the list below it has no chain's name in front of
-        // every row.
+        // every row. The tabs are ordered by how recently each chain's files were last played.
         tabStrip = TabStrip(this)
         tabStrip.onPick = { key -> model.selectTab(key) }
-        // A tab dragged into a new order is the person's own order: the strip hands the row's keys over and
-        // the view-model keeps them, so the tabs come back where the person put them the next time the app
-        // opens.
-        tabStrip.onReorder = { keys -> model.reorderTabs(keys) }
-        column.addView(tabStrip, LinearLayout.LayoutParams(
+        // A long press pins a tab so recency leaves it where the person put it; a long press on a tab
+        // already pinned hands it back to recency. The tab strip scrolls side to side, so a phone with more
+        // chains than the screen fits still reaches every tab.
+        tabStrip.onTogglePin = { key -> model.togglePinned(key) }
+        // The magnifying glass sits pinned at the right end of the tab row, out of the scrolling tabs, so a
+        // thumb can reach it no matter how far the tabs have been scrolled.
+        searchButton = searchButton { toggleSearch() }
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tabBar.addView(tabStrip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        tabBar.addView(searchButton, LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.WRAP_CONTENT))
+        column.addView(tabBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = dp(4) })
+
+        // The search field, under the tabs. Pressing the glass opens it; typing narrows the tab's rows as
+        // each letter goes in - no enter is pressed - and pressing the glass again closes it and shows the
+        // whole tab again.
+        searchField = EditText(this).apply {
+            hint = "Search this tab"
+            textSize = 15f
+            maxLines = 1
+            visibility = View.GONE
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) = model.setQuery(s?.toString().orEmpty())
+            })
+        }
+        column.addView(searchField, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
 
@@ -336,6 +375,7 @@ class MainActivity : ComponentActivity() {
             durationSizeSp = 12f,
             sidePaddingPx = dp(4),
             rowPaddingPx = dp(7),
+            durationInsetPx = dp(2),
         )
         trackList.adapter = trackAdapter
         // One tap stands on the row; two taps on it take the file and play it, which is a press a thumb
@@ -406,7 +446,8 @@ class MainActivity : ComponentActivity() {
         column.addView(header)
 
         syncStatusLine = TextView(this).apply {
-            text = model.status.value
+            text = model.status.value.text
+            setTextColor(statusColor(model.status.value.kind))
             textSize = 14f
             setMinLines(2)
         }
@@ -612,7 +653,8 @@ class MainActivity : ComponentActivity() {
         column.addView(header)
 
         addChainStatusLine = TextView(this).apply {
-            text = model.status.value
+            text = model.status.value.text
+            setTextColor(statusColor(model.status.value.kind))
             textSize = 14f
             setMinLines(2)
         }
@@ -741,7 +783,8 @@ class MainActivity : ComponentActivity() {
         column.addView(header)
 
         settingsStatusLine = TextView(this).apply {
-            text = model.status.value
+            text = model.status.value.text
+            setTextColor(statusColor(model.status.value.kind))
             textSize = 14f
             setMinLines(2)
         }
@@ -838,7 +881,8 @@ class MainActivity : ComponentActivity() {
         addChainPage.visibility = View.VISIBLE
         settingsPage.visibility = View.GONE
         foundAdapter.clear()
-        addChainStatusLine.text = model.status.value
+        addChainStatusLine.text = model.status.value.text
+        addChainStatusLine.setTextColor(statusColor(model.status.value.kind))
     }
 
     private fun showSettingsPage() {
@@ -1004,11 +1048,13 @@ class MainActivity : ComponentActivity() {
         val track = taken ?: selectedTrack()
         if (track == null) {
             statusLine.text = "Pick a file in the list first."
+            statusLine.setTextColor(statusColor(StatusKind.INFO))
             return
         }
         model.take(track) { arrived, note, file ->
             runOnUiThread {
                 statusLine.text = note
+                statusLine.setTextColor(statusColor(if (arrived) StatusKind.SUCCESS else StatusKind.ERROR))
                 if (arrived) startTrackFile(track, file) else playerLine.text = note
             }
         }
@@ -1057,6 +1103,9 @@ class MainActivity : ComponentActivity() {
         playbar.showProgress(0L, 0L)
         player.play(file)
         putKeyboardAway()
+        // The chain whose file just played becomes the most recently played, so its tab moves to the front
+        // of the strip - the tab the person is looking at the moment they press play.
+        model.playingChainOrNull()?.let { model.markChainPlayed(it.key) }
         // The phone can be muted - its own audio policy ducks and mutes this stream under its own sound -
         // and a file played into a muted phone is a file played into nobody. The note is kept so the state
         // line carries it, because the player's own "Playing." arrives after it and would otherwise wipe
@@ -1243,18 +1292,67 @@ class MainActivity : ComponentActivity() {
         minHeight = 0
         background = null
         stateListAnimator = null
-        // The gear is a compound drawable with no caption, so a `topMargin` on a fixed-height box only
-        // grows the header to fit it and leaves the gear in the same place - which is why every top-margin
-        // change so far did nothing. The gear box is taken to the Sync button's visible height (the Sync
-        // press is a Material Button whose 6 dp top and bottom insets leave a 30 dp visible box inside its
-        // 42 dp bounds); the header's CENTER_VERTICAL gravity then drops that 30 dp box onto the same
-        // middle line as the Sync press, and the gear, centred in the box, reads on that line.
+        // The gear is a compound drawable with no caption, so the box's own gravity places it - and a
+        // centred compound drawable on Android draws a touch above the box centre (measured: cog centre
+        // sat ~49 px above the Sync press). The fix is measured, not assumed: the gear box is the Sync
+        // press's 30 dp visible box, centred in the header, and the box is pushed down by a topMargin
+        // that drops the cog centre onto the Sync box centre (measured 239 px on the 1080-wide emulator).
         gravity = Gravity.CENTER
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
         setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.GEAR, DesktopPalette.FOREGROUND, dp(24)), null, null)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30))
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30)).apply { topMargin = dp(22) }
         setOnClickListener { action() }
+    }
+
+    /**
+     * The tab row's search press, drawn as the magnifying glass, in the same shape the header's gear is
+     * drawn - a framework `Button` carrying the glyph as a compound drawable, because the phone has no font
+     * that turns the codepoint into the shape.
+     */
+    private fun searchButton(action: () -> Unit): Button = Button(this).apply {
+        text = ""
+        contentDescription = "Search"
+        stateListAnimator = null
+        includeFontPadding = false
+        setPadding(0, 0, 0, 0)
+        setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.SEARCH, DesktopPalette.FOREGROUND, dp(22)), null, null)
+        layoutParams = LinearLayout.LayoutParams(dp(44), LinearLayout.LayoutParams.WRAP_CONTENT)
+        setOnClickListener { action() }
+    }
+
+    /**
+     * The colour a status message is written in - the desktop's three colours for its sync messages: the
+     * green of a finished sync, the red of a failure, and the grey of a line that is only information.
+     */
+    private fun statusColor(kind: StatusKind): Int = when (kind) {
+        StatusKind.SUCCESS -> DesktopPalette.SUCCESS
+        StatusKind.ERROR -> DesktopPalette.RED
+        StatusKind.INFO -> DesktopPalette.SECONDARY
+    }
+
+    /**
+     * Open the tab's search field, or close it. The glass is one press that does both: it opens the field
+     * and puts the keyboard on it, and pressing it again empties the field - which shows the whole tab
+     * again - and takes the field off the screen.
+     */
+    private fun toggleSearch() {
+        if (searchField.visibility == View.VISIBLE) closeSearch() else openSearch()
+    }
+
+    private fun openSearch() {
+        searchField.visibility = View.VISIBLE
+        searchField.requestFocus()
+        val manager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        manager.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    /** Closing the search clears the query (the empty text writes the whole tab back) and hides the field. */
+    private fun closeSearch() {
+        searchField.setText("")
+        searchField.visibility = View.GONE
+        searchField.clearFocus()
+        putKeyboardAway()
     }
 
     /**
@@ -1305,16 +1403,19 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    model.status.collectLatest { note ->
-                        statusLine.text = note
-                        syncStatusLine.text = note
-                        addChainStatusLine.text = note
-                        settingsStatusLine.text = note
+                    model.status.collectLatest { message ->
+                        val colour = statusColor(message.kind)
+                        for (line in listOf(statusLine, syncStatusLine, addChainStatusLine, settingsStatusLine)) {
+                            line.text = message.text
+                            line.setTextColor(colour)
+                        }
                     }
                 }
                 launch { model.chains.collectLatest { rebuildCards() } }
                 launch { model.tabs.collectLatest { showTab(model.selectedTabKey.value) } }
                 launch { model.selectedTabKey.collectLatest { showTab(it) } }
+                // A tab pinned with a long press moves in the strip, and the strip repaints the pins.
+                launch { model.pinnedTabs.collectLatest { showTab(model.selectedTabKey.value) } }
                 launch { model.tracks.collectLatest { showTracks(it) } }
                 launch {
                     // Developer mode changes what the rows and the cards say without changing any value behind
@@ -1416,14 +1517,27 @@ class MainActivity : ComponentActivity() {
      * person cannot name.
      */
     private fun showTab(key: String?) {
-        tabStrip.show(model.tabs.value, key)
+        tabStrip.show(model.tabs.value, key, model.pinnedTabs.value)
         val search = PlayerTabs.isSearch(key)
         trackList.visibility = if (search) View.GONE else View.VISIBLE
         searchPane.visibility = if (search) View.VISIBLE else View.GONE
-        // The list of rows is gone from the screen. The press pair is forgotten only then: the rows of a
-        // chain that came back are the same rows, and a person mid-pair on a list that merely repainted is
-        // a person whose second press means the same thing the first one meant.
-        if (search) rowTaps.forget()
+        // The search field searches the list of a chain tab. Moving to a different tab is a different list,
+        // so the field is cleared - a search typed against one tab's names does not carry onto the next.
+        // The field goes away with the search tab, which has no list to search.
+        if (key != lastShownKey) {
+            lastShownKey = key
+            if (searchField.text.isNotEmpty()) {
+                searchField.setText("")
+                model.setQuery("")
+            }
+        }
+        if (search) {
+            searchField.visibility = View.GONE
+            // The list of rows is gone from the screen. The press pair is forgotten only then: the rows of a
+            // chain that came back are the same rows, and a person mid-pair on a list that merely repainted is
+            // a person whose second press means the same thing the first one meant.
+            rowTaps.forget()
+        }
     }
 
     /** The window's own back press, so a relaunch after a system kill opens where it opened. */

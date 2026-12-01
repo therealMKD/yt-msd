@@ -52,7 +52,15 @@ enum class Glyph {
      * draws a tofu box here, so the cog is drawn: a ring with teeth and a hole, the same reading the
      * header's play-bar controls get.
      */
-    GEAR;
+    GEAR,
+
+    /**
+     * `U+E721` - the magnifying glass the desktop's search box is captioned with (Segoe MDL2 Assets'
+     * `Search`). The player page's tabs carry a press to open a search field, and the phone has the font
+     * no more than it has the gear's, so the glass is drawn: a lens and a handle, the same reading the
+     * gear and the play-bar shapes get.
+     */
+    SEARCH;
 
     companion object {
 
@@ -132,7 +140,10 @@ enum class Glyph {
                 }
                 GEAR -> {
                     // A cog drawn as an outline: a ring of eight teeth and a centre hole, so it reads on
-                    // any background the way the desktop's gear reads on its pane.
+                    // any background the way the desktop's gear reads on its pane. The cog is one closed
+                    // polygon; the first tooth vertex must MOVE the pen there, not draw to it - a Path
+                    // starts at (0,0), and with no moveTo the first lineTo stencils a stroke from the
+                    // top-left corner across the gear, which read as a fat slash through the cog.
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = 2f
                     paint.strokeJoin = Paint.Join.ROUND
@@ -144,16 +155,35 @@ enum class Glyph {
                     val step = (2.0 * Math.PI) / teeth
                     val half = step * 0.30
                     val cog = Path()
+                    var first = true
                     for (i in 0 until teeth) {
                         val a = i * step
-                        cog.lineTo(cx + (outer * kotlin.math.cos(a - half)).toFloat(), cy + (outer * kotlin.math.sin(a - half)).toFloat())
-                        cog.lineTo(cx + (outer * kotlin.math.cos(a + half)).toFloat(), cy + (outer * kotlin.math.sin(a + half)).toFloat())
-                        cog.lineTo(cx + (inner * kotlin.math.cos(a + half)).toFloat(), cy + (inner * kotlin.math.sin(a + half)).toFloat())
-                        cog.lineTo(cx + (inner * kotlin.math.cos(a + step - half)).toFloat(), cy + (inner * kotlin.math.sin(a + step - half)).toFloat())
+                        val x0 = cx + (outer * kotlin.math.cos(a - half)).toFloat()
+                        val y0 = cy + (outer * kotlin.math.sin(a - half)).toFloat()
+                        val x1 = cx + (outer * kotlin.math.cos(a + half)).toFloat()
+                        val y1 = cy + (outer * kotlin.math.sin(a + half)).toFloat()
+                        val x2 = cx + (inner * kotlin.math.cos(a + half)).toFloat()
+                        val y2 = cy + (inner * kotlin.math.sin(a + half)).toFloat()
+                        val x3 = cx + (inner * kotlin.math.cos(a + step - half)).toFloat()
+                        val y3 = cy + (inner * kotlin.math.sin(a + step - half)).toFloat()
+                        if (first) { cog.moveTo(x0, y0); first = false } else { cog.lineTo(x0, y0) }
+                        cog.lineTo(x1, y1); cog.lineTo(x2, y2); cog.lineTo(x3, y3)
                     }
                     cog.close()
                     canvas.drawPath(cog, paint)
                     canvas.drawCircle(cx, cy, 3.1f, paint)
+                }
+                SEARCH -> {
+                    // A magnifying glass: the lens is a stroked circle and the handle a short stroke from
+                    // its lower-right, the way the desktop's `U+E721` reads. Drawn with strokes so it keeps
+                    // the same weight as the gear's outline at every scale.
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 2.2f
+                    paint.strokeCap = Paint.Cap.ROUND
+                    paint.color = colour
+                    canvas.drawCircle(10.2f, 10.2f, 6.0f, paint)
+                    path.moveTo(14.6f, 14.6f); path.lineTo(20.4f, 20.4f)
+                    canvas.drawPath(path, paint)
                 }
             }
             canvas.restore()

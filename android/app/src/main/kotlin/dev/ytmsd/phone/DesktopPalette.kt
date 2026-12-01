@@ -64,6 +64,15 @@ object DesktopPalette {
     /** `#E31E24` - the red of "every track stops when it ends", of a volume above 115, and of a loud dial. */
     val RED = Color.parseColor("#E31E24")
 
+    /**
+     * `#1abd33` - the green the desktop's `THEME_COLORS["Green"]` and its sync status line use for a
+     * message that says a thing finished: `Sync Chain '…': N updated, M removed.` and a count that reads
+     * "✔ N audio files detected" are both written in it. A phone's status line takes the same three
+     * colours the desktop writes its sync messages in - this green for a finished sync, [RED] for a
+     * failure, and [SECONDARY]'s grey for everything that is only information.
+     */
+    val SUCCESS = Color.parseColor("#1abd33")
+
     /** Take the accent a host named, and paint the bar with it. See the note above on what a phone can read. */
     fun setAccent(hex: String) {
         val parsed = runCatching { Color.parseColor(hex) }.getOrNull() ?: return

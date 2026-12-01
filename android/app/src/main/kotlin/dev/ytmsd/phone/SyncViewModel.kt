@@ -66,6 +66,21 @@ data class Track(
 /** A chain a scan answered, as the Add Chain page lists it. */
 data class ChainCard(val chain: FoundChain, val label: String)
 
+/**
+ * The kind of a status message, which is the colour the window paints it in - the desktop writes its sync
+ * messages in three colours and the phone takes the same three: a finished sync in green, a failure in red,
+ * and everything that is only information in grey.
+ */
+enum class StatusKind { SUCCESS, ERROR, INFO }
+
+/**
+ * The words the window shows in its status lines, and the colour they are written in.
+ *
+ * The status was once a plain string; a colour has to travel with the words, because the same line says a
+ * sync finished, a sync failed, and "Taking …" - and only the message knows which of those it is.
+ */
+data class StatusMessage(val text: String, val kind: StatusKind)
+
 class SyncViewModel : ViewModel() {
 
     private val work = Executors.newSingleThreadExecutor { runnable ->
@@ -75,8 +90,37 @@ class SyncViewModel : ViewModel() {
     private val _chains = MutableStateFlow<List<PhoneChain>>(emptyList())
     val chains: StateFlow<List<PhoneChain>> = _chains.asStateFlow()
 
-    private val _status = MutableStateFlow("Nothing asked yet.")
-    val status: StateFlow<String> = _status.asStateFlow()
+    private val _status = MutableStateFlow(StatusMessage("Nothing asked yet.", StatusKind.INFO))
+    val status: StateFlow<StatusMessage> = _status.asStateFlow()
+
+    /**
+     * Say a thing in the status lines, and colour it by what the words are about.
+     *
+     * The message is given the colour the desktop gives the same kind of words - the three colours [kind]
+     * stands for - and when the caller has not named a kind, [classify] reads the answer off the words,
+     * so every place that says something in the app's own voice colours it the way the desktop would.
+     */
+    private fun setStatus(text: String, kind: StatusKind = classify(text)) {
+        _status.value = StatusMessage(text, kind)
+    }
+
+    /** The colour the desktop gives a message, read off the words it is written in. */
+    private fun classify(text: String): StatusKind {
+        val words = text.lowercase()
+        val failure = listOf(
+            "fail", "not on the phone", "no chain", "is not a port", "is syncing already",
+            "left as it is", "name this chain first", "type the host's address",
+            "a sync code is the four digits",
+        )
+        val finished = listOf(
+            "updated", "removed", "up to date", "downloaded", "is on the phone", "already on the phone",
+        )
+        return when {
+            failure.any { words.contains(it) } -> StatusKind.ERROR
+            finished.any { words.contains(it) } -> StatusKind.SUCCESS
+            else -> StatusKind.INFO
+        }
+    }
 
     private val _tracks = MutableStateFlow<List<Track>>(emptyList())
     val tracks: StateFlow<List<Track>> = _tracks.asStateFlow()
@@ -129,14 +173,21 @@ class SyncViewModel : ViewModel() {
     val tabs: StateFlow<List<PlayerTab>> = _tabs.asStateFlow()
 
     /**
-     * The order the person dragged the player's tabs into, as their keys.
+     * The chain tabs the person pinned with a long press, in the order they pinned them.
      *
-     * The tabs are the chains, so their order is the chain cards' order until a person moves them; this is
-     * that moving, kept so the tabs come back where they were put. An empty list is a phone whose tabs have
-     * never been dragged. See [PlayerTabs.orderedTabs].
+     * The player's tabs are ordered by recency; a pinned tab overrides recency and sits at the front of the
+     * strip. The pinned keys are kept so a phone restarted comes back with the same tabs pinned. See
+     * [PlayerTabs.orderByRecency].
      */
-    private val _tabOrder = MutableStateFlow<List<String>>(emptyList())
-    val tabOrder: StateFlow<List<String>> = _tabOrder.asStateFlow()
+    private val _pinned = MutableStateFlow<List<String>>(emptyList())
+    val pinnedTabs: StateFlow<List<String>> = _pinned.asStateFlow()
+
+    /**
+     * What the player page's search field has typed. An empty string shows every row of the tab; a typed
+     * string narrows the tab to the rows whose name contains it, without regard to case. See [TrackFilter].
+     */
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query.asStateFlow()
 
     /** "Stop after current" left on "always" the last time this phone ran. */
     private val _stopAfterAlways = MutableStateFlow(false)
@@ -191,17 +242,17 @@ class SyncViewModel : ViewModel() {
      */
     fun init(context: Context) {
         store = ChainStore(context)
-        sync = PhoneSync(context) { message -> _status.value = message }
+        sync = PhoneSync(context) { message -> setStatus(message) }
         tagCache = TagCache(sourceOf = { tagSourceForChecks ?: mediaTagSource })
         _chains.value = store!!.all()
         _interval.value = store!!.intervalMinutes()
         _developer.value = store!!.developerMode()
-        _tabOrder.value = store!!.tabOrder()
+        _pinned.value = store!!.pinnedTabs()
         _stopAfterAlways.value = store!!.stopAfterAlways()
         // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
         // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
         // it when the chain is made.
-        _status.value = when {
+        setStatus(when {
 
             _chains.value.isNotEmpty() ->
                 _chains.value.size.toString() + " chain(s). Force Sync on a card, or leave it to " +
@@ -209,7 +260,7 @@ class SyncViewModel : ViewModel() {
             filesOnPhone().isNotEmpty() ->
                 filesOnPhone().size.toString() + " file(s) on the phone. Add a chain to take more."
             else -> "Nothing asked yet. Add a chain to start."
-        }
+        })
         publishTabs()
         armAutoSync(_interval.value, announce = false)
     }
@@ -242,8 +293,7 @@ class SyncViewModel : ViewModel() {
      * the player on the tab at the front of the strip, which is the same place a phone with no chains is.
      */
     private fun publishTabs() {
-        val built = PlayerTabs.tabsFor(_chains.value)
-        val tabs = PlayerTabs.orderedTabs(built, _tabOrder.value)
+        val tabs = PlayerTabs.orderByRecency(_chains.value, _pinned.value)
         _tabs.value = tabs
         val chosen = _selectedTabKey.value
         if (chosen != null && tabs.any { it.key == chosen }) {
@@ -255,16 +305,40 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
-     * Put the player's tabs in the order the person dragged them into.
+     * Put the player's tabs in recency order after a chain's file played.
      *
-     * The order is written down before the tabs are laid out, for the same reason every other setting is:
-     * a person who moved the tabs and then restarted the app gets the tabs where they put them. The keys
-     * come from the strip's own row, so they are the tabs on the screen and in the order the drag left them.
+     * The chain that just played becomes the most recent, so its tab moves to the front of the strip -
+     * the tab the person is looking at the moment they press play. The play is written down before the
+     * tabs are laid out, so a phone restarted after a play comes back with that chain's tab first.
      */
-    fun reorderTabs(keys: List<String>) {
+    fun markChainPlayed(key: String) {
         val store = store ?: return
-        _tabOrder.value = store.setTabOrder(keys)
+        _chains.value = store.markPlayed(key, System.currentTimeMillis())
         publishTabs()
+    }
+
+    /**
+     * Pin a chain's tab with a long press, or un-pin it.
+     *
+     * A pinned tab comes first in the strip in the order it was pinned and recency leaves it where the
+     * person put it; un-pinning hands the tab back to recency. The search tab is never pinned - it is
+     * always second by rule - so a press on it does nothing.
+     */
+    fun togglePinned(key: String) {
+        val store = store ?: return
+        if (PlayerTabs.isSearch(key)) return
+        val next = if (key in _pinned.value) _pinned.value - key else _pinned.value + key
+        _pinned.value = store.setPinnedTabs(next)
+        publishTabs()
+    }
+
+    /**
+     * Narrow the tab's rows to those whose name contains [text], without regard to case, as the search
+     * field types. An empty [text] shows the whole tab again.
+     */
+    fun setQuery(text: String) {
+        _query.value = text
+        showTabRows()
     }
 
     /**
@@ -300,13 +374,22 @@ class SyncViewModel : ViewModel() {
     private fun showTabRows() {
         val key = _selectedTabKey.value ?: return
         val chain = PlayerTabs.chainFor(key, _chains.value)
-        _tracks.value = chain?.let { rowsFor(it) } ?: emptyList()
+        _tracks.value = chain?.let { applyQuery(rowsFor(it)) } ?: emptyList()
         // The tags of the rows being painted are read off the window's thread. The rows go on the screen
         // first, with whatever has been read before - the name a row shows is the file's own name until the
         // tags arrive - and the rows come back with their lengths the moment the reading is done. A tab
         // switch over a thousand files is a thousand opens, and a window that opened a thousand files before
         // it drew a list is a window that drew nothing for a second.
         if (chain != null) warmTags(chain, key)
+    }
+
+    /** Narrow a tab's rows to those the search field's query matches, by the name the row shows. */
+    private fun applyQuery(rows: List<Track>): List<Track> {
+        val text = _query.value
+        if (text.isEmpty()) return rows
+        return rows.filter {
+            TrackFilter.matches(it.tags.label(it.name), text) || TrackFilter.matches(it.name, text)
+        }
     }
 
     private fun warmTags(chain: PhoneChain, key: String) {
@@ -317,7 +400,7 @@ class SyncViewModel : ViewModel() {
             // that finished reading one chain's files after the person moved on has no business repainting
             // the list they are not on.
             if (_selectedTabKey.value == key) {
-                _tracks.value = rowsFor(chain)
+                _tracks.value = applyQuery(rowsFor(chain))
             }
         }
     }
@@ -378,15 +461,15 @@ class SyncViewModel : ViewModel() {
      */
     fun scanForChains(code: String = "") {
         val wanted = code.trim()
-        _status.value = if (wanted.isEmpty())
+        setStatus(if (wanted.isEmpty())
             "Scanning for visible chains ..."
         else
-            "Scanning for chain $wanted ..."
+            "Scanning for chain $wanted ...")
         work.submit {
             val phone = sync ?: return@submit
             val (found, words) = phone.scan(Lan.candidateTargets(), scanPorts(), wanted)
             _found.value = found.map { card -> ChainCard(card, card.name.ifEmpty { "chain " + card.code }) }
-            _status.value = words
+            setStatus(words)
             Log.i("yt-msd", "scan(\"$wanted\"): ${found.size} chain(s)")
         }
     }
@@ -422,20 +505,20 @@ class SyncViewModel : ViewModel() {
         val address = ip.trim()
         val wanted = code.trim()
         if (chainName.isEmpty()) {
-            _status.value = "Name this chain first. Its name is the title of its card."
+            setStatus("Name this chain first. Its name is the title of its card.")
             return
         }
         if (address.isEmpty()) {
-            _status.value = "Type the host's address - an IP like 192.168.1.20, or press Scan and press the chain."
+            setStatus("Type the host's address - an IP like 192.168.1.20, or press Scan and press the chain.")
             return
         }
         if (port !in 1..65535) {
-            _status.value = "$port is not a port number. A host's port is the number beside its address."
+            setStatus("$port is not a port number. A host's port is the number beside its address.")
             return
         }
         if (!Protocol.isSyncCode(wanted)) {
-            _status.value = "A sync code is the four digits the host shows on its chain card. " +
-                "Press Scan for the chains this host is willing to be found by."
+            setStatus("A sync code is the four digits the host shows on its chain card. " +
+                "Press Scan for the chains this host is willing to be found by.")
             return
         }
         val chain = PhoneChain(
@@ -452,8 +535,8 @@ class SyncViewModel : ViewModel() {
         // A chain added is a tab added, before its first sync answers - a person who typed a chain and
         // pressed Connect has a tab the moment the card appears, and the sync that press ordered fills it.
         publishTabs()
-        _status.value = "Chain $chainName added at $address:$port, keeping " +
-            ChainSync.qualityWords(chain.quality) + ". Syncing it now."
+        setStatus("Chain $chainName added at $address:$port, keeping " +
+            ChainSync.qualityWords(chain.quality) + ". Syncing it now.")
         syncChain(chain, manual = true)
     }
 
@@ -488,19 +571,19 @@ class SyncViewModel : ViewModel() {
         val store = store ?: return
         val title = chain.name.ifEmpty { chain.hostChainName.ifEmpty { chain.code } }
         if (_syncing.value == chain.key) {
-            _status.value = "$title is syncing already. One chain at a time on a phone."
+            setStatus("$title is syncing already. One chain at a time on a phone.")
             return
         }
         if (!manual) {
             val skip = SyncGate.reasonToSkip(chain, System.currentTimeMillis(), phone.currentSsid())
             if (skip != null) {
-                _status.value = "Skipped $title - " + skip
+                setStatus("Skipped $title - " + skip)
                 return
             }
         }
         val pass = syncPass.get()
         _syncing.value = chain.key
-        _status.value = "Syncing $title" + syncingFrom(chain.address) + " ..."
+        setStatus("Syncing $title" + syncingFrom(chain.address) + " ...")
         work.submit {
             if (pass != syncPass.get()) {
                 // A cancel came between this chain's place in the queue and its turn. It does not start,
@@ -514,7 +597,7 @@ class SyncViewModel : ViewModel() {
                     // voice: "Downloading [8/8]" said over a "Sync canceled" is a screen that says the
                     // press did not work, to a person who watched the press happen.
                     onProgress = { message ->
-                        if (pass == syncPass.get()) _status.value = message
+                        if (pass == syncPass.get()) setStatus(message)
                     },
                     // Every file a sync keeps lands on the file page the moment it lands, because the file
                     // page is a list of the files on the phone and a person watching a sync of a hundred
@@ -548,8 +631,11 @@ class SyncViewModel : ViewModel() {
                 _chains.value = store.save(synced)
                 if (outcome.ok) showChain(synced, phone.lastHostFiles)
                 if (pass == syncPass.get()) {
-                    _status.value = outcome.words + " - " + title + hostTail(chain.address) +
-                        if (outcome.ok) "" else "  Nothing was deleted."
+                    setStatus(
+                        outcome.words + " - " + title + hostTail(chain.address) +
+                            if (outcome.ok) "" else "  Nothing was deleted.",
+                        if (outcome.ok) StatusKind.SUCCESS else StatusKind.ERROR,
+                    )
                 } else {
                     // The sync ran to an answer after the press, on a socket the press closed. Its words
                     // do not go on the screen; they go in the log, where the number of files it got down
@@ -566,8 +652,11 @@ class SyncViewModel : ViewModel() {
                     // who just told the plumbing to stop.
                     Log.i("yt-msd", "sync ${chain.key}: canceled with a file in mid-pull")
                 } else {
-                    _status.value = "Syncing $title stopped: " + (problem.message ?: problem.javaClass.simpleName) +
-                        "  Nothing was deleted."
+                    setStatus(
+                        "Syncing $title stopped: " + (problem.message ?: problem.javaClass.simpleName) +
+                            "  Nothing was deleted.",
+                        StatusKind.ERROR,
+                    )
                 }
                 Log.w("yt-msd", "sync ${chain.key} stopped: ${problem.message}")
             } finally {
@@ -615,8 +704,8 @@ class SyncViewModel : ViewModel() {
         // pull that lost its socket is a file that did not arrive - which is the one outcome that leaves
         // nothing deleted and the chain's folder exactly as it was.
         sync?.close()
-        _status.value = "Sync canceled. Nothing the phone had queued is going to run. The next sync " +
-            "check, and any Force Sync, start again."
+        setStatus("Sync canceled. Nothing the phone had queued is going to run. The next sync " +
+            "check, and any Force Sync, start again.")
     }
 
     /** A card's Force Sync. It runs through no gate, as the desktop's card's press runs through none. */
@@ -641,7 +730,7 @@ class SyncViewModel : ViewModel() {
             if (_syncing.value == chain.key) return@forEach
             val skip = SyncGate.reasonToSkip(chain, now, ssid)
             if (skip != null) {
-                _status.value = "Skipped " + chain.name.ifEmpty { chain.code } + " - " + skip
+                setStatus("Skipped " + chain.name.ifEmpty { chain.code } + " - " + skip)
                 return@forEach
             }
             syncChain(chain, manual = false)
@@ -666,7 +755,7 @@ class SyncViewModel : ViewModel() {
         val bounded = store.setIntervalMinutes(minutes)
         _interval.value = bounded
         if (bounded <= 0) {
-            if (announce) _status.value = "Auto sync is off - " + ChainSettings.words(bounded) + "."
+            if (announce) setStatus("Auto sync is off - " + ChainSettings.words(bounded) + ".")
             return
         }
         timer = beats.scheduleAtFixedRate(
@@ -675,7 +764,7 @@ class SyncViewModel : ViewModel() {
             bounded * 60_000L,
             TimeUnit.MILLISECONDS,
         )
-        if (announce) _status.value = "Auto sync is on - " + ChainSettings.words(bounded) + ", while the app is open."
+        if (announce) setStatus("Auto sync is on - " + ChainSettings.words(bounded) + ", while the app is open.")
     }
 
 
@@ -695,16 +784,16 @@ class SyncViewModel : ViewModel() {
         val until = if (seconds < 0) ChainStore.PAUSED_FOREVER else System.currentTimeMillis() + seconds * 1000L
         val paused = store.save((store.find(chain.key) ?: chain).copy(pausedUntil = until))
         _chains.value = paused
-        _status.value = "Sync paused for " + chain.name.ifEmpty { chain.code } + ": " +
+        setStatus("Sync paused for " + chain.name.ifEmpty { chain.code } + ": " +
             paused.first { it.key == chain.key }.pauseWords(System.currentTimeMillis()) +
-            ". Force Sync on the card runs through a pause."
+            ". Force Sync on the card runs through a pause.")
     }
 
     /** End a pause. The desktop's card says "Resume Sync" when a chain is paused, and means it. */
     fun resumeSync(chain: PhoneChain) {
         val store = store ?: return
         _chains.value = store.save((store.find(chain.key) ?: chain).copy(pausedUntil = 0L))
-        _status.value = "Sync resumed for " + chain.name.ifEmpty { chain.code } + "."
+        setStatus("Sync resumed for " + chain.name.ifEmpty { chain.code } + ".")
     }
 
     /**
@@ -722,11 +811,11 @@ class SyncViewModel : ViewModel() {
         val binding = ssid.trim()
         val bound = store.save((store.find(chain.key) ?: chain).copy(wifiSsid = binding))
         _chains.value = bound
-        _status.value = if (binding.isEmpty())
+        setStatus(if (binding.isEmpty())
             "Wi-Fi binding cleared for " + chain.name.ifEmpty { chain.code } + " - it syncs on any network."
         else
             "Chain " + chain.name.ifEmpty { chain.code } + " now syncs on $binding only. Force Sync " +
-                "on the card runs on any network."
+                "on the card runs on any network.")
     }
 
     /**
@@ -742,8 +831,8 @@ class SyncViewModel : ViewModel() {
         val store = store ?: return
         val wanted = Protocol.normalizePullProfile(quality)
         _chains.value = store.save((store.find(chain.key) ?: chain).copy(quality = wanted))
-        _status.value = "Chain " + chain.name.ifEmpty { chain.code } + " keeps " +
-            ChainSync.qualityWords(wanted) + ". Force Sync pulls the folder again in that shape."
+        setStatus("Chain " + chain.name.ifEmpty { chain.code } + " keeps " +
+            ChainSync.qualityWords(wanted) + ". Force Sync pulls the folder again in that shape.")
         refreshPlaying()
     }
 
@@ -764,8 +853,8 @@ class SyncViewModel : ViewModel() {
         // Its tab goes with it, and the player moves to the tab at the front of the strip - which is the
         // YouTube search tab when this was the phone's only chain.
         publishTabs()
-        _status.value = "Chain " + chain.name.ifEmpty { chain.code } + " deleted. Its files stay on the " +
-            "phone - take them off the player first if you want them gone."
+        setStatus("Chain " + chain.name.ifEmpty { chain.code } + " deleted. Its files stay on the " +
+            "phone - take them off the player first if you want them gone.")
     }
 
     // -- the player's list ----------------------------------------------------------------
@@ -817,21 +906,21 @@ class SyncViewModel : ViewModel() {
     fun take(track: Track, onTaken: (Boolean, String, File) -> Unit = { _, _, _ -> }) {
         val chain = _playing.value
         if (chain == null) {
-            _status.value = "There is no chain on the player. Sync one first."
+            setStatus("There is no chain on the player. Sync one first.")
             return
         }
         val folder = folderFor(chain)
         val target = File(folder, track.local)
         if (target.isFile) {
-            _status.value = "${track.name} is already on the phone."
-            onTaken(true, _status.value, target)
+            setStatus("${track.name} is already on the phone.")
+            onTaken(true, _status.value.text, target)
             return
         }
         val phone = sync ?: return
-        _status.value = "Taking ${track.name} as ${track.local} ..."
+        setStatus("Taking ${track.name} as ${track.local} ...")
         work.submit {
             val (arrived, note, file) = phone.take(chain, HostFile(track.name, track.size, track.sha256))
-            _status.value = note
+            setStatus(note)
             Log.i("yt-msd", "take ${track.name}: ok=$arrived $note")
             onTaken(arrived, note, file)
         }
@@ -925,7 +1014,7 @@ class SyncViewModel : ViewModel() {
         val store = store ?: return
         val wanted = store.setDeveloperMode(on)
         _developer.value = wanted
-        _status.value = "Developer mode " + ChainSettings.developerWords(wanted) + "."
+        setStatus("Developer mode " + ChainSettings.developerWords(wanted) + ".")
     }
 
     /**
