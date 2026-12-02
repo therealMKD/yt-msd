@@ -23,8 +23,9 @@
 //       press a person makes is;
 //   R11 a window rebuilt for a new screen does not touch the sound it is playing - no pause, no stop, no
 //       release, no second play - and leaving the app is the one thing that pauses it;
-//   R12 a phone on a sideways screen: the same window, the same player, the same track, the same row, the
-//       same shuffle and the same search words, with the bar a band across the bottom and the list the rest.
+//   R12 a window the phone has made short - a screen split with another app, a foldable's half, a desktop
+//       window on a phone - the same window, the same player, the same track, the same row, the same shuffle
+//       and the same search words, with the bar a band across the bottom and the list the rest.
 //
 // The player is a `CountingPlayer` handed to the window through the view model's own seam, because what is
 // being measured is "was `prepare()` with `playWhenReady` called again", and no check should have to put a
@@ -32,6 +33,7 @@
 package dev.ytmsd.phone
 
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Looper
 import android.view.View
@@ -181,13 +183,15 @@ class RotationTest {
             .substringBefore('"')
             .split('|')
             .map { it.trim() }
-        // The five the platform names for "do not rebuild this window for a change of the screen's size":
+        // The four the platform names for "do not rebuild this window for a change of the screen's size".
+        // The rotation is not among them: the app is portrait-only, so the phone is not asked to rebuild the
+        // window for a turn - it is asked not to turn the window at all (see `MainActivity.onCreate`).
         // rotation, split-screen, a foldable unfolding and the keyboard. This window is framework views laid
         // with weights in a frame that takes the insets, so a re-layout is all a new size needs from it, and
         // handling the size changes is what keeps a phone going sideways from taking the sound, the row, the
         // shuffle and the page away in the middle of a track.
         val size = listOf(
-            "orientation", "screenSize", "screenLayout", "smallestScreenSize", "keyboardHidden",
+            "screenSize", "screenLayout", "smallestScreenSize", "keyboardHidden",
         )
         assertEquals("the window does not handle the screen's size changes, in the order the manifest declares: " +
             handled, size, handled)
@@ -204,6 +208,12 @@ class RotationTest {
                 "it does not react to keeps the screen it was built on: " + handled,
             handled.none { it in handedBack },
         )
+        // The app is built for a phone standing up, and the manifest is where it says so. The window asks the
+        // same of its own accord on its first frame, because from Android 16 the manifest's portrait request
+        // is advisory in a foldable's flex mode, in a freeform window and on a screen the person has set to
+        // force rotation - `SCREEN_ORIENTATION_LOCKED` is the request that keeps a window where it opened.
+        val asked = Regex("android:screenOrientation=\"([^\"]+)\"").find(manifestText())?.groupValues?.get(1)
+        assertEquals("the manifest does not ask the phone to keep the window standing up", "portrait", asked)
     }
 
     // -- R2 -------------------------------------------------------------------------------
@@ -466,11 +476,17 @@ class RotationTest {
 
     @Test
     @Config(sdk = [34], qualifiers = "sw360dp-w800dp-h400dp-land")
-    fun `a phone turned sideways keeps its window, its track, its row, its shuffle and its search words`() {
+    fun `a window the phone has made short keeps its window, its track, its row, its shuffle and its search words`() {
         val scene = opened()
         scene.standOnFiles("one.mp3", "two.mp3", "three.mp3")
         val window = scene.window
-        assertTrue("the window did not open on the sideways screen the check put it on",
+        // The app asked the phone to keep this window standing up, and the check puts it on a window that is
+        // short rather than sideways: the shape a screen split with another app, a foldable's half and a
+        // desktop window on a phone all give. The rule the window lays for itself is a height, and not a
+        // direction - which is what it has to be, now the window is not asked to turn.
+        assertEquals("the app did not ask the phone to keep this window standing up",
+            ActivityInfo.SCREEN_ORIENTATION_LOCKED, window.requestedOrientation)
+        assertTrue("the window did not open on the short screen the check put it on",
             window.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         val standing = playRow(scene, 1)
         // The words typed into the search box are the standing file's own name, so the list left on the screen

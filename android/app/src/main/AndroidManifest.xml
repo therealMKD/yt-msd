@@ -24,9 +24,9 @@
              sync code at the door. There is no TLS endpoint here to talk to. -->
 
         <!--
-          The window handles the *size* changes and nothing else: the orientation, the screen size, the
-          screen layout and the smallest screen size (turning the phone sideways, splitting the screen with
-          another app, unfolding a foldable), and the keyboard. Those are the four the platform names for
+          The window stands up: the manifest asks the phone for portrait, and the window handles the *size*
+          changes the phone hands over anyway - the screen size, the screen layout and the smallest screen
+          size (a screen split with another app, a foldable unfolding), and the keyboard. Those are the four
           "do not rebuild this window for a change of size", and this window is made of framework views laid
           with weights in a frame that takes the insets, so a re-layout is all a new size needs from it.
 
@@ -47,7 +47,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:screenOrientation="portrait"
+            android:configChanges="screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

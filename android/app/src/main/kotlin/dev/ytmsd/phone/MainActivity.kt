@@ -30,6 +30,7 @@ package dev.ytmsd.phone
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Color
 import android.os.Bundle
@@ -48,7 +49,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
+
 import android.widget.EditText
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
@@ -58,6 +59,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -199,16 +201,16 @@ class MainActivity : ComponentActivity() {
     internal lateinit var codeBox: EditText
     internal lateinit var hostIpBox: EditText
     internal lateinit var intervalBox: EditText
-    /** The Settings page's developer mode tick. It is pressed, not typed, and a check reads its side. */
-    internal lateinit var developerBox: CheckBox
+    /** The Settings page's developer mode switch. It is pressed, not typed, and a check reads its side. */
+    internal lateinit var developerBox: Switch
 
     /**
-     * The Settings page's "Shuffle across tabs" tick, off for a phone that has never been asked.
+     * The Settings page's "Shuffle across tabs" switch, off for a phone that has never been asked.
      *
      * It is the phone's own answer about its own tabs, so it sits beside developer mode and not on a chain's
      * card: a card's press would be one PC's answer to a question about every PC the phone is joined to.
      */
-    internal lateinit var shuffleTabsBox: CheckBox
+    internal lateinit var shuffleTabsBox: Switch
     private var pickedPort = Protocol.SYNC_PORT_START
 
     /** The shape the Add Chain page is about to write onto the chain it is making. */
@@ -261,6 +263,14 @@ class MainActivity : ComponentActivity() {
         // once, here, before any view is built, is the one place the phone's accent enters the window. A host
         // that names an accent takes it over later, the way it always has (see [Playbar.setAccent]).
         DesktopPalette.useSystemAccent(this)
+        // The app is built for a phone standing up. The manifest asks the system for portrait as well, and the
+        // ask is made here too: from Android 16 the manifest's portrait request is advisory on a foldable in
+        // flex mode, in a freeform window and on a screen the person has set to force rotation, and
+        // `SCREEN_ORIENTATION_LOCKED` is the one request that keeps a window on the orientation it opened on.
+        // A phone turned sideways in the middle of a track is the event that used to take the sound, the row,
+        // the shuffle and the page away; this window no longer offers it, and the size changes a screen split
+        // with another app, a folding phone and a keyboard still bring are handled the way they were.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
         model.init(applicationContext)
         volume = PhoneVolume(this)
         setContentView(buildWindow())
@@ -684,7 +694,8 @@ class MainActivity : ComponentActivity() {
         }
         // The clear press, drawn as the X, in the same shape the search glass is drawn - a framework
         // `Button` carrying the glyph as its background so it sits centred in the box, level with the
-        // field's text. Pressing it empties the field; the field keeps the keyboard and the focus.
+        // field's text, in the app's rounded outlined box ([Rounded.glyphChip]). Pressing it empties the
+        // field; the field keeps the keyboard and the focus.
         searchClear = Button(this).apply {
             text = ""
             contentDescription = "Clear search"
@@ -692,7 +703,7 @@ class MainActivity : ComponentActivity() {
             stateListAnimator = null
             includeFontPadding = false
             setPadding(0, 0, 0, 0)
-            background = GlyphDrawable(Glyph.CLEAR, DesktopPalette.FOREGROUND, dp(20))
+            background = Rounded.glyphChip(this, Glyph.CLEAR, dp(20))
             setOnClickListener {
                 searchField.setText("")
                 searchField.requestFocus()
@@ -743,6 +754,9 @@ class MainActivity : ComponentActivity() {
         ytSearchField = EditText(this).apply {
             hint = "Search YouTube"
             setSingleLine(true)
+            // One line is what this box asks for, so it keeps one line's height: `minLines` pins the floor,
+            // and a field asked to hold a single line without it is drawn one line short at the bottom edge.
+            minLines = 1
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -757,6 +771,7 @@ class MainActivity : ComponentActivity() {
         }
         ytSearchButton = Button(this).apply {
             text = "Search"
+            Rounded.round(this)
             setOnClickListener { model.searchYouTube(ytSearchField.text.toString()) }
         }
         ytRow.addView(
@@ -1197,9 +1212,12 @@ class MainActivity : ComponentActivity() {
         })
         column.addView(intervalRow)
 
-        developerBox = CheckBox(this).apply {
+        developerBox = Switch(this, null, android.R.attr.switchStyle).apply {
             text = "Developer mode"
             contentDescription = "Developer mode"
+            // A switch's own box is shorter than a tick box's, so the row asks for the 44 dp floor every
+            // press in this app is drawn with.
+            minHeight = dp(44)
             setChecked(model.developerMode.value)
             setOnClickListener {
                 // Pressing the tick asks for the other side of the setting. The framework moves the tick's
@@ -1213,10 +1231,12 @@ class MainActivity : ComponentActivity() {
 
         // Shuffle's pool is the phone's own rule about its own tabs - one answer per phone, kept with the
         // chains, so a phone set to shuffle across its tabs shuffles across them after a restart. It is a
-        // tick and not a square, because it has two sides and no "once" in it.
-        shuffleTabsBox = CheckBox(this).apply {
+        // switch and not a square, because it has two sides and no "once" in it, and a switch is the shape
+        // the phone's own settings screens use for a thing with two sides.
+        shuffleTabsBox = Switch(this, null, android.R.attr.switchStyle).apply {
             text = "Shuffle across tabs"
             contentDescription = "Shuffle across tabs"
+            minHeight = dp(44)
             setChecked(model.shuffleAcrossTabs.value)
             setOnClickListener {
                 // The same rule as developer mode's tick: the handler asks for the other side, and the
@@ -1806,6 +1826,7 @@ class MainActivity : ComponentActivity() {
     private fun fileButton(label: String, action: () -> Unit): Button = Button(this).apply {
         text = label
         textSize = 16f
+        Rounded.round(this)
         setOnClickListener { action() }
     }
 
@@ -1822,6 +1843,7 @@ class MainActivity : ComponentActivity() {
         contentDescription = tooltip
         tooltipText = tooltip
         textSize = 16f
+        Rounded.round(this)
         setOnClickListener { action() }
     }
 
@@ -1839,25 +1861,23 @@ class MainActivity : ComponentActivity() {
         contentDescription = "Settings"
         tooltipText = "Settings"
         textSize = 16f
-        // The desktop's settings press is a bare gear on the pane - no box behind it. The framework Button's
-        // own background is the grey box the person asked to take away, so the background is cleared to match
-        // the header it sits on. The touch box stays a 44 dp square - the phone's accessibility floor - with
-        // the gear centred in it: the gear is a compound drawable with no caption beside it, so centring the
-        // button's content centres the gear, and the default 16 dp button padding is taken off so the gear is
-        // not pushed off the middle of the square.
+        // The gear rides in the app's rounded outlined box ([Rounded.glyphChip]): the desktop's settings press
+        // is a gear drawn in a box with a border and no fill, and this is that box - the framework's grey
+        // square is gone, as the person asked, and what is left is the border the shape is read by. The touch
+        // box stays a 44 dp square - the phone's accessibility floor - with the gear centred in it, and the
+        // default 16 dp button padding taken off so the glyph has the square to itself.
         minWidth = 0
         minHeight = 0
-        background = null
+        background = Rounded.glyphChip(this, Glyph.GEAR, dp(24))
         stateListAnimator = null
-        // The gear is a compound drawable with no caption, so the box's own gravity places it - and a
-        // centred compound drawable on Android draws a touch above the box centre. The header is centre-
-        // vertical and the gear box carries a 4 dp top margin, which nudges the cog down onto the same
-        // middle line as the logo and the Sync press (its centre sat a hair high on the centred row).
+        // The glyph is drawn by the background, which fills the box and puts the glyph on the box's middle
+        // line. A compound *top* drawable - the way this gear used to ride - draws in the box's upper band,
+        // and needed a 4 dp top margin to be nudged down onto the line the logo and the Sync press stand on;
+        // the background needs no margin, and the box keeps the header's own 30 dp height.
         gravity = Gravity.CENTER
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
-        setCompoundDrawablesWithIntrinsicBounds(null, GlyphDrawable(Glyph.GEAR, DesktopPalette.FOREGROUND, dp(24)), null, null)
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30)).apply { topMargin = dp(4) }
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(30))
         setOnClickListener { action() }
     }
 
@@ -1872,12 +1892,13 @@ class MainActivity : ComponentActivity() {
         stateListAnimator = null
         includeFontPadding = false
         setPadding(0, 0, 0, 0)
-        // The glass is drawn as the button's background, which fills the box and centres the glyph in
-        // it. A compound *top* drawable - the way the header's gear rides - draws in the box's upper
-        // band, so the glass sat a touch above the tab line (measured: the glass rose above the tab
-        // captions it shares the row with). A background has no top-band bias, so the glass lands on
-        // the tab's middle line. The box is a fixed square so the centring has room to work in.
-        background = GlyphDrawable(Glyph.SEARCH, DesktopPalette.FOREGROUND, dp(22))
+        // The glass is drawn in the app's rounded outlined box ([Rounded.glyphChip]) as the button's
+        // background, which fills the box and centres the glyph in it. A compound *top* drawable - the way
+        // the header's gear rides - draws in the box's upper band, so the glass sat a touch above the tab
+        // line (measured: the glass rose above the tab captions it shares the row with). A background has no
+        // top-band bias, so the glass lands on the tab's middle line. The box is a fixed square so the
+        // centring has room to work in.
+        background = Rounded.glyphChip(this, Glyph.SEARCH, dp(22))
         layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         setOnClickListener { action() }
     }

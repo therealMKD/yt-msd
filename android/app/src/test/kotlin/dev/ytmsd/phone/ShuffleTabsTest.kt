@@ -21,7 +21,7 @@ package dev.ytmsd.phone
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
+import android.widget.Switch
 import android.widget.TextView
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -66,11 +66,11 @@ class ShuffleTabsTest {
     }
 
     /** The Settings page's tick, found by the name it carries. */
-    private fun tick(page: View, caption: String): CheckBox =
-        everyControl(page).filterIsInstance<CheckBox>().firstOrNull { it.text.toString() == caption }
+    private fun tick(page: View, caption: String): Switch =
+        everyControl(page).filterIsInstance<Switch>().firstOrNull { it.text.toString() == caption }
             ?: throw AssertionError(
                 "no $caption tick on this page; it has " +
-                    everyControl(page).filterIsInstance<CheckBox>().map { it.text.toString() },
+                    everyControl(page).filterIsInstance<Switch>().map { it.text.toString() },
             )
 
     /** What a page says, read out of its lines. */
