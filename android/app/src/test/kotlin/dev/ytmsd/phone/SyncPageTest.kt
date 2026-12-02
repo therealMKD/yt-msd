@@ -389,6 +389,12 @@ class SyncPageTest {
     fun `the bar is on the screen with nothing playing, in both orders the pages are visited in`() {
         val activity = opened()
         settle()
+        // The bar is the chain tab's, always on the screen; the YouTube tab hides its controls until a search
+        // answers with results (see PlaybarTest), so a chain is on the player page for this.
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settle()
+        activity.showTabForTest(activity.model.tabs.value.first().key)
+        settle()
         assertEquals(View.VISIBLE, activity.playerPage.tree().filterIsInstance<Playbar>().single().visibility)
         // The ticker keeps painting behind the sync page, so coming back shows the live place in the file.
         activity.syncButton.performClick()

@@ -52,6 +52,14 @@ class PlaybarTest {
     fun `the bar is on the screen before anything has been played`() {
         val activity = opened()
         settle()
+        // A chain tab is where the bar is always on the screen. The YouTube tab hides its controls until a
+        // search answers with results - the check for that is `the search tab's bar is hidden until a search
+        // answers with results`, below - so this reads the bar on a chain, which is where the desktop's bar
+        // is a bar the phone has to have, not a controller that arrives with a file.
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settle()
+        activity.showTabForTest(activity.model.tabs.value.first().key)
+        settle()
         val bar = activity.window.decorView.tree().filterIsInstance<Playbar>().single()
         // The bar the desktop has is a bar the phone has to have: not a controller that arrives with a file.
         assertEquals(View.VISIBLE, bar.visibility)
@@ -291,6 +299,10 @@ class PlaybarTest {
     fun `the bar is on the screen in every state the player is in`() {
         val activity = opened()
         settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settle()
+        activity.showTabForTest(activity.model.tabs.value.first().key)
+        settle()
         val bar = activity.window.decorView.tree().filterIsInstance<Playbar>().single()
         for (state in listOf(
             Playback.STOPPED, Playback.GETTING_READY, Playback.PLAYING, Playback.PAUSED, Playback.ENDED,
@@ -298,6 +310,30 @@ class PlaybarTest {
             bar.paintPlay(state)
             assertEquals(View.VISIBLE, bar.visibility)
         }
+    }
+
+    @Test
+    fun `the search tab's bar is hidden until a search answers with results`() {
+        val activity = opened()
+        settle()
+        val bar = activity.window.decorView.tree().filterIsInstance<Playbar>().single()
+        // No chains: the player opens on the YouTube tab, which has no results yet - a bar with controls for
+        // a stream that does not exist is not shown.
+        assertEquals(View.GONE, bar.visibility)
+        // A chain tab, with nothing played, shows the bar: the controls are on every chain tab, as they were.
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settle()
+        activity.showTabForTest(activity.model.tabs.value.first().key)
+        settle()
+        assertEquals(View.VISIBLE, bar.visibility)
+        // Back on the search tab it goes away again until the search has answered with real hits.
+        activity.showTabForTest(PlayerTabs.SEARCH_KEY)
+        settle()
+        assertEquals(View.GONE, bar.visibility)
+        // Results in hand, the bar returns: it is the controls for the rows now on the screen.
+        activity.showSearchHitsForTest(listOf("A - 3:04", "B - 2:10"))
+        settle()
+        assertEquals(View.VISIBLE, bar.visibility)
     }
 }
 

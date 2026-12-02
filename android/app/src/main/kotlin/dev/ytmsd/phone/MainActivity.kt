@@ -31,6 +31,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -189,6 +190,20 @@ class MainActivity : ComponentActivity() {
     private var playingTrack: Track? = null
     private var finishedTrack: Track? = null
 
+    /**
+     * The YouTube tab's own session, kept beside the chain's fields and not in place of them.
+     *
+     * [youtubeCount] is how many playable rows the search answered with, read from the view model's
+     * `searchCount`; the play bar shows on the YouTube tab only when it is above zero. [finishedHit] is
+     * the search tab's mirror of [finishedTrack] - the stream ran to its end and the bar's middle button is
+     * the replay glyph. [ytRows] and [ytChecked] paint the row the session is standing on, the way the
+     * chain list's checked row does.
+     */
+    private var youtubeCount: Int = 0
+    private var finishedHit: Boolean = false
+    private val ytRows = ArrayList<TextView>()
+    private var ytChecked: Int = -1
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The desktop is dark: `mode` resolves to Dark on this machine, and the bar is painted with that
@@ -230,7 +245,7 @@ class MainActivity : ComponentActivity() {
         // is deliberate: the player keeps reporting states after a finish (a stopped player reports IDLE,
         // which is the play glyph), and those later states must not wipe the replay out from under a
         // track that is sitting finished.
-        player.reportPlayback { state -> playbar.paintPlay(if (finishedTrack != null) Playback.ENDED else state) }
+        player.reportPlayback { state -> playbar.paintPlay(if (finishedTrack != null || finishedHit) Playback.ENDED else state) }
         // A track that ran to its end is where "stop after current" and shuffle are decided, exactly as it
         // is on the desktop: this is the only place a session advances itself, and the only place a "once"
         // is spent.
@@ -498,7 +513,12 @@ class MainActivity : ComponentActivity() {
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                    model.searchYouTube(text.toString()); true
+                    model.searchYouTube(text.toString())
+                    // The keyboard covers the results the search is about to bring back; the bar that drives
+                    // them steps aside while it is up, so asking for a search puts the keyboard away and lets
+                    // the bar - and the list of results - onto the screen it was covering.
+                    putKeyboardAway()
+                    true
                 } else false
             }
         }
@@ -529,8 +549,12 @@ class MainActivity : ComponentActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
         )
         renderYouTubeResults(model.searchRows.value)
+        // The pane is a weighted child of the column, not a full-height one. A child given MATCH_PARENT in a
+        // vertical column takes the whole height and starves the play bar added after it to zero - the bar is
+        // on the screen but laid out with no room. The chain list and the sync list are weighted for the same
+        // reason; the search pane is weighted so the bar below it keeps its own row.
         column.addView(searchPane, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
         ))
 
         // There is no `Take` press on this page, and there is no `Play` beside one. A row pressed twice is
@@ -1056,6 +1080,16 @@ class MainActivity : ComponentActivity() {
         rebuildCards()
     }
 
+    /** A check seam: move the player page to a named tab, the way picking a tab does. */
+    internal fun showTabForTest(key: String) {
+        model.selectTab(key)
+    }
+
+    /** A check seam: paint the search tab with named rows as real hits, count included, the way a search answers. */
+    internal fun showSearchHitsForTest(rows: List<String>) {
+        model.setSearchRowsForTest(rows)
+    }
+
 
     /** The number the Settings page's box is showing, which is not necessarily the number saved. */
     internal fun shownIntervalMinutes(): Int = intervalBox.text.toString().toIntOrNull() ?: -1
@@ -1258,6 +1292,10 @@ class MainActivity : ComponentActivity() {
      * top.
      */
     private fun pressPlayPause() {
+        if (PlayerTabs.isSearch(model.selectedTabKey.value)) {
+            pressPlayPauseYouTube()
+            return
+        }
         val finished = finishedTrack
         if (finished != null) {
             startTrack(finished)
@@ -1288,7 +1326,7 @@ class MainActivity : ComponentActivity() {
             playerLine.text = PlaybackWords.noPrevious
             return
         }
-        playAt(moved)
+        playItemAt(moved)
     }
 
     private fun pressNext() {
@@ -1297,13 +1335,22 @@ class MainActivity : ComponentActivity() {
             playerLine.text = PlaybackWords.noNext
             return
         }
-        playAt(moved)
+        playItemAt(moved)
     }
 
     private fun playAt(position: Int) {
         val track = trackRows.getOrNull(position) ?: return
         trackList.setItemChecked(position, true)
         startTrack(track)
+    }
+
+    /**
+     * Stand the bar on the item at [position] and play it - on a chain tab out of the files, on the search
+     * tab out of the YouTube results. The bar's Prev and Next do not know which list they are walking; this
+     * is the one place that reads which tab is on the screen and sends the press to the right kind of item.
+     */
+    private fun playItemAt(position: Int) {
+        if (PlayerTabs.isSearch(model.selectedTabKey.value)) playYouTubeAt(position) else playAt(position)
     }
 
     private fun pressShuffle() {
@@ -1330,6 +1377,10 @@ class MainActivity : ComponentActivity() {
      * "once" on the way.
      */
     private fun trackFinished() {
+        if (PlayerTabs.isSearch(model.selectedTabKey.value)) {
+            youtubeFinished()
+            return
+        }
         val finished = playingTrack ?: return
         finishedTrack = finished
         val armed = queue.stopAfter
@@ -1355,6 +1406,113 @@ class MainActivity : ComponentActivity() {
             return
         }
         startTrack(next)
+    }
+
+    // -- the YouTube tab's session --------------------------------------------------------
+
+    /**
+     * The search tab's play / pause, the same rule the chain's middle button follows.
+     *
+     * It reads the player the way [pressPlayPause] reads it - start a stopped stream, pause a playing one,
+     * replay a finished one from the top - and where a chain tab has a picked row to fall back on, the search
+     * tab falls back on the first result. The stream is a [StreamPlay] the view model resolved on its worker;
+     * the row that stands the bar on it is the row the bar's Play has a target in.
+     */
+    private fun pressPlayPauseYouTube() {
+        if (finishedHit) {
+            playYouTubeAt(queue.index)
+            return
+        }
+        val index = queue.index
+        if (index < 0) {
+            if (youtubeCount == 0) {
+                playerLine.text = PlaybackWords.nothingPlaying
+                return
+            }
+            playYouTubeAt(0)
+            return
+        }
+        if (player.exo.playbackState == Player.STATE_IDLE) {
+            playYouTubeAt(index)
+            return
+        }
+        if (player.exo.isPlaying) player.pause() else player.exo.playWhenReady = true
+    }
+
+    /**
+     * The search tab's track-end: the same "stop after current" and shuffle the chain's end honours, walking
+     * the resolved YouTube results. Advancing a YouTube row is asking the extractor for its stream, so the
+     * next row is resolved on the view model's worker and handed back through [playYouTubeStream].
+     */
+    private fun youtubeFinished() {
+        finishedHit = true
+        val armed = queue.stopAfter
+        if (queue.shouldStopAfterCurrent()) {
+            playbar.paintStopAfter(queue.stopAfter)
+            playerLine.text = if (armed == StopAfter.ALWAYS) PlaybackWords.stoppedAfterAlways
+            else PlaybackWords.stoppedAfterOnce
+            player.stop()
+            playbar.paintPlay(Playback.ENDED)
+            return
+        }
+        val moved = queue.next()
+        if (moved == null) {
+            playerLine.text = PlaybackWords.noNext
+            return
+        }
+        finishedHit = false
+        playYouTubeAt(moved)
+    }
+
+    /**
+     * A row of the search tab, pressed. One press stands the session on the row and checks it, so the bar's
+     * Play has a target; two presses on the same row play it, the double press being the same act a chain
+     * row's double press is. The rule is [RowTaps]'s, and the row is named by the words on it.
+     */
+    private fun ytRowPressed(index: Int, key: String) {
+        val twice = rowTaps.tapped(key, tapClockForChecks())
+        ytChecked = index
+        paintYtChecked()
+        queue.selectAt(index)
+        if (twice) playYouTubeAt(index)
+    }
+
+    /**
+     * Put the [position]th search row on the player. The signed stream is not here - it is resolved on the
+     * view model's worker and handed back to [playYouTubeStream] - so this stands the session on the row,
+     * checks it, clears any finished state, and asks the view model for that row's audio.
+     */
+    private fun playYouTubeAt(position: Int) {
+        if (position < 0 || position >= youtubeCount) return
+        queue.selectAt(position)
+        ytChecked = position
+        paintYtChecked()
+        finishedHit = false
+        playingTrack = null
+        playbar.showProgress(0L, 0L)
+        putKeyboardAway()
+        model.playSearchResult(position)
+    }
+
+    /** The row the search session is standing on, painted as picked - the chain list's checked row, by hand. */
+    private fun paintYtChecked() {
+        ytRows.forEachIndexed { i, row ->
+            row.setBackgroundColor(if (i == ytChecked) DesktopPalette.HOVER else Color.TRANSPARENT)
+        }
+    }
+
+    /**
+     * The bar's visibility: the keyboard's, and the tab's, and whether the search has anything to control.
+     *
+     * The bar steps aside while the keyboard is up, exactly as it always did, and comes back when it is down.
+     * On the search tab it is hidden until a search has answered with results - a bar over a tab with nothing
+     * to play is a bar with controls for a stream that does not exist. On a chain tab it is on whenever the
+     * keyboard is down, as it has always been.
+     */
+    private fun applyPlaybarVisibility() {
+        val search = PlayerTabs.isSearch(model.selectedTabKey.value)
+        val show = !keyboardWasUp && !(search && youtubeCount == 0)
+        playbar.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     // -- window helpers -------------------------------------------------------------------
@@ -1519,7 +1677,9 @@ class MainActivity : ComponentActivity() {
     private fun watchKeyboard() {
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
             val typing = insets.isVisible(WindowInsetsCompat.Type.ime())
-            playbar.visibility = if (typing) View.GONE else View.VISIBLE
+            val wasUp = keyboardWasUp
+            keyboardWasUp = typing
+            applyPlaybarVisibility()
             // The keyboard is taken as dismissed only on the fall from up to down. On the open animation
             // the insets read the keyboard as not-yet-visible for a beat while it slides up, and clearing
             // the focus on that beat is what left the field focused-without-a-caret - the underline losing
@@ -1527,10 +1687,9 @@ class MainActivity : ComponentActivity() {
             // has now gone down; the field, the search row and the words typed into it all stay put, and
             // re-focusing the field (a press on it) brings the keyboard back. Posted so a view state is not
             // changed inside the pass that is only meant to read the insets.
-            if (keyboardWasUp && !typing && searchField.hasFocus()) {
+            if (wasUp && !typing && searchField.hasFocus()) {
                 window.decorView.post { searchField.clearFocus() }
             }
-            keyboardWasUp = typing
             insets
         }
     }
@@ -1597,7 +1756,15 @@ class MainActivity : ComponentActivity() {
                 // A tab pinned with a long press moves in the strip, and the strip repaints the pins.
                 launch { model.pinnedTabs.collectLatest { showTab(model.selectedTabKey.value) } }
                 launch { model.tracks.collectLatest { showTracks(it) } }
-                launch { model.searchRows.collectLatest { renderYouTubeResults(it) } }
+                // The search's answer is the rows and their count together, and they are set in lockstep in
+                // the view model; collecting the count and reading the rows off it renders them with the count
+                // already in hand, so the bar's visibility gate reads the number of rows it is being shown.
+                launch {
+                    model.searchCount.collectLatest { count ->
+                        youtubeCount = count
+                        renderYouTubeResults(model.searchRows.value)
+                    }
+                }
                 launch {
                     model.streamRequest.collectLatest { request ->
                         if (request != null) playYouTubeStream(request)
@@ -1707,6 +1874,9 @@ class MainActivity : ComponentActivity() {
         val search = PlayerTabs.isSearch(key)
         trackList.visibility = if (search) View.GONE else View.VISIBLE
         searchPane.visibility = if (search) View.VISIBLE else View.GONE
+        // The YouTube tab has its own search box, so the tab row's magnifying glass - the search of the file
+        // list - is off on this tab: a tab with two search bars is a tab with one bar too many.
+        searchButton.visibility = if (search) View.GONE else View.VISIBLE
         // The search field searches the list of a chain tab. Moving to a different tab is a different list,
         // so the field is cleared - a search typed against one tab's names does not carry onto the next.
         // The field goes away with the search tab, which has no list to search.
@@ -1725,7 +1895,15 @@ class MainActivity : ComponentActivity() {
             // chain that came back are the same rows, and a person mid-pair on a list that merely repainted is
             // a person whose second press means the same thing the first one meant.
             rowTaps.forget()
+            // The search tab's rows are the session the bar walks. Re-seed it from the rows on the screen so
+            // the bar's presses, a tab away from a chain, stand on the YouTube results and not on the chain's
+            // files. The search tab's stream is a fresh session: its finished flag goes with the chain's.
+            youtubeCount = model.searchCount.value
+            finishedHit = false
+            ytChecked = -1
+            renderYouTubeResults(model.searchRows.value)
         }
+        applyPlaybarVisibility()
     }
 
     /**
@@ -1737,17 +1915,47 @@ class MainActivity : ComponentActivity() {
      */
     private fun renderYouTubeResults(rows: List<String>) {
         ytResults.removeAllViews()
+        ytRows.clear()
         rows.forEachIndexed { index, line ->
-            ytResults.addView(
-                TextView(this).apply {
-                    text = line
-                    textSize = 15f
-                    setPadding(0, dp(8), 0, dp(8))
-                    isClickable = true
-                    setOnClickListener { model.playSearchResult(index) }
-                },
-            )
+            val row = TextView(this).apply {
+                text = line
+                textSize = 15f
+                setPadding(0, dp(8), 0, dp(8))
+                isClickable = true
+                isFocusable = true
+                // A row is the words the view model built - the title, and the channel and length under it -
+                // and it is pressed the way a chain row is: one press stands the bar on it, two presses on the
+                // same row play it. The row is named by the words on it, exactly as a chain row is named by
+                // the file on it, so [RowTaps] reads a deliberate pair across a repaint.
+                setOnClickListener { ytRowPressed(index, line) }
+            }
+            ytRows.add(row)
+            ytResults.addView(row)
         }
+        // The rows on the screen are the list the bar walks. Seed the session with them the way the chain's
+        // rows are seeded, keeping the row the session is standing on across a repaint; the bar's shuffle and
+        // square say what this session is set to. The tab is built before the bar exists on it - the initial
+        // paint runs with no bar on the page yet - so the bar's own painting is only done once it is there.
+        if (PlayerTabs.isSearch(model.selectedTabKey.value)) {
+            queue.reseed(rows, queue.current())
+            ytChecked = queue.index
+            paintYtChecked()
+            // Results have answered, so the keyboard that was up to type the search is put away: the bar steps
+            // aside while the keyboard is up, and the rows the search brought back are the reason the bar is
+            // wanted. Putting the keyboard away here is what lets the controls onto the results. The bar's
+            // keyboard gate is released directly, not left to the keyboard's down-edge insets: a keyboard put
+            // away on purpose is down by intent, and waiting on the dismiss animation's insets is what left
+            // the bar hidden behind a keyboard that was, in fact, gone.
+            if (youtubeCount > 0) {
+                keyboardWasUp = false
+                putKeyboardAway()
+            }
+            if (::playbar.isInitialized) {
+                playbar.paintStopAfter(queue.stopAfter)
+                playbar.paintShuffle(queue.shuffled)
+            }
+        }
+        if (::playbar.isInitialized) applyPlaybarVisibility()
     }
 
     /** Hand the player a stream a search row asked for. The signed URL is never put on a status line. */

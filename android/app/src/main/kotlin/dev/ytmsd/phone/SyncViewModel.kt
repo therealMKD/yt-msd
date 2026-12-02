@@ -208,6 +208,18 @@ class SyncViewModel : ViewModel() {
     private val _searchRows = MutableStateFlow(SearchTab.rows)
     val searchRows: StateFlow<List<String>> = _searchRows.asStateFlow()
 
+    /**
+     * How many real hits the current [searchRows] shows.
+     *
+     * It is kept beside [searchRows] and not derived from them on the window's side, because the rows are
+     * words and a window deciding "are there results" by reading the words is a window guessing at its own
+     * status lines. The count is the number of playable rows: 0 before a search, while one is in flight, on
+     * an error, and when a search answered empty; the hit count when hits arrived. The play bar on the
+     * YouTube tab shows only when this is above zero.
+     */
+    private val _searchCount = MutableStateFlow(0)
+    val searchCount: StateFlow<Int> = _searchCount.asStateFlow()
+
     /** The hits behind the current [searchRows], so a row press names the video its row shows. */
     private var searchHits: List<YouTubeHit> = emptyList()
 
@@ -374,9 +386,11 @@ class SyncViewModel : ViewModel() {
         if (wanted.isEmpty()) {
             searchHits = emptyList()
             _searchRows.value = SearchTab.prompt()
+            _searchCount.value = 0
             return
         }
         _searchRows.value = listOf("Searching YouTube ...")
+        _searchCount.value = 0
         setStatus("Searching YouTube for \"$wanted\" ...")
         work.submit {
             val hits = try {
@@ -386,6 +400,7 @@ class SyncViewModel : ViewModel() {
                 if (token == searchToken.get()) {
                     searchHits = emptyList()
                     _searchRows.value = listOf(words)
+                    _searchCount.value = 0
                     setStatus(words, StatusKind.ERROR)
                 }
                 return@submit
@@ -394,12 +409,24 @@ class SyncViewModel : ViewModel() {
             if (token != searchToken.get()) return@submit
             searchHits = hits
             _searchRows.value = if (hits.isEmpty()) SearchTab.noResults() else hits.map { it.label() }
+            _searchCount.value = hits.size
             setStatus(
                 if (hits.isEmpty()) "No YouTube results for \"$wanted\"."
                 else "${hits.size} result(s) for \"$wanted\". Tap a row to play it.",
                 if (hits.isEmpty()) StatusKind.INFO else StatusKind.SUCCESS,
             )
         }
+    }
+
+    /**
+     * A check seam: put [rows] on the search tab as real hits, the count included, exactly as a completed
+     * search publishes them. [searchHits] is filled with matching placeholder hits so a row press has
+     * something to name; no extractor runs and no network is asked.
+     */
+    internal fun setSearchRowsForTest(rows: List<String>) {
+        searchHits = List(rows.size) { YouTubeHit("test-$it", "test-$it", "", 0) }
+        _searchRows.value = rows
+        _searchCount.value = rows.size
     }
 
     /**
