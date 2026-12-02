@@ -11,6 +11,7 @@ import os
 import sys
 import threading
 from collections import OrderedDict
+from pathlib import Path
 # ThreadPoolExecutor is named from the module that defines it, not from concurrent.futures, for the
 # reason written out at that import in the entry point: 3.15 hands it over with a "lazy from", and
 # the deferred binding is not callable.
@@ -23,9 +24,16 @@ from yt_msd.paths import program_folder
 from yt_msd.sync.config import SyncConfigManager
 from yt_msd.sync.discovery import UDPBeaconBroadcaster
 from yt_msd.sync.host import HostFolderWatcher, SyncHostServer
+from yt_msd.sync import transcode
 from yt_msd.sync.lan import HOST_UP_SYNC_REQUEST_DELAY_MS, get_current_wifi_ssid
 from yt_msd.ui.render import LOCAL_RENDER_ROW_HEIGHT_GUESS
 from yt_msd.ui.widgets import THUMB_HOVER_RECHECK_MS, THUMBNAIL_FETCH_WORKERS
+
+# How often the window checks its phone-copy cache for copies nobody has asked for lately. Well inside
+# transcode.PHONE_COPY_IDLE_SECONDS, the idle window itself: a copy is gone within ten minutes of
+# crossing thirty, and each check is a folder of deletes rather than a disk scan worth scheduling.
+PHONE_COPY_SWEEP_INTERVAL_MS = 5 * 60 * 1000
+
 
 class BootstrapMixin:
     def __init__(self):
@@ -441,10 +449,20 @@ class BootstrapMixin:
         self.sync_timer = QTimer(self)
         self.sync_timer.timeout.connect(self._auto_sync_client_chains)
 
+        # Phone-Copy Cache Sweep Timer: the small copies this machine's host makes for phones are
+        # derived audio, and a chain that has finished with this machine stops touching the copies it
+        # pulled. This is the timer that notices.
+        self.phone_copy_sweep_timer = QTimer(self)
+        self.phone_copy_sweep_timer.setInterval(PHONE_COPY_SWEEP_INTERVAL_MS)
+        self.phone_copy_sweep_timer.timeout.connect(self._sweep_phone_copies_now)
+
         # Start host server, UDP beacon, folder watchers, and client check on a background thread
         def _deferred_sync_startup():
             def _bg_init():
                 try:
+                    # Before the server takes a single connection: the cache a phone is served out of
+                    # belongs to the session serving it.
+                    self._reset_phone_copy_cache_for_start()
                     self.sync_host_server.start()
                     self.udp_beacon.start()
                     self.refresh_sync_watchers()
@@ -452,6 +470,7 @@ class BootstrapMixin:
                     pass
             threading.Thread(target=_bg_init, daemon=True).start()
             self._update_sync_timer()
+            self.phone_copy_sweep_timer.start()
             # A chain saved by 3.0-3.4 has no visibility setting, and this is where that is noticed:
             # late enough that the main window is up to hold the box, and before a client on the
             # network has had the chance to find such a chain and surprise the user with it instead.
@@ -471,3 +490,92 @@ class BootstrapMixin:
             self._apply_host_window_geometry()
 
         QApplication.instance().installEventFilter(self)
+
+    # ── PHONE-COPY CACHE LIFETIME ─────────────────────────────────────────────
+    #
+    # A phone pull asks this machine's host to make a small copy of a recording, and the copy lands in
+    # `yt-msd-gui/phone-copies` so the next pull of the same recording is a file read rather than a
+    # ffmpeg run. That folder is derived audio - a copy of a file that is in a hosted folder, and
+    # making it again costs a conversion and not a loss - so the window owns when it is thrown away,
+    # and it owns all three of the ways:
+    #
+    #   on the way in  - `_reset_phone_copy_cache_for_start`, before the host takes a connection, so a
+    #                    phone is never served the bytes a previous session made
+    #   on the way out - `_clear_phone_copies_for_exit`, from `shutdown_for_exit` in the entry point,
+    #                    so the folder a person has watched reach a gigabyte is gone when the program
+    #                    closes and not a folder they have to open File Explorer at
+    #   while open     - `_sweep_phone_copies_now`, every PHONE_COPY_SWEEP_INTERVAL_MS, for the copies
+    #                    no phone has asked for in transcode.PHONE_COPY_IDLE_SECONDS
+    #
+    # The rule is here and not in `sync/transcode.py` because this is the program that knows when a
+    # session begins and ends. The cache's own module keeps the entries, the lock over them, the
+    # touches that say an entry is in use, and the two folder sweeps.
+
+    def _phone_copy_cache_root(self) -> Path:
+        """Point the cache module at this window's host's own folder, and say what that is.
+
+        `SyncHostServer` is the protocol end, so it is where the folder is named, and `transcode` is
+        the code that writes into it; a clear run without this call would clear the module's own
+        system-temp default and leave the app's folder where it is. `host.py` applies the same folder
+        on every pull it serves - this is that call, made once, at the points where the window needs
+        the answer.
+        """
+        root = getattr(self.sync_host_server, "phone_copy_root", None)
+        if root:
+            return transcode.set_phone_copy_root(root)
+        return transcode.phone_copy_root()
+
+    def _reset_phone_copy_cache_for_start(self) -> int:
+        """Throw away every small copy the last session left, on the way into this one.
+
+        Runs on the startup thread the sync services start on, which is the only place it can run: it
+        is a folder of deletes, the window is already on screen at 150 ms, and a phone can find this
+        machine's beacon a second later. Returns how many went; nothing shows it, because a start that
+        throws away last week's conversions is a start that says nothing about them.
+        """
+        try:
+            self._phone_copy_cache_root()
+            return transcode.clear_phone_copies()
+        except Exception:
+            return 0
+
+    def _clear_phone_copies_for_exit(self) -> int:
+        """Throw away every small copy, on the way out.
+
+        Called from `shutdown_for_exit`, on the thread closing the window, and deliberately not on a
+        worker: the interpreter exits moments later and takes its daemon threads with it, so a clear
+        left to a thread is a clear that leaves its files where they are. A hosted folder of a few
+        thousand songs converts to a cache of a gigabyte; deleting it is a folder of unlinks, and it
+        is the last thing a closing yt-msd does, after the LAN services it served those files out of
+        have stopped.
+        """
+        try:
+            self._phone_copy_cache_root()
+            return transcode.clear_phone_copies()
+        except Exception:
+            return 0
+
+    def _sweep_phone_copies_now(self) -> None:
+        """Throw away the small copies no phone has asked for in half an hour.
+
+        The timer's own turn, so it runs off the GUI thread: this is deletes over a folder on a disk
+        that may be spinning, on a machine that is also playing audio, and the window has no business
+        waiting for it. The sweep holds the cache lock for its pass, so a conversion in flight and a
+        copy being streamed are both ahead of it; the folder is applied on this thread, where reading
+        the host's setting is safe, and handed to the worker.
+        """
+        if getattr(self, "_phone_copy_sweep_running", False):
+            return
+        self._phone_copy_sweep_running = True
+        root = self._phone_copy_cache_root()
+
+        def _sweep():
+            try:
+                transcode.set_phone_copy_root(root)
+                transcode.sweep_phone_copies()
+            except Exception:
+                pass
+            finally:
+                self._phone_copy_sweep_running = False
+
+        threading.Thread(target=_sweep, daemon=True).start()

@@ -47,15 +47,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC_DIR = os.path.dirname(HERE)                       # `GUI Source Code`, where the README says to run from
 LOG_DIR = os.path.join(HERE, "copy", "logs")
 
-# The gate, in the README's order, with the count that order is measured against (1454 on 26 Nov 2026).
+# The gate, in the README's order, with the count that order is measured against (1484 on 2 Dec 2026).
 # A script's real count is read out of its own last line; these numbers only say what to compare it to,
 # and a difference is printed rather than silenced.
 GATE = [
     ("playback", "probe_playback.py", 565),
     ("sync", "probe_sync.py", 257),
-    ("phone_wire", "probe_phone_wire.py", 39),
-    ("windows", "probe_windows.py", 362),
-    ("shell", "probe_shell.py", 75),
+    ("phone_wire", "probe_phone_wire.py", 57),
+    ("windows", "probe_windows.py", 371),
+    ("shell", "probe_shell.py", 78),
     ("export", "probe_export.py", 70),
     ("trace", "probe_trace.py", 42),
     ("local_pane", "probe_local_pane.py", 16),

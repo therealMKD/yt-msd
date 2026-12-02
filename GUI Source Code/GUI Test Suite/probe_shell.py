@@ -755,6 +755,31 @@ check("SH-D15 the window silences the dialogs at the top of its shutdown, before
       and _silenced_at < _saves_at and _silenced_at < _stops_timers_at,
       (_silenced_at, _saves_at, _stops_timers_at))
 
+# The phone-copy cache: the small copies this machine's host made for phones, which are derived audio
+# and which nobody is serving any more once the LAN services are down. Where the clear sits in the
+# shutdown is the whole of the promise - after the services, so no host thread is mid-write to a file
+# being deleted, and on this thread, because the interpreter exits moments later and takes its daemon
+# threads with it.
+_clear_cache_at = next((offset for offset, line in _shutdown_body
+                        if "_clear_phone_copies_for_exit()" in line), None)
+_lan_stopped_at = next((offset for offset, line in _shutdown_body
+                        if "'udp_beacon', 'sync_host_server'" in line), None)
+_watchers_at = next((offset for offset, line in _shutdown_body
+                     if "self.host_watcher.stop_all" in line), None)
+check("SH-D16 the window throws away the phone-copy cache on the way out, after the LAN services it was served out of have stopped",
+      _clear_cache_at is not None and _lan_stopped_at is not None
+      and _lan_stopped_at < _clear_cache_at
+      and (_watchers_at is None or _clear_cache_at < _watchers_at),
+      (_lan_stopped_at, _clear_cache_at, _watchers_at))
+check("SH-D17 and it runs that clear itself rather than handing it to a thread - a daemon thread is killed by the interpreter exit that follows, and the files it had not deleted stay where they are",
+      _clear_cache_at is not None
+      and not any("Thread" in line and "_clear_phone_copies" in line for _offset, line in _shutdown_body),
+      _shutdown_body[_clear_cache_at - 1] if _clear_cache_at else None)
+check("SH-D18 the cache sweep's timer is stopped with every other timer, so a sweep that is due cannot be fired at a window that is going away",
+      _stops_timers_at is not None
+      and any("phone_copy_sweep_timer" in line for _offset, line in _shutdown_body),
+      [line.strip() for _offset, line in _shutdown_body if "timer" in line][:6])
+
 # ===========================================================================
 # SH-E: the seams these checks reach, and everything handed back
 # ===========================================================================

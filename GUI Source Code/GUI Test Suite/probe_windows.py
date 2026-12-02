@@ -1,6 +1,6 @@
 """The windows regression harness.
 
-Sections WN-A..WN-M cover the windows half of `GUI Source Code/yt-msd-gui.pyw`: the settings window
+Sections WN-A..WN-P cover the windows half of `GUI Source Code/yt-msd-gui.pyw`: the settings window
 and where each of its controls writes, the three windows that build a sync chain (host, client,
 removable drive), the sync manager that lists and pauses and removes them, the playlist picker, the
 tray progress bubble, the three update windows, the rename-from-metadata window, the two things
@@ -13,7 +13,9 @@ visible when this choice existed, and the start of the main window itself - a sa
 saved session behind it, which is how a new install starts, the box a copy shows the first time it
 starts as a version it has not reported before and the record that keeps it a once-only box, and the
 message a Host sends the clients of its chains when it comes up along with what a client does when it
-reads one.
+reads one; and the small copies this machine's host makes for the phones that pull its library - the
+folder they are kept in, the start and the close that throw them away, the sweep that runs while the
+window is open, and the names a sweep is allowed to delete.
 
 Recipe (AI Readme section 20): the `.pyw` is copied to a throwaway `.py` in this folder's `copy/` and
 imported, and the windows are driven directly against a stand-in for the main window they are opened
@@ -81,6 +83,8 @@ from yt_msd.sync.host import cancel_push_offer as _close_push_offer
 from yt_msd.sync.host import cancel_restore_offer as _close_restore_offer
 from yt_msd.sync.host import issue_push_code as _issue_push_offer
 from yt_msd.sync.host import issue_restore_code as _issue_restore_offer
+from yt_msd.sync import transcode
+from yt_msd.ui import bootstrap
 
 CHECKS = 0
 FAILS = []
@@ -3712,6 +3716,138 @@ check("WN-N51 both whole-config imports finish by making the window, the file an
       and "GET_CONFIG" in _sync_client_source and "GET_CONFIG" in _sync_host_source,
       [name for name in ("_apply_whole_config_import", "_reload_settings_into_ui",
                          "_write_settings_file") if name not in _pyw_source])
+
+# ===========================================================================
+# WN-P: the small copies this machine's host makes for phones, and when this window throws them away
+#
+# A phone pull asks the host to make a 128k or 96k copy of a recording, and that copy is kept so the
+# next pull of the same recording is a file read. Left on its own the folder is permanent: this
+# machine's own cache reached a gigabyte inside a month, with two and three entries for recordings that
+# were re-downloaded, re-normalised, and switched from 128k to 96k. So the window owns the folder's
+# lifetime - thrown away on the way in, on the way out, and swept while it is open - and the checks
+# below drive the window's own handlers, on the cache module's real folder.
+# ===========================================================================
+_CACHE_FIXTURE = fixture("phone-copy cache")
+_CACHE_ROOT = _CACHE_FIXTURE / "phone-copies"
+_CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+_HOUR_AGO = time.time() - 3600
+
+
+def _cache_entry(name, mtime):
+    """A cache entry that needed no conversion to exist: the file, with the date on it."""
+    path = _CACHE_ROOT / name
+    path.write_bytes(b"the bytes of a conversion")
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+class _CacheHost:
+    """The host, as far as the phone-copy rule reaches into it: the folder it was told to use."""
+    def __init__(self, root):
+        self.phone_copy_root = str(root)
+
+    def stop(self):
+        pass
+
+
+class _CacheWindow(bootstrap.BootstrapMixin):
+    """The window, as far as the phone-copy rule reaches into it.
+
+    The rule reads one thing off the window - the folder its host keeps small copies in - and
+    `shutdown_for_exit` reaches for everything else through `getattr` inside a `try`, so this is the
+    whole of what the handlers touch. It inherits the real mixin, because the handlers being driven
+    are the mixin's own methods and `shutdown_for_exit` calls one of them by name.
+    """
+    def __init__(self, root):
+        self.sync_host_server = _CacheHost(root)
+
+
+check("WN-P1 the window's cache handlers are the ones the running program is assembled from, not a copy this suite wrote",
+      mod.BootstrapMixin is bootstrap.BootstrapMixin
+      and all(hasattr(mod.BootstrapMixin, name) for name in
+              ("_phone_copy_cache_root", "_reset_phone_copy_cache_for_start",
+               "_clear_phone_copies_for_exit", "_sweep_phone_copies_now")),
+      seam.owned_by("BootstrapMixin"))
+
+_startup_left = [_cache_entry("last-session-128k-1700000000-4096.mp3", _HOUR_AGO),
+                 _cache_entry("last-session-96k-1700000000-4096.mp3", _HOUR_AGO),
+                 _cache_entry("last-session-128k-1700000000-4096.mp3.part", _HOUR_AGO)]
+_start_count = _CacheWindow(_CACHE_ROOT)._reset_phone_copy_cache_for_start()
+check("WN-P2 a start throws away every small copy the last session left, in the folder this window's host was told to use",
+      _start_count == 3 and not any(_CACHE_ROOT.iterdir())
+      and transcode.phone_copy_root() == _CACHE_ROOT
+      and transcode._LAST_USE == {},
+      (_start_count, [p.name for p in _CACHE_ROOT.iterdir()], transcode.phone_copy_root()))
+
+_cache_idle = _cache_entry("idle-128k-1700000000-4096.mp3", _HOUR_AGO)
+_cache_dead_part = _cache_entry("dead-96k-1700000000-4096.mp3.part", _HOUR_AGO)
+_cache_young = _cache_entry("working-128k-1700000000-4096.mp3", time.time())
+
+
+def _run_sweep_and_wait(window):
+    """Ask the window for a sweep, and stand by until the worker it handed it to has finished."""
+    window._sweep_phone_copies_now()
+    deadline = time.time() + 10.0
+    while getattr(window, "_phone_copy_sweep_running", False) and time.time() < deadline:
+        time.sleep(0.05)
+
+
+_run_sweep_and_wait(_CacheWindow(_CACHE_ROOT))
+check("WN-P3 the sweep running while the window is open takes the copy nobody has asked for in half an hour and the half-written file a killed conversion left behind, and leaves the copy inside the window",
+      not _cache_idle.exists() and not _cache_dead_part.exists() and _cache_young.exists(),
+      [p.name for p in _CACHE_ROOT.iterdir()])
+
+_SEEN_SWEEP_THREAD = {}
+_REAL_SWEEP = transcode.sweep_phone_copies
+
+
+def _sweep_that_says_who_ran_it(idle_seconds=transcode.PHONE_COPY_IDLE_SECONDS):
+    _SEEN_SWEEP_THREAD["ident"] = threading.get_ident()
+    return _REAL_SWEEP(idle_seconds)
+
+
+transcode.sweep_phone_copies = _sweep_that_says_who_ran_it
+try:
+    _sweep_window = _CacheWindow(_CACHE_ROOT)
+    _run_sweep_and_wait(_sweep_window)
+    _sweep_twice = _CacheWindow(_CACHE_ROOT)
+    _sweep_twice._phone_copy_sweep_running = True
+    _sweep_twice._sweep_phone_copies_now()
+finally:
+    transcode.sweep_phone_copies = _REAL_SWEEP
+check("WN-P4 the sweep runs on a worker thread and not on the thread the timer fired on - it is deletes over a folder on a disk that may be spinning, on a machine that is playing audio",
+      _SEEN_SWEEP_THREAD.get("ident") is not None
+      and _SEEN_SWEEP_THREAD["ident"] != threading.get_ident(),
+      (_SEEN_SWEEP_THREAD, threading.get_ident()))
+check("WN-P5 a sweep already running is not started again by the next tick of the timer",
+      _sweep_twice._phone_copy_sweep_running is True, _sweep_twice._phone_copy_sweep_running)
+
+check("WN-P6 the sweep runs well inside the idle window it measures, so a copy is gone within ten minutes of going idle rather than at some later point nobody scheduled",
+      0 < bootstrap.PHONE_COPY_SWEEP_INTERVAL_MS < transcode.PHONE_COPY_IDLE_SECONDS * 1000,
+      (bootstrap.PHONE_COPY_SWEEP_INTERVAL_MS, transcode.PHONE_COPY_IDLE_SECONDS))
+
+_bg_init_body = _bootstrap_source.split("def _bg_init():", 1)[-1].split("threading.Thread(target=_bg_init")[0]
+check("WN-P7 the start clears the cache on the startup thread, before the host server takes a single connection - a phone can find this machine's beacon a second after the window is on screen",
+      "self._reset_phone_copy_cache_for_start()" in _bg_init_body
+      and "self.sync_host_server.start()" in _bg_init_body
+      and _bg_init_body.index("self._reset_phone_copy_cache_for_start()")
+      < _bg_init_body.index("self.sync_host_server.start()")
+      and "self.phone_copy_sweep_timer = QTimer(self)" in _bootstrap_source
+      and "self.phone_copy_sweep_timer.setInterval(PHONE_COPY_SWEEP_INTERVAL_MS)" in _bootstrap_source
+      and "self.phone_copy_sweep_timer.start()" in _bootstrap_source,
+      [line.strip() for line in _bg_init_body.splitlines() if line.strip()][:8])
+check("WN-P8 the sweep the window runs is the cache module's own rule, with no idle window of the GUI's own invented beside it",
+      "transcode.sweep_phone_copies()" in _bootstrap_source
+      and "sweep_phone_copies(" not in _bootstrap_source.replace("transcode.sweep_phone_copies()", ""),
+      [line.strip() for line in _bootstrap_source.splitlines() if "sweep_phone_copies" in line])
+
+_exit_left = [_cache_entry("to-the-exit-128k-1700000000-4096.mp3", time.time()),
+              _cache_entry("to-the-exit-96k-1700000000-4096.mp3.part", _HOUR_AGO),
+              _cache_entry("a recording of somebody's.mp3", _HOUR_AGO)]
+mod.MainApp.shutdown_for_exit(_CacheWindow(_CACHE_ROOT))
+check("WN-P9 a close run through the window's own whole shutdown leaves no small copy behind - and takes none of what the cache did not write",
+      not _exit_left[0].exists() and not _exit_left[1].exists() and _exit_left[2].exists(),
+      [p.name for p in _CACHE_ROOT.iterdir()])
 
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)
 check("WN-F9 every folder this suite wrote is gone again", not FIXTURE_ROOT.exists())

@@ -24,6 +24,21 @@ so a phone's folder says in its own name which copy of the recording it is holdi
 `protocol.transcoded_filename`, the one place that shape is written, which the phone uses to decide
 what it already has.
 
+The cache is bounded, and by three rules, because a conversion cache that is only ever added to is a
+folder of derived audio that grows past the library it was made from: a re-downloaded, re-normalised or
+renamed recording names a new entry and leaves the old one behind, and a chain moved from 128k to 96k
+names a second shape of every file in the library.
+
+  A phone copy is thrown away when it stops being useful. `clear_phone_copies` is called by the app on
+  the way in and on the way out, so a session never serves bytes a previous session made, and
+  `sweep_phone_copies` throws away an entry that has been sat untouched for
+  `PHONE_COPY_IDLE_SECONDS` - a copy nobody has pulled in half an hour is a copy the phone already
+  holds, and the next phone that wants it pays one ffmpeg run.
+
+What decides an entry's age is its last touch and not its date on disk: `cache_path_for` keys the entry
+on the source's date, so a conversion made now of a recording downloaded last month has last month in
+its name, and sweeping by date alone would delete a conversion the moment it is made.
+
 Qt-free and LAN-free like the rest of `yt_msd.sync`. Nothing here knows about chains, which profile a
 chain prefers, or windows; `host.py` decides when to ask for a copy, and this makes one.
 """
@@ -31,6 +46,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -45,6 +61,18 @@ from yt_msd.sync.transfer import compute_file_sha256
 _DEFAULT_ROOT = Path(tempfile.gettempdir()) / "yt-msd-phone-copies"
 _ROOT = _DEFAULT_ROOT
 
+# How long a conversion may sit untouched before it is thrown away. Half an hour is the phone's own
+# rhythm, not a number out of the air: a phone that has pulled a file has the file, a phone that is
+# working through a library is pulling one every couple of seconds, and an entry nobody has asked for
+# in thirty minutes is an entry the phone already holds. Re-making one costs one ffmpeg run.
+PHONE_COPY_IDLE_SECONDS = 1800.0
+
+# The extensions a cache entry can be written with: the published conversion and the half-written file
+# it is renamed from. `clear_phone_copies` and `sweep_phone_copies` sweep both, so an interrupted
+# conversion cannot outlive the session that started it.
+_CACHE_SUFFIXES = (".mp3", ".part")
+
+
 # How many threads ffmpeg uses for each conversion, and how many conversions run in parallel.
 # Both are read from the host's `normalization_threads` (the same Settings value the normalizer uses):
 # a host with 8 threads has 8 cores to convert with, and a phone pulling 200 files at 128k should not
@@ -56,6 +84,18 @@ _THREADS: int = 1
 # work the lock covers is a finished ffmpeg run and two file operations, so the chain that arrives
 # second waits for a rename - and the conversion it is waiting for is the conversion it needs.
 _CACHE_LOCK = threading.Lock()
+
+# When each cache entry was last asked for. The table is the point of `last_touch_for`: an entry's
+# date on disk is the date of the recording it was made from, which says nothing about whether
+# anybody is using it.
+#
+# Written and read without the cache lock, on purpose. `_note_use` is called from inside
+# `_CACHE_LOCK` on the cache-hit path of `phone_copy`, and `_CACHE_LOCK` is not reentrant, so a
+# locked touch would be a lock taken twice by one thread and a sync that never answers. A dict
+# item assignment and a `dict.get` are each one CPython bytecode, so they cannot interleave into a
+# torn value; the worst a sweep can do with a touch racing it is notice an entry one round later.
+_LAST_USE = {}
+
 
 # How long a conversion is allowed to take. Measured on 2026-11-29 with the ffmpeg 8.0.1 this machine
 # has: libmp3lame at 128k runs at roughly 200x realtime (106 seconds of audio in 0.6 seconds), so an
@@ -73,6 +113,52 @@ def set_phone_copy_root(path) -> Path:
     _ROOT = Path(path) if path else _DEFAULT_ROOT
     _ROOT.mkdir(parents=True, exist_ok=True)
     return _ROOT
+
+
+def _note_use(target) -> float:
+    """Say this cache entry was just handed to a phone. Returns the stamp written."""
+    stamp = time.time()
+    _LAST_USE[Path(target)] = stamp
+    return stamp
+
+
+def last_touch_for(path) -> float:
+    """When `path` was last asked for, as a `time.time()` number.
+
+    The later of the touch table and the file's own date. The table is what a cache hit writes and
+    what a conversion written now gets for free; the file's date is what an entry has when nobody has
+    asked for it this session, and what a `.part` being written by ffmpeg carries as ffmpeg fills it.
+    Zero is a file that is not there: a sweep wants an answer for a folder entry that vanished
+    mid-sweep, and "oldest possible" is the answer that deletes it.
+    """
+    path = Path(path)
+    try:
+        written = path.stat().st_mtime
+    except OSError:
+        return 0.0
+    return max(_LAST_USE.get(path, 0.0), written)
+
+
+def is_cache_entry(name) -> bool:
+    """Say whether a file name in the cache folder is an entry this module wrote.
+
+    Both sweeps ask this before they delete, and it is the one protection a sweep of derived audio
+    needs. `cache_path_for` writes a name with four parts at the end - the source's stem, the
+    profile, the source's date, the source's size - and a file that does not carry all four is a file
+    this module did not write: a recording a person dropped into the folder, a copy an older version
+    of this cache wrote in a shape this one does not use, a file the folder's owner keeps for some
+    reason of their own. Deleting those is not what a cache sweep is for, and a name test the sweep
+    does not pass is a file that stays where it is.
+    """
+    name = str(name)
+    stem = name[: -len(".part")] if name.endswith(".part") else name
+    if not stem.endswith(".mp3"):
+        return False
+    parts = stem[: -len(".mp3")].rsplit("-", 3)
+    if len(parts) != 4 or not parts[0]:
+        return False
+    _, profile, written, size = parts
+    return profile in protocol.TRANSCODE_PROFILES and written.isdigit() and size.isdigit()
 
 
 def set_threads(n: int) -> int:
@@ -170,6 +256,10 @@ def phone_copy(source, profile: str) -> Tuple[Optional[Path], str]:
     target = cache_path_for(source, profile)
     with _CACHE_LOCK:
         if target.is_file() and target.stat().st_size > 0:
+            # The touch is written here and not in the caller: a cache hit is the one event that keeps
+            # an entry alive, and a hit that was not noticed is an entry a sweep deletes out from
+            # under a phone that is pulling its library one file at a time.
+            _note_use(target)
             return target, ""
         target.parent.mkdir(parents=True, exist_ok=True)
         sink = target.with_name(target.name + ".part")
@@ -201,6 +291,7 @@ def phone_copy(source, profile: str) -> Tuple[Optional[Path], str]:
             return None, (f"ffmpeg refused to convert {source.name} to {profile}"
                           + (f": {detail}" if detail else ""))
         sink.replace(target)
+        _note_use(target)
         return target, ""
 
 
@@ -210,15 +301,63 @@ def clear_phone_copies() -> int:
     The cache is derived data - every file in it is a conversion of a file that is in a hosted folder,
     and making it again is a ffmpeg run rather than a loss - which is why this is safe to expose, and
     why a probe can call it between checks.
+
+    The app calls it twice per session: on the way in, so the first phone that connects to a started
+    yt-msd is served conversions made by that yt-msd and not bytes left by the last one, and on the
+    way out, so a person who has watched the cache reach a gigabyte sees it gone when the program
+    closes rather than a folder they have to open File Explorer at. `yt_msd.ui.bootstrap` names both
+    call sites, and `shutdown_for_exit` runs the exit clear on the thread that is closing the window -
+    a daemon thread is killed at the interpreter exit that follows, and the files it had not deleted
+    would stay where they are.
+
+    Only the entries this module wrote go (`is_cache_entry`). This is a folder a person can point
+    anywhere they like, and a clear of the cache has never been a clear of a library.
     """
     with _CACHE_LOCK:
         gone = 0
-        for stray in list(_ROOT.glob("*.mp3")) + list(_ROOT.glob("*.part")):
+        for stray in [p for suffix in _CACHE_SUFFIXES for p in _ROOT.glob("*" + suffix)
+                      if is_cache_entry(p.name)]:
             try:
                 stray.unlink()
                 gone += 1
             except OSError:
                 pass
+        _LAST_USE.clear()
+        return gone
+
+
+def sweep_phone_copies(idle_seconds: float = PHONE_COPY_IDLE_SECONDS) -> int:
+    """Throw away the conversions nobody has asked for recently, and answer how many went.
+
+    The rule is the app's, and it is the reason this is not `clear_phone_copies`: a chain syncing on a
+    schedule keeps its entries warm, and a chain that has finished with this machine stops touching
+    them. An entry last asked for more than `idle_seconds` ago is a copy the phone already holds, so
+    the sweep deletes it and the next phone pays one ffmpeg run for it. An entry younger than the
+    window is left alone however old its bytes are - `cache_path_for` stamps the *source's* date into
+    the name, so a conversion of a recording downloaded last month is fresh the second it is made and
+    must survive the sweep that runs a minute later.
+
+    Half-written `.part` files are swept by the same clock, which is what makes this the whole
+    lifetime rule: a conversion in flight has a file ffmpeg is writing and a date minutes old, and a
+    `.part` left by a conversion that was killed has been sat at the same date for longer than the
+    window and goes with it. `idle_seconds` of zero is "everything now", which is a sweep a probe
+    asks for; it is not what the app's timer passes.
+
+    The entries this module wrote are the entries it deletes (`is_cache_entry`), whatever their age.
+    """
+    cutoff = time.time() - max(0.0, float(idle_seconds))
+    with _CACHE_LOCK:
+        gone = 0
+        for stale in [p for suffix in _CACHE_SUFFIXES for p in _ROOT.glob("*" + suffix)
+                      if is_cache_entry(p.name)]:
+            if last_touch_for(stale) > cutoff:
+                continue
+            try:
+                stale.unlink()
+                gone += 1
+            except OSError:
+                continue
+            _LAST_USE.pop(stale, None)
         return gone
 
 
@@ -249,6 +388,10 @@ def prefetch_phone_copies(sources: List[Path], profile: str) -> int:
         target = cache_path_for(source, profile)
         with _CACHE_LOCK:
             if target.is_file() and target.stat().st_size > 0:
+                # Touched as a hit is: a prefetch that fills a cache the phone has not reached yet
+                # starts this entry's idle clock now, and the pull that arrives a minute later keeps
+                # it alive by touching it again.
+                _note_use(target)
                 return True
             target.parent.mkdir(parents=True, exist_ok=True)
             sink = target.with_name(target.name + ".part")
@@ -268,6 +411,7 @@ def prefetch_phone_copies(sources: List[Path], profile: str) -> int:
                 sink.unlink(missing_ok=True)
                 return False
             sink.replace(target)
+            _note_use(target)
             return True
 
     workers = min(_THREADS, len(sources))

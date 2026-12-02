@@ -18,6 +18,10 @@ moves is driven here against a real `SyncHostServer` over a real socket.
                copies a host with ffmpeg makes for a phone: the 128k and 96k shapes with their own names,
                sizes, checksums and bytes, the host's conversion cache, the refusals, and what a host with
                no ffmpeg says
+  PW51 - PW57  how long a small copy lives: the half-hour window, the sweep that takes an idle entry and
+               the half-written file a killed conversion left behind, the touch a cache hit writes so a
+               phone working through a library is not pulled out from under, and the names a sweep is
+               allowed to delete
 
 Recipe, and it is the one suite in this folder that is different: this suite does not copy
 `GUI Source Code/yt-msd-gui.pyw` and does not use `harness_seam.py`. A phone speaks to the `yt_msd`
@@ -837,6 +841,96 @@ else:
 
     check("PW42-PW49 the small-copy checks need this machine's ffmpeg", False,
           "ffmpeg not found; these checks are not run without it")
+
+# ---------------------------------------------------------------------------
+# PW51 - PW57: how long a small copy lives.
+#
+# A conversion cache that is only ever added to grows past the library it was made from: a chain moved
+# from 128k to 96k names a second shape of every file in the folder, a re-downloaded recording names a
+# new stamp and leaves the old one behind, and this machine's own cache reached a gigabyte inside a
+# month of phone syncing. So the cache has a lifetime, and these checks are the whole of it - the
+# clear, the idle sweep, the touch that keeps a phone mid-library standing on solid ground, and the
+# name test that keeps a sweep of derived audio from becoming a sweep of somebody's library.
+#
+# They need no conversion and no ffmpeg: an entry is a file with the name `cache_path_for` writes, and
+# what is being measured is a date, a name and a folder.
+# ---------------------------------------------------------------------------
+
+transcode.set_phone_copy_root(PHONE_COPIES)
+HOUR_AGO = time.time() - 3600
+
+
+def cache_entry(name, mtime, body=b"the bytes of a conversion"):
+    """A cache entry that did not need a conversion to exist: the file, dated."""
+    path = PHONE_COPIES / name
+    path.write_bytes(body)
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+check("PW51 an untouched small copy is thrown away after half an hour",
+      transcode.PHONE_COPY_IDLE_SECONDS == 1800.0, transcode.PHONE_COPY_IDLE_SECONDS)
+
+idle_entry = cache_entry("gone-128k-1700000000-4096.mp3", HOUR_AGO)
+idle_part = cache_entry("abandoned-96k-1700000000-4096.mp3.part", HOUR_AGO)
+young_entry = cache_entry("kept-128k-1700000000-4096.mp3", time.time())
+old_source_made_now = cache_entry("lastmonth-128k-1690000000-8192.mp3", time.time())
+SWEPT = transcode.sweep_phone_copies()
+check("PW52 a sweep takes an entry nobody has asked for in half an hour, and the half-written file a killed conversion left behind",
+      not idle_entry.exists() and not idle_part.exists() and SWEPT == 2,
+      (idle_entry.exists(), idle_part.exists(), SWEPT))
+check("PW53 a sweep leaves an entry inside the window, however old the recording it was made from is",
+      young_entry.exists() and old_source_made_now.exists(),
+      (young_entry.name, old_source_made_now.name))
+
+# A phone pulling a library pulls one file every couple of seconds. Each pull is a cache hit on the
+# copy it asked for, and a hit that the sweep could not see would be an entry deleted out from under
+# the phone holding it - so the hit is the touch, and the sweep works off touches.
+touch_source = TRANSCODE_FOLDER / "touch-me.mp3"
+touch_source.write_bytes(b"the recording a phone is working through" * 64)
+os.utime(touch_source, (HOUR_AGO, HOUR_AGO))
+touch_entry = cache_entry(transcode.cache_path_for(touch_source, "128k").name, HOUR_AGO)
+check("PW54 before it is asked for, an entry's age is its own date on the disk",
+      abs(transcode.last_touch_for(touch_entry) - HOUR_AGO) < 2,
+      transcode.last_touch_for(touch_entry))
+HIT = transcode.phone_copy(touch_source, "128k")
+check("PW55 a pull that reuses a cached copy touches it, and the sweep that runs afterwards deletes nothing",
+      HIT[0] == touch_entry
+      and time.time() - transcode.last_touch_for(touch_entry) < 5
+      and transcode.sweep_phone_copies() == 0
+      and touch_entry.exists(),
+      (HIT, transcode.last_touch_for(touch_entry)))
+
+# The sweeps take the entries the cache wrote and nothing else. `cache_path_for` names an entry with
+# the source's stem, the profile, the source's date and the source's size; a file that does not carry
+# all four is a file the cache did not write, and the folder is one a person can point anywhere.
+somebody = cache_entry("a recording of somebody's.mp3", HOUR_AGO)
+somebody_part = cache_entry("somebody's own half-written file.part", HOUR_AGO)
+legacy_shape = cache_entry("legacy-128k.mp3", HOUR_AGO)
+doomed = cache_entry("to-clear-128k-1700000000-4096.mp3", time.time())
+ZAP = transcode.sweep_phone_copies(0.0)
+check("PW56 a sweep deletes only the files the cache wrote - a recording, an old shape of a conversion, and a stranger's .part all stay",
+      transcode.is_cache_entry("song-128k-1700000000-4096.mp3")
+      and transcode.is_cache_entry("song-128k-1700000000-4096.mp3.part")
+      and transcode.is_cache_entry(transcode.cache_path_for(touch_source, "96k").name)
+      and not transcode.is_cache_entry(somebody.name)
+      and not transcode.is_cache_entry(legacy_shape.name)
+      and not transcode.is_cache_entry(somebody_part.name)
+      and ZAP > 0 and not doomed.exists()
+      and somebody.exists() and somebody_part.exists() and legacy_shape.exists(),
+      [p.name for p in PHONE_COPIES.iterdir()])
+
+# The clear is what the app runs on the way in and on the way out. It takes the entries, every age of
+# them, and it writes nothing - so an entry made now is taken too, which is the point: the first phone
+# that connects to a started yt-msd is served conversions that yt-msd made.
+doomed = cache_entry("to-clear-96k-1700000000-4096.mp3", time.time())
+CLEARED = transcode.clear_phone_copies()
+check("PW57 the clear takes every entry, resets what the cache remembers about them, and leaves what it never wrote",
+      not doomed.exists() and somebody.exists() and somebody_part.exists()
+      and legacy_shape.exists() and CLEARED > 0
+      and transcode._LAST_USE == {}
+      and transcode.last_touch_for(PHONE_COPIES / "nope-128k-1-1.mp3") == 0.0,
+      (CLEARED, [p.name for p in PHONE_COPIES.iterdir()], transcode._LAST_USE))
 
 HOST.stop()
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)
