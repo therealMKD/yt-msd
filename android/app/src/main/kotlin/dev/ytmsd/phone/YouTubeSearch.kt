@@ -52,8 +52,24 @@ data class YouTubeHit(
  *  [type] is "progressive" for a direct signed url, or "dash" for a DASH manifest the player fetches. */
 data class StreamInfo(val url: String, val headers: Map<String, String>, val type: String = "progressive")
 
-/** A play order the view model publishes for the window to hand the player. */
-data class StreamPlay(val url: String, val title: String, val headers: Map<String, String>, val type: String = "progressive")
+/**
+ * A play order the view model publishes for the window to hand the player.
+ *
+ * [order] is the point: the request travels on a StateFlow, so it is not an event that is delivered once, it
+ * is a value that stands there and is handed to every window that starts reading. A window that begins
+ * reading - a rotation, a screen that came back, a switch back from another app - is handed the last order
+ * a person pressed, and playing it means `prepare()` and `playWhenReady`: a phone whose screen turned off in
+ * the middle of a stream turns back on to that stream starting again. The window plays an order whose number
+ * it has not played, and remembers the number, so the standing value is a record of the last press and not a
+ * press waiting to be re-run.
+ */
+data class StreamPlay(
+    val url: String,
+    val title: String,
+    val headers: Map<String, String>,
+    val type: String = "progressive",
+    val order: Long = 0L,
+)
 
 private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -88,8 +104,11 @@ fun parseStream(answer: String): StreamInfo? {
  * The engine script (`python/engine.py`) defines `search(query)` and `resolve(videoId)`, each returning a
  * JSON string; this starts the interpreter, calls them, and reads the JSON into [YouTubeHit]s and a
  * [StreamInfo] with [parseHits] / [parseStream].
+ *
+ * `open` for the same reason [PhonePlayer] is: a check names the answer a search and a resolve give, so the
+ * play order a window hands the player is a check's own answer and not a call to YouTube.
  */
-class YouTubeExtractor(context: Context) {
+open class YouTubeExtractor(context: Context) {
 
     private val engine by lazy {
         PythonRuntime.ensure(context)
@@ -97,14 +116,14 @@ class YouTubeExtractor(context: Context) {
     }
 
     /** The search rows for [query], in the order yt-dlp answered them. */
-    fun search(query: String): List<YouTubeHit> {
+    open fun search(query: String): List<YouTubeHit> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         return parseHits(call("search", trimmed))
     }
 
     /** The playable audio for [videoId], or nothing when the answer names no stream. */
-    fun resolve(videoId: String): StreamInfo? {
+    open fun resolve(videoId: String): StreamInfo? {
         val id = videoId.trim()
         if (id.isEmpty()) return null
         return parseStream(call("resolve", id))

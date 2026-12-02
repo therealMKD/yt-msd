@@ -23,9 +23,31 @@
         <!-- Cleartext on purpose: the chain speaks its own protocol on a local socket, with a four-character
              sync code at the door. There is no TLS endpoint here to talk to. -->
 
+        <!--
+          The window handles the *size* changes and nothing else: the orientation, the screen size, the
+          screen layout and the smallest screen size (turning the phone sideways, splitting the screen with
+          another app, unfolding a foldable), and the keyboard. Those are the four the platform names for
+          "do not rebuild this window for a change of size", and this window is made of framework views laid
+          with weights in a frame that takes the insets, so a re-layout is all a new size needs from it.
+
+          The language, its direction, the font size, light-and-dark and the density are deliberately NOT on
+          this list, and the reason is what the platform does with them: on Android 14 and above a change of
+          that kind is handed to the window as a *partial* update with its resources rewritten underneath it,
+          on the explicit expectation that the app reacts. This window's `onConfigurationChanged` re-shapes
+          the bar's strip and the player page's lines for a window that has gotten short; it does not re-solve
+          dp metrics, insets and theme resources for a screen the window is no longer on, and it has no way to
+          - the fonts, the density and the theme are baked into views that are already built. Asking the phone
+          to rebuild the window is the answer for those, and rebuilding is safe now: the player belongs to the
+          view model and not to the window, the window's reports on the player are handed back when it goes,
+          its session (the page a person is on, the row the bar stands on, shuffle, stop-after, the search
+          words) is written down and put back, a YouTube play order is played once by the window that pressed
+          it, and the view model's start is idempotent so a second window does not leave a second socket and a
+          second timer running behind the first.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -241,6 +241,30 @@ class Playbar(context: Context) : LinearLayout(context) {
     }
 
     /**
+     * The bar as a band across a short window - the phone lying sideways, the window sharing a screen with
+     * another app, a foldable in the half of itself.
+     *
+     * The strip's press is taken along its length, and in a window that is sideways the length is the wide
+     * axis: the box it sits in comes down from the 44 dp touch floor of a window standing up to the 24 dp its
+     * groove and its handle are drawn in. The row of controls keeps its 44 dp floor - a thumb lands on a
+     * button from any direction, and a button under 44 dp is a button a palm presses by accident - and the
+     * bar's edges keep their padding, so the whole of what a short window takes back from the bar is the
+     * empty air above and below the strip.
+     *
+     * This is the half of the landscape layout the bar has a say in. The rest is the page's weights: the bar
+     * is `WRAP_CONTENT` and the list above it is the weighted child, so the height this takes off is a height
+     * the list of files gets.
+     */
+    fun setBand(compact: Boolean) {
+        val box = dp(if (compact) STRIP_BAND_DP else MIN_TOUCH_DP)
+        val params = progress.layoutParams
+        if (params.height != box) {
+            params.height = box
+            progress.layoutParams = params
+        }
+    }
+
+    /**
      * One of the bar's buttons, at the desktop's box and ink sizes, with the touch target the phone needs.
      *
      * The desktop's box sizes (36 px for prev/next/shuffle, 24 px for the square) are sizes for a window
@@ -440,6 +464,14 @@ class Playbar(context: Context) : LinearLayout(context) {
          * smaller, and a phone that ships them has controls a thumb cannot land on reliably.
          */
         const val MIN_TOUCH_DP = 44
+
+        /**
+         * The box the progress strip sits in on a window that is short - the phone lying sideways, a window
+         * sharing its screen. The strip's ink is a 4 dp groove with a 16 dp handle, so 24 dp is the box it
+         * draws in, and a press on a strip that runs the width of a sideways window is taken along its length.
+         * See [setBand].
+         */
+        const val STRIP_BAND_DP = 24
 
         /**
          * `0:00 / 0:00` in the desktop's own time shape - `M:SS` under an hour, `H:MM:SS` at an hour or more,

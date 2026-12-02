@@ -87,6 +87,15 @@ class SyncViewModel : ViewModel() {
         Thread(runnable, "yt-msd-phone").apply { isDaemon = true }
     }
 
+    /** Whether the window has already started this view model. See [init]: the window's `onCreate` is not one. */
+    private var initialized = false
+
+    /** A check counts the times a window asked the view model to start it. The answer it expects is one. */
+    internal var initCallsForChecks = 0
+
+    /** A check reads the connection this view model is working through, and the count says it is the same one. */
+    internal fun syncForChecks(): PhoneSync? = sync
+
     private val _chains = MutableStateFlow<List<PhoneChain>>(emptyList())
     val chains: StateFlow<List<PhoneChain>> = _chains.asStateFlow()
 
@@ -193,6 +202,17 @@ class SyncViewModel : ViewModel() {
     private val _stopAfterAlways = MutableStateFlow(false)
     val stopAfterAlways: StateFlow<Boolean> = _stopAfterAlways.asStateFlow()
 
+    /**
+     * Whether shuffle draws its Next out of every chain tab's files, or out of the tab it is standing on.
+     *
+     * Off, and off for a phone that has never been asked: the person who puts on a chain is listening to
+     * that chain, so crossing into another PC's files has to be the thing they asked for. The YouTube search
+     * tab is never in the pool - its rows are not files this phone is holding. See [ChainStore.shuffleAcrossTabs]
+     * and [shuffleRowsAcrossTabs].
+     */
+    private val _shuffleAcrossTabs = MutableStateFlow(ChainSettings.DEFAULT_SHUFFLE_ACROSS_TABS)
+    val shuffleAcrossTabs: StateFlow<Boolean> = _shuffleAcrossTabs.asStateFlow()
+
     /** The tab the player page is showing. */
     private val _selectedTabKey = MutableStateFlow<String?>(null)
     val selectedTabKey: StateFlow<String?> = _selectedTabKey.asStateFlow()
@@ -229,6 +249,43 @@ class SyncViewModel : ViewModel() {
     /** A stream a search row asked to play, published for the window to hand the player. */
     private val _streamRequest = MutableStateFlow<StreamPlay?>(null)
     val streamRequest: StateFlow<StreamPlay?> = _streamRequest.asStateFlow()
+
+    /** The number given to the next play order. See [StreamPlay.order]: it is what a play order is played once by. */
+    private var streamOrder = 0L
+
+    /**
+     * The player, which outlives the window that plays through it.
+     *
+     * The player has always been the window's - built in its `onCreate`, released in its `onDestroy` - and a
+     * phone's window is not a thing that lasts as long as the music does: the phone destroys a window to
+     * change its screen, its language, its font, its keyboard and its share of the screen, and a player
+     * inside that window goes with it. So the player is the view model's, built with the application's own
+     * context (which is not a window, and so cannot be leaked by a listener outliving one), taken by each
+     * window that opens and put away only when the view model itself ends - which is the app leaving.
+     */
+    private var player: PhonePlayer? = null
+
+    /** The factory a check plays with, so a check can count what a window asked a player to do. Set it before [playerFor]. */
+    internal var playerFactoryForChecks: ((Context) -> PhonePlayer)? = null
+
+    /** The window's player: the one player this app has, made the first time a window asks for one. */
+    internal fun playerFor(context: Context): PhonePlayer {
+        player?.let { return it }
+        val made = (playerFactoryForChecks ?: { PhonePlayer(it) })(context.applicationContext)
+        player = made
+        return made
+    }
+
+    /** Put the player away. The window presses this when it is leaving for good, and never on a configuration change. */
+    internal fun releasePlayer() {
+        val held = player ?: return
+        player = null
+        held.release()
+    }
+
+    /** A check reads the player the windows are playing through, and null when there is none yet. */
+    internal fun playerForChecks(): PhonePlayer? = player
+
 
     /** The context the phone searches YouTube with. Held from [init] so the extractor can read its script. */
     private var appContext: Context? = null
@@ -275,6 +332,13 @@ class SyncViewModel : ViewModel() {
      * about a phone with forty files on it would be a window lying about what it can do.
      */
     fun init(context: Context) {
+        // Once. The window calls this from its `onCreate`, and a phone's `onCreate` is not one: the window is
+        // created again whenever the phone rebuilds it. A view model that re-ran this on every one of those
+        // would replace `sync` with a fresh connection and leave the previous one's socket and reader thread
+        // running with nothing owning them, and would re-arm the sync timer on top of the one already armed.
+        if (initialized) return
+        initialized = true
+        initCallsForChecks++
         appContext = context
         store = ChainStore(context)
         sync = PhoneSync(context) { message -> setStatus(message) }
@@ -284,6 +348,7 @@ class SyncViewModel : ViewModel() {
         _developer.value = store!!.developerMode()
         _pinned.value = store!!.pinnedTabs()
         _stopAfterAlways.value = store!!.stopAfterAlways()
+        _shuffleAcrossTabs.value = store!!.shuffleAcrossTabs()
         // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
         // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
         // it when the chain is made.
@@ -447,7 +512,11 @@ class SyncViewModel : ViewModel() {
                 setStatus("That result has no playable audio.", StatusKind.ERROR)
                 return@submit
             }
-            _streamRequest.value = StreamPlay(stream.url, hit.title, stream.headers, stream.type)
+            _streamRequest.value = StreamPlay(
+                stream.url, hit.title, stream.headers, stream.type,
+                // The number is what a window plays this one by, once. See [StreamPlay.order].
+                ++streamOrder,
+            )
         }
     }
 
@@ -474,6 +543,37 @@ class SyncViewModel : ViewModel() {
         val store = store ?: return
         _stopAfterAlways.value = store.setStopAfterAlways(on)
     }
+
+    /**
+     * Shuffle across the chain tabs, or keep it inside the tab it is on.
+     *
+     * Written down before it is announced, for the interval's reason: it is the phone's answer and not a
+     * session's, so a phone put one way and restarted shuffles that way. It is on the Settings page and not
+     * on a chain's card because it is one phone's rule about its own tabs - a card's press would be one PC's
+     * answer to a question about all of them.
+     */
+    fun setShuffleAcrossTabs(on: Boolean) {
+        val store = store ?: return
+        val wanted = store.setShuffleAcrossTabs(on)
+        _shuffleAcrossTabs.value = wanted
+        setStatus("Shuffle across tabs " + ChainSettings.shuffleAcrossWords(wanted) + ".")
+    }
+
+    /**
+     * Every chain tab's files as one shuffle pool, in the order the tabs are in.
+     *
+     * Three rules live here. The tabs are taken in the order the strip shows them, so a pool is the strip's
+     * order and not the order the chains were added. The YouTube search tab is left out - its rows are the
+     * words a search answered with, and a shuffle that picked one would be a shuffle with a Next that asks
+     * an extractor. And the rows are the rows the tab shows, the search field's narrowing included: a person
+     * who typed `beatles` and presses Next is asking for a beatles out of the pool, not for a file their
+     * screen is hiding.
+     */
+    fun shuffleRowsAcrossTabs(): List<PoolRow> =
+        _tabs.value.filterNot { PlayerTabs.isSearch(it.key) }.flatMap { tab ->
+            val chain = PlayerTabs.chainFor(tab.key, _chains.value) ?: return@flatMap emptyList()
+            applyQuery(rowsFor(chain)).map { PoolRow(tab.key, it) }
+        }
 
     /**
      * Show the tab named [key].
@@ -1053,6 +1153,18 @@ class SyncViewModel : ViewModel() {
         return File(folderFor(chain), track.local)
     }
 
+    /**
+     * Where a track's copy lives, in the folder of the chain it belongs to and not of the chain showing.
+     *
+     * A shuffle that walks the whole pool stands the bar on a file of a tab other than the one it started on;
+     * its bytes are in that chain's folder, and the phone has one folder per chain for the reason the desktop
+     * has - two PCs' `Sermon 12.mp3` are two files.
+     */
+    fun fileFor(track: Track, chainKey: String): File {
+        val chain = store?.find(chainKey) ?: return File(track.local)
+        return File(folderFor(chain), track.local)
+    }
+
     /** The pings sent to keep the phone's one connection warm, which is what a check reads. */
     fun warmPings(): Long = sync?.warmPings() ?: 0L
 
@@ -1153,6 +1265,10 @@ class SyncViewModel : ViewModel() {
         timer?.cancel(true)
         timer = null
         sync?.close()
+        // The player outlives every window, so this is the one place it is put away: the view model going is
+        // the app going. A window that is being rebuilt for a new screen is not this, and does not press it.
+        player?.release()
+        player = null
         work.shutdownNow()
         beats.shutdownNow()
     }

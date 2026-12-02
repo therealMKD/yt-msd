@@ -219,8 +219,12 @@ class SyncPageTest {
         val said = activity.settingsPage.tree().filterIsInstance<TextView>().map { it.text.toString() }
         assertTrue("the Settings page explains the tick to the person who does not need it: " + said,
             said.none { it.startsWith("Developer mode.") })
-        assertTrue("the Settings page does not say which side the tick is standing on: " + said,
-            said.any { it.startsWith("Sync ") && it.endsWith("Developer mode Off.") })
+        assertTrue("the Settings page does not say which side its ticks are standing on: " + said,
+            said.any {
+                it.startsWith("Sync ") &&
+                    it.contains("Developer mode Off.") &&
+                    it.endsWith("Shuffle across tabs off.")
+            })
         for (shape in listOf("Full copy", "128k copies", "96k copies")) {
             assertFalse("the $shape press is on the Settings page, where one press would set every chain " +
                 "the phone is joined to", captions(activity.settingsPage).contains(shape))

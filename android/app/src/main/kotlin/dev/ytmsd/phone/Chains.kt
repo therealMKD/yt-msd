@@ -262,6 +262,24 @@ class ChainStore(context: Context) {
     }
 
     /**
+     * Whether shuffle is allowed to pick a file out of any chain tab, or only out of the tab it is on.
+     *
+     * Off is the answer of a phone that has never been asked, and it is the answer for most people: the
+     * person who puts on a chain's folder is listening to that PC's folder, and a shuffle that lands on
+     * another PC's files takes them out of the folder they chose. "On" is the person who wants one pool out
+     * of every PC they are joined to and is asking for it. It is kept with the chains - one phone, one
+     * answer, read rather than remembered, for the interval's reason: a phone set one way and restarted
+     * comes back that way.
+     */
+    fun shuffleAcrossTabs(): Boolean =
+        prefs.getBoolean(KEY_SHUFFLE_ACROSS_TABS, ChainSettings.DEFAULT_SHUFFLE_ACROSS_TABS)
+
+    fun setShuffleAcrossTabs(on: Boolean): Boolean {
+        prefs.edit().putBoolean(KEY_SHUFFLE_ACROSS_TABS, on).apply()
+        return on
+    }
+
+    /**
      * The order the person dragged the player's tabs into, as the tab keys in that order.
      *
      * The tabs are the chains, so their default order is the chain cards' order; a tab order is a thing the
@@ -438,6 +456,9 @@ class ChainStore(context: Context) {
         /** "Stop after current" left on "always" - the square's one state that outlives a session. */
         const val KEY_STOP_AFTER_ALWAYS = "stop_after_always"
 
+        /** Shuffle picking out of every chain tab, or only out of the tab it is standing on. */
+        const val KEY_SHUFFLE_ACROSS_TABS = "shuffle_across_tabs"
+
         /** The player's tab order, as the tab keys in the order the person dragged them into. */
         const val KEY_TAB_ORDER = "tab_order"
 
@@ -487,10 +508,19 @@ object ChainSettings {
     /** The state a phone that has never been asked for developer mode is in. */
     const val DEFAULT_DEVELOPER_MODE = false
 
+    /**
+     * The state a phone that has never been asked about shuffling across tabs is in - off, so a shuffle
+     * stays in the chain tab the person is on until they say otherwise.
+     */
+    const val DEFAULT_SHUFFLE_ACROSS_TABS = false
+
     /** The interval in the words the Settings page and the status line use. */
     fun words(minutes: Int): String =
         if (minutes <= 0) "only when pressed" else "every $minutes minute(s)"
 
     /** Developer mode in the words the Settings page and the status line use. */
     fun developerWords(on: Boolean): String = if (on) "On" else "Off"
+
+    /** Shuffle across tabs in the words the Settings page and the status line use. */
+    fun shuffleAcrossWords(on: Boolean): String = if (on) "on" else "off"
 }

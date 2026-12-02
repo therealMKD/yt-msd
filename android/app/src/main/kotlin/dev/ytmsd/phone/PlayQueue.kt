@@ -49,6 +49,53 @@ object PlaybackWords {
     val noNext = "This is the last track in the host's list."
     val noPrevious = "This is the first track in the host's list."
     val nothingPlaying = "Nothing is playing - pick a file, or press Play."
+
+    /** Shuffle across tabs, in the words the Settings page's line and a shuffle press say. */
+    val shuffleAcrossTabsOn =
+        "Shuffle across tabs is on - each Next is a file of any chain tab that has not been played yet."
+    val shuffleAcrossTabsOff = "Shuffle across tabs is off - each Next is a file of the tab you are on."
+
+    /** What a shuffle press means right now, in the one sentence the status line shows. */
+    fun shuffleWords(shuffled: Boolean, acrossTabs: Boolean): String = when {
+        !shuffled -> shuffleOff
+        acrossTabs -> shuffleAcrossTabsOn
+        else -> shuffleOn
+    }
+}
+
+/**
+ * One file of the pool a shuffle draws out of when the phone shuffles across tabs: the chain it belongs to
+ * and the row that chain's tab shows for it.
+ *
+ * The chain is named and not implied, because the same recording name can exist on two PCs - `Sermon 12.mp3`
+ * on the study PC and on the study PC's twin - and a shuffle that picked by name alone would play one and
+ * check the row of the other.
+ */
+data class PoolRow(val chainKey: String, val track: Track)
+
+/**
+ * The session's names when a shuffle draws out of every chain tab.
+ *
+ * [PlayQueue] names the tracks it walks as strings, and the window reads that list by position, so a pool
+ * spanning tabs needs a name that carries its tab in it: the chain key, the separator, the file's own name.
+ * A chain key is `ip:port:code` and a file name is a file name, so the two are told apart by the separator
+ * and not by shape.
+ */
+object ShufflePool {
+
+    /** The character between a pool name's chain key and its file name. A file name cannot carry it. */
+    const val SEPARATOR = "\u0000"
+
+    fun key(chainKey: String, name: String): String = chainKey + SEPARATOR + name
+
+    /** The chain a pool name names. */
+    fun chainOf(key: String): String = key.substringBefore(SEPARATOR)
+
+    /** The file a pool name names. A plain file name - the name of a session that is not pooled - is itself. */
+    fun nameOf(key: String): String = key.substringAfter(SEPARATOR)
+
+    /** The pool as the session's list of names, in the order the tabs are in. */
+    fun keys(rows: List<PoolRow>): List<String> = rows.map { key(it.chainKey, it.track.name) }
 }
 /**
  * The host's file list as a playing session.
@@ -93,11 +140,19 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
      * shuffle to be turned off. The shuffle's order is rebuilt, because an order made out of one chain's
      * tracks is not an order over another chain's tracks, and standing on the track that is playing, when
      * the new list holds it, is what keeps a track playing across a switch.
+     *
+     * A new list that does not hold the track the session stands on takes it on at the end of itself. A word
+     * typed into the search box takes rows off the screen; it is not a person asking the track that is
+     * playing to stop being the track they are standing on, and a session that answered by standing on
+     * nothing is a bar that has stopped knowing what it is playing - which is what a rotation did to a
+     * phone with a search word typed in. The rows on the screen keep the numbers they had; the standing
+     * track is the one extra name, at the end, where a Next that has walked the visible rows comes back
+     * around to it.
      */
     fun reseed(names: List<String>, keep: String? = null): Int {
-        this.names = names
+        this.names = if (keep != null && keep !in names) names + keep else names
         history.clear()
-        index = keep?.let { names.indexOf(it) }?.takeIf { it >= 0 } ?: -1
+        index = keep?.let { this.names.indexOf(it) } ?: -1
         if (shuffled && index >= 0) history.add(index)
         return index
     }

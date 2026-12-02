@@ -64,6 +64,7 @@ import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
@@ -88,10 +89,39 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : ComponentActivity() {
 
-    internal val model: SyncViewModel by viewModels()
+    internal val model: SyncViewModel by viewModels { modelFactoryForChecks ?: ViewModelProvider.NewInstanceFactory() }
 
-    private lateinit var player: PhonePlayer
+    internal lateinit var player: PhonePlayer
+
+    /** The phone's media volume: the bar's slider and the phone's own keys are the same dial (see [PhoneVolume]). */
     private lateinit var volume: PhoneVolume
+
+    /**
+     * What this window has asked the player to report to it - the state line, the bar's middle button, the
+     * finished-track rule, the player's own reasons for stopping.
+     *
+     * The player outlives the window (see `SyncViewModel.playerFor`), so these are handed back in
+     * `onDestroy`: a window that leaves its reports on a living player keeps writing a window that is gone,
+     * and keeps that window - all of its views - alive behind it. A phone that changes its screen and leaves
+     * another set of reports behind each time is a phone that slows down on every change.
+     */
+    private val playerHooks = mutableListOf<AutoCloseable>()
+
+    /**
+     * The last YouTube play order this window put on the player.
+     *
+     * The order stands on the view model's flow (see [StreamPlay.order]), so a window that starts reading -
+     * a rebuild for a new screen, a screen that came back - is handed the last order a person pressed.
+     * Playing it again is `prepare()` with `playWhenReady`: a track nobody pressed starting by itself, on a
+     * bar whose session was rebuilt and has no target for it, which is the sound a person cannot stop.
+     */
+    private var playedStreamOrder = 0L
+
+    /** What [onSaveInstanceState] wrote about the page and the search, read back in [applyRestoredPage]. */
+    private var restoredPageKey = PAGE_PLAYER
+    private var restoredSearchText: String? = null
+    private var restoredSearchOpen = false
+
     private var volumeWatch: AutoCloseable? = null
     private var playedWithQuietPhone = false
 
@@ -102,6 +132,10 @@ class MainActivity : ComponentActivity() {
     internal lateinit var syncStatusLine: TextView
     internal lateinit var addChainStatusLine: TextView
     internal lateinit var settingsStatusLine: TextView
+
+    /** The player page's two lines of news, carried in a block of their own so a window that has gotten
+     *  short can put them side by side on one line. See [applyWindowShape]. */
+    internal lateinit var statusBlock: LinearLayout
 
     /** The window's four pages and the presses that move between them. A page that is not showing is
      *  `GONE`: it takes no space, draws nothing, and cannot be pressed through the page a person is
@@ -167,6 +201,14 @@ class MainActivity : ComponentActivity() {
     internal lateinit var intervalBox: EditText
     /** The Settings page's developer mode tick. It is pressed, not typed, and a check reads its side. */
     internal lateinit var developerBox: CheckBox
+
+    /**
+     * The Settings page's "Shuffle across tabs" tick, off for a phone that has never been asked.
+     *
+     * It is the phone's own answer about its own tabs, so it sits beside developer mode and not on a chain's
+     * card: a card's press would be one PC's answer to a question about every PC the phone is joined to.
+     */
+    internal lateinit var shuffleTabsBox: CheckBox
     private var pickedPort = Protocol.SYNC_PORT_START
 
     /** The shape the Add Chain page is about to write onto the chain it is making. */
@@ -222,16 +264,20 @@ class MainActivity : ComponentActivity() {
         model.init(applicationContext)
         volume = PhoneVolume(this)
         setContentView(buildWindow())
-        player = PhonePlayer(this)
+        // The player is the view model's, not this window's. A phone rebuilds its window to change its
+        // screen, and a player inside the window is a player that dies in the middle of a track on every
+        // one of those, with a second player built behind it.
+        player = model.playerFor(applicationContext)
         bindPlaybar()
+        applyWindowShape()
         watchKeyboard()
         // The player's own reasons for stopping belong on the window's status line. Without this a pull that
         // never landed, a file that is not audio, and a decoder that refused are all the same silent
         // nothing, which is exactly what the first run on the emulator produced.
-        player.reportErrors { problem -> playerLine.text = "The player stopped: $problem" }
+        playerHooks += player.reportErrors { problem -> playerLine.text = "The player stopped: $problem" }
         // A player that took audio focus and lost it is a player that is sitting there looking ready. Saying
         // which of Playing / Paused / Stopped it is is the difference between a pause and a mystery.
-        player.reportState { state ->
+        playerHooks += player.reportState { state ->
             playerLine.text =
                 if (playedWithQuietPhone) "$state  (the phone's volume was at 0, so it is at ${volume.quietComfortLevel})"
                 else state
@@ -245,17 +291,21 @@ class MainActivity : ComponentActivity() {
         // is deliberate: the player keeps reporting states after a finish (a stopped player reports IDLE,
         // which is the play glyph), and those later states must not wipe the replay out from under a
         // track that is sitting finished.
-        player.reportPlayback { state -> playbar.paintPlay(if (finishedTrack != null || finishedHit) Playback.ENDED else state) }
+        playerHooks += player.reportPlayback { state ->
+            playbar.paintPlay(if (finishedTrack != null || finishedHit) Playback.ENDED else state)
+        }
         // A track that ran to its end is where "stop after current" and shuffle are decided, exactly as it
         // is on the desktop: this is the only place a session advances itself, and the only place a "once"
         // is spent.
-        player.reportFinished { trackFinished() }
+        playerHooks += player.reportFinished { trackFinished() }
         playbar.paintStopAfter(queue.stopAfter)
         playbar.paintShuffle(queue.shuffled)
         // The phone's volume moves under the hardware keys, a headset, and a system slider. The bar follows.
         volumeWatch = volume.follow { level -> playbar.showVolume(level, volume.maxLevel) }
         playbar.showVolume(volume.level, volume.maxLevel)
+        restoreSession(savedInstanceState)
         readFlows()
+        applyRestoredPage()
     }
 
     override fun onResume() {
@@ -263,20 +313,193 @@ class MainActivity : ComponentActivity() {
         startTicker()
     }
 
+    /**
+     * The phone has changed its screen, and this window asked for the change: it is not being torn down and
+     * built again, it is being laid out again. Nothing here touches the sound, the session, the page a person
+     * is standing on, the row the bar works on or the words in the search box - those are the reason the
+     * manifest asks for these changes, and a re-layout leaves every one of them where it was.
+     *
+     * What a new shape does need from the code is the shape of the two things the player page carries at its
+     * edges: the bar's strip, and the two lines of news at the top of the page. Measured on a sideways screen
+     * of 800 x 400 dp, the window as it was laid for a phone standing up left the list of files 27 dp of the
+     * 400 - the bar kept the 44 dp touch box a portrait thumb needs around a strip whose press is taken along
+     * its length, and the status block kept two lines of wrapped text each. See [applyWindowShape].
+     */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyWindowShape()
+    }
+
+    /** Is this window short - the phone lying sideways, a window sharing its screen, a foldable half open? */
+    private fun isShortWindow(): Boolean = resources.configuration.screenHeightDp < SHORT_WINDOW_DP
+
+    /**
+     * Lay the bar's strip and the player page's lines for the window this phone is giving the app right now.
+     *
+     * A window this short gives its height to the list of files, because the list is the weighted child and
+     * the files are the reason the window is open: what comes off the bar's strip and off the two lines of
+     * news goes straight into it.
+     */
+    private fun applyWindowShape() {
+        val short = isShortWindow()
+        playbar.setBand(short)
+        if (!::statusBlock.isInitialized) return
+        statusBlock.orientation = if (short) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        val news = if (short) 1 else STATUS_LINES
+        statusLine.maxLines = news
+        playerLine.maxLines = news
+        // Side by side the pair are two weighted halves of one row; standing up they are the full width of the
+        // page stacked in a column, with the player's line pulled 4 dp up onto the news line above it.
+        for ((index, line) in listOf(statusLine, playerLine).withIndex()) {
+            line.layoutParams = LinearLayout.LayoutParams(
+                if (short) 0 else LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                if (short) 1f else 0f,
+            ).apply { topMargin = if (short || index == 0) 0 else -dp(4) }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
+        // The ticker goes with the window in every case: it writes this window's bar, and a window that is
+        // going away - to be built again, or for good - has no bar left to write.
+        ticker.removeCallbacksAndMessages(null)
+        // `isChangingConfigurations` is the framework's own word for "this window is being torn down to be
+        // built again on a new screen" - turned sideways, split with another app, unfolded, a new language,
+        // a new font, light into dark. The sound a person is listening to is the same sound on the other
+        // side of that, so a pause here is the app stopping a track for a person who pressed nothing, which
+        // is what a phone going sideways used to do mid-track.
+        if (isChangingConfigurations) return
         // Nothing in this app plays in the background yet - that needs a foreground service. Pausing here is
         // the honest half of that: the file stops, the phone is left alone, and Play takes it up again.
         player.pause()
-        ticker.removeCallbacksAndMessages(null)
     }
 
     override fun onDestroy() {
+        // The reports go back to the player before this window goes, because the player stays (see
+        // [playerHooks]): a window that leaves them on it keeps writing a window that is gone.
+        playerHooks.forEach { hook -> runCatching { hook.close() } }
+        playerHooks.clear()
         volumeWatch?.close()
         volumeWatch = null
         ticker.removeCallbacksAndMessages(null)
-        player.release()
+        // The player is released when the person leaves the app, and not when the phone rebuilds the window
+        // to change its screen. A rebuild is not a leaving: the sound a person is listening to is the same
+        // sound on the other side of it, the row the bar stands on is the same row, and the file the decoder
+        // is holding is the same file.
+        if (isFinishing) model.releasePlayer()
         super.onDestroy()
+    }
+
+    // -- the window's own session, across the phone's rebuilds of the window --------------
+
+    private fun pageKey(): String = when {
+        syncPage.visibility == View.VISIBLE -> PAGE_SYNC
+        addChainPage.visibility == View.VISIBLE -> PAGE_ADD_CHAIN
+        settingsPage.visibility == View.VISIBLE -> PAGE_SETTINGS
+        else -> PAGE_PLAYER
+    }
+
+    /**
+     * The window's own session, written down.
+     *
+     * The view model keeps what the phone knows - the chains, the tabs, the interval, developer mode,
+     * "always". What is here is what *this window* is in the middle of: the page a person is standing on,
+     * the row the bar works on, the shuffle and stop-after of the session on the screen, the YouTube tab's
+     * finished flag, the port and shape the Add Chain page is about to write, the search words typed into a
+     * field. The phone is allowed to rebuild this window whenever it likes, and a rebuild that loses these
+     * is a window that puts a person back to the beginning of what they were doing - which is what a
+     * rotation did to this app for as long as it had no `configChanges` and nothing here.
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_PAGE, pageKey())
+        outState.putString(KEY_PLAYING, playingTrack?.name)
+        outState.putString(KEY_PLAYING_CHAIN, standingChainKey())
+        outState.putString(KEY_FINISHED, finishedTrack?.name)
+        outState.putBoolean(KEY_FINISHED_HIT, finishedHit)
+        outState.putInt(KEY_TRACK_INDEX, queue.index)
+        outState.putString(KEY_STOP_AFTER, queue.stopAfter.name)
+        outState.putBoolean(KEY_SHUFFLED, queue.shuffled)
+        outState.putInt(KEY_YT_CHECKED, ytChecked)
+        outState.putInt(KEY_PORT, pickedPort)
+        outState.putString(KEY_SHAPE, pickedQuality)
+        outState.putLong(KEY_STREAM_ORDER, playedStreamOrder)
+        outState.putString(KEY_SEARCH, searchField.text.toString())
+        outState.putBoolean(KEY_SEARCH_OPEN, searchRow.visibility == View.VISIBLE)
+    }
+
+    /** Put [saved]'s session back on this window, before the flows paint it. */
+    private fun restoreSession(saved: Bundle?) {
+        saved ?: return
+        restoredPageKey = saved.getString(KEY_PAGE) ?: PAGE_PLAYER
+        restoredSearchText = saved.getString(KEY_SEARCH)
+        restoredSearchOpen = saved.getBoolean(KEY_SEARCH_OPEN)
+        pickedPort = saved.getInt(KEY_PORT, Protocol.SYNC_PORT_START)
+        pickedQuality = saved.getString(KEY_SHAPE) ?: ChainSync.QUALITY_DEFAULT
+        playedStreamOrder = saved.getLong(KEY_STREAM_ORDER)
+        finishedHit = saved.getBoolean(KEY_FINISHED_HIT)
+        ytChecked = saved.getInt(KEY_YT_CHECKED, -1)
+
+        // The window comes back standing where the sound is. The chain the playing file belongs to is saved
+        // with the file, so a session that had crossed into another tab comes back on that tab - a window
+        // that came back on the tab it last showed would have a bar standing on a file that tab does not have.
+        val standingChain = saved.getString(KEY_PLAYING_CHAIN)
+        if (standingChain != null && standingChain != model.selectedTabKey.value &&
+            !PlayerTabs.isSearch(standingChain) && model.tabs.value.any { it.key == standingChain }
+        ) model.selectTab(standingChain)
+
+        val rows = model.tracks.value
+        val standing = saved.getString(KEY_PLAYING)
+        // The row the bar works on is not always the row the player is playing: one press on a row stands
+        // the bar on it and plays nothing, and that is the row the bar's Play takes next. Both are saved.
+        playingTrack = standing?.let { name -> rows.firstOrNull { it.name == name } }
+        finishedTrack = saved.getString(KEY_FINISHED)?.let { name -> rows.firstOrNull { it.name == name } }
+        queue.restoreStopAfter(
+            runCatching { StopAfter.valueOf(saved.getString(KEY_STOP_AFTER) ?: StopAfter.OFF.name) }
+                .getOrDefault(StopAfter.OFF),
+        )
+        if (saved.getBoolean(KEY_SHUFFLED) != queue.shuffled) queue.toggleShuffle()
+        // The list the session walks - this tab's rows, or every chain tab's files - is decided by the
+        // shuffle and the Settings tick together, so it is worked out after both are back. It is worked out
+        // from the view model's rows and not from the rows this window has painted, because the restore runs
+        // before the flows paint anything: a session seeded from the rows of a page not yet painted is a
+        // session with an empty list, and the row number the window wrote down does not exist in it.
+        reseedSession(model.tracks.value)
+        val standingIndex = saved.getInt(KEY_TRACK_INDEX, -1)
+        if (queue.index < 0 && standingIndex >= 0) queue.selectAt(standingIndex)
+        // The bar's square and shuffle glyph are painted from `bindPlaybar` out of the saved "always",
+        // which is the store's own rule; this window's session is the one that says "once" now.
+        if (::playbar.isInitialized) {
+            playbar.paintStopAfter(queue.stopAfter)
+            playbar.paintShuffle(queue.shuffled)
+        }
+        paintCheckedRow()
+    }
+
+    /** The page and the search words, put back after the flows have painted the lists they paint from. */
+    private fun applyRestoredPage() {
+        when (restoredPageKey) {
+            PAGE_SYNC -> showSyncPage()
+            PAGE_ADD_CHAIN -> showAddChainPage()
+            PAGE_SETTINGS -> showSettingsPage()
+            else -> showPlayerPage()
+        }
+        // The window came back standing on this tab, so it is not a tab change, and a tab change is the only
+        // thing that clears the search field (see [showTab]). Standing this here is what keeps the words a
+        // person typed through the rebuild: the flows paint the tab after this, and a window that had not
+        // painted this tab before would clear the field it is restoring.
+        lastShownKey = model.selectedTabKey.value
+        restoredSearchText?.let { words ->
+            if (words.isNotEmpty()) {
+                searchRow.visibility = View.VISIBLE
+                searchField.setText(words)
+                model.setQuery(words)
+            }
+        }
+        if (restoredSearchOpen == false) searchRow.visibility = View.GONE
+        paintYtChecked()
+        applyPlaybarVisibility()
     }
 
     /**
@@ -362,10 +585,9 @@ class MainActivity : ComponentActivity() {
             text = start.text
             setTextColor(statusColor(start.kind))
             textSize = 14f
-            maxLines = 2
+            maxLines = STATUS_LINES
             ellipsize = TextUtils.TruncateAt.END
         }
-        column.addView(statusLine)
 
         // The player gets its own line. A take and a play can each have something to say at the same moment,
         // and one line telling both stories is a line that says the wrong thing about the thing being watched.
@@ -374,12 +596,23 @@ class MainActivity : ComponentActivity() {
         playerLine = TextView(this).apply {
             text = "Nothing playing."
             textSize = 14f
-            maxLines = 2
+            maxLines = STATUS_LINES
             ellipsize = TextUtils.TruncateAt.END
         }
-        column.addView(playerLine, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { topMargin = -dp(4) })
+        // The pair travels in a block of its own. Standing up the block is a column and the two lines read as
+        // one block at the top of the page; on a window that has gotten short - the phone lying sideways - the
+        // block turns side by side, the pair takes the one line the window has to give them, and the line of
+        // files they were pushing up gets the height that comes back. See [applyWindowShape].
+        statusBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(statusLine, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            addView(playerLine, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = -dp(4) })
+        }
+        column.addView(statusBlock)
 
         // The tabs, under the status area: one per chain, and the YouTube search tab. A phone's chains are
         // the machines its songs come from, and the list of songs a person is looking at is the list of one
@@ -978,6 +1211,22 @@ class MainActivity : ComponentActivity() {
         }
         column.addView(developerBox)
 
+        // Shuffle's pool is the phone's own rule about its own tabs - one answer per phone, kept with the
+        // chains, so a phone set to shuffle across its tabs shuffles across them after a restart. It is a
+        // tick and not a square, because it has two sides and no "once" in it.
+        shuffleTabsBox = CheckBox(this).apply {
+            text = "Shuffle across tabs"
+            contentDescription = "Shuffle across tabs"
+            setChecked(model.shuffleAcrossTabs.value)
+            setOnClickListener {
+                // The same rule as developer mode's tick: the handler asks for the other side, and the
+                // watcher below puts the tick where the model ended up.
+                model.setShuffleAcrossTabs(!model.shuffleAcrossTabs.value)
+                showSettingsMessage()
+            }
+        }
+        column.addView(shuffleTabsBox)
+
         // The build number rides at the bottom-right of the window, out of the way of every setting. It is
         // the version of the window a person is reading - the number that tells two windows built minutes
         // apart - so it is small, grey, and the last thing on the page. The spacer above it carries the
@@ -997,10 +1246,11 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
-    /** What the Settings page says about the phone's own two settings. */
+    /** What the Settings page says about the phone's own three settings. */
     private fun showSettingsMessage() {
         settingsStatusLine.text = "Sync " + ChainSettings.words(model.intervalMinutes.value) +
-            ". Developer mode " + ChainSettings.developerWords(model.developerMode.value) + "."
+            ". Developer mode " + ChainSettings.developerWords(model.developerMode.value) +
+            ". Shuffle across tabs " + ChainSettings.shuffleAcrossWords(model.shuffleAcrossTabs.value) + "."
     }
 
 
@@ -1046,6 +1296,7 @@ class MainActivity : ComponentActivity() {
         settingsPage.visibility = View.VISIBLE
         intervalBox.setText(model.intervalMinutes.value.toString())
         developerBox.setChecked(model.developerMode.value)
+        shuffleTabsBox.setChecked(model.shuffleAcrossTabs.value)
         showSettingsMessage()
         putKeyboardAway()
     }
@@ -1217,6 +1468,11 @@ class MainActivity : ComponentActivity() {
         }
         model.take(track) { arrived, note, file ->
             runOnUiThread {
+                // A take that lands on a window that is going away - the person left the app while the file
+                // was coming down - has no window to answer, and a player released with it has no decoder to
+                // hand the file to. Media3 answers a released player with `IllegalStateException`, on this
+                // window's own thread, which is the crash a rotation used to end in when it landed mid-pull.
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 statusLine.text = note
                 statusLine.setTextColor(statusColor(if (arrived) StatusKind.SUCCESS else StatusKind.ERROR))
                 if (arrived) startTrackFile(track, file) else playerLine.text = note
@@ -1242,8 +1498,10 @@ class MainActivity : ComponentActivity() {
         trackList.setItemChecked(position, true)
         // One press stands the session on the row pressed, which is what the bar's presses walk out of. A
         // session left where it was while a person is pointing at a row is a bar that plays a file nobody
-        // pressed.
-        if (twice) pressTake(pressed) else queue.selectAt(position)
+        // pressed. The session's number of a row is the row's own number while the session walks the rows on
+        // the screen, and its place in the pool when the phone shuffles across tabs: a bar stood on the row's
+        // number over a pool is a bar whose Next is a file of a tab the person is not looking at.
+        if (twice) pressTake(pressed) else queue.selectAt(sessionIndexForRow(position))
     }
 
     /** Put a track on the player from the beginning, and stand the session on it. */
@@ -1260,8 +1518,11 @@ class MainActivity : ComponentActivity() {
             playerLine.text = "${track.name} is not on the phone yet - double-tap its row to take it."
             return
         }
-        queue.select(track.name)
-        trackList.setItemChecked(queue.index, true)
+        // A session drawing out of the rows on the screen is stood on the row pressed. A session drawing out
+        // of every chain tab is already standing on this file - the press that picked it moved it there - and
+        // its number in the pool is the number that counts as played.
+        if (shufflePool.isEmpty()) queue.select(track.name) else queue.selectAt(queue.index)
+        paintCheckedRow()
         playingTrack = track
         finishedTrack = null
         playbar.showProgress(0L, 0L)
@@ -1339,9 +1600,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun playAt(position: Int) {
-        val track = trackRows.getOrNull(position) ?: return
-        trackList.setItemChecked(position, true)
-        startTrack(track)
+        playSessionAt(position)
     }
 
     /**
@@ -1355,8 +1614,13 @@ class MainActivity : ComponentActivity() {
 
     private fun pressShuffle() {
         val on = queue.toggleShuffle()
+        // The list a shuffle draws out of is the shuffle and the Settings tick together, so the press that
+        // turns the shuffle over moves the session onto the list it is now allowed to walk - the tab's rows,
+        // or every chain tab's files - standing on the file it was standing on.
+        reseedSession()
+        paintCheckedRow()
         playbar.paintShuffle(queue.shuffled)
-        playerLine.text = if (on) PlaybackWords.shuffleOn else PlaybackWords.shuffleOff
+        playerLine.text = PlaybackWords.shuffleWords(queue.shuffled, model.shuffleAcrossTabs.value)
     }
 
     private fun pressStopAfter() {
@@ -1396,16 +1660,16 @@ class MainActivity : ComponentActivity() {
             playerLine.text = PlaybackWords.noNext
             return
         }
-        val next = model.tracks.value.getOrNull(moved) ?: return
-        trackList.setItemChecked(moved, true)
-        if (!model.fileFor(next).isFile) {
+        // The file the session draws out of next is a file of this tab, or - when the phone shuffles across
+        // tabs - a file of any chain tab, in which case the window moves to that tab and its row is the row
+        // the list shows checked.
+        if (!playSessionAt(moved)) {
             // Advancing onto a track that is not on the phone is not the player failing. It is the end of
             // what this phone can play by itself, and saying so is what keeps a session from looking stuck.
-            playerLine.text = "${next.name} is not on the phone yet - double-tap its row to take it."
+            // [playSessionAt] has named the file it could not play.
+            playerLine.text = playerLine.text.toString().trimEnd('.') + ". The playing has stopped."
             player.stop()
-            return
         }
-        startTrack(next)
     }
 
     // -- the YouTube tab's session --------------------------------------------------------
@@ -1484,7 +1748,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun playYouTubeAt(position: Int) {
         if (position < 0 || position >= youtubeCount) return
-        queue.selectAt(position)
+        queue.selectAt(sessionIndexForRow(position))
         ytChecked = position
         paintYtChecked()
         finishedHit = false
@@ -1767,7 +2031,16 @@ class MainActivity : ComponentActivity() {
                 }
                 launch {
                     model.streamRequest.collectLatest { request ->
-                        if (request != null) playYouTubeStream(request)
+                        // Once per order, and never to a window that is only starting to read (see
+                        // [StreamPlay.order] and [playedStreamOrder]). The value standing on the flow is the
+                        // last order a person pressed; a window rebuilt for a new screen, or a screen that
+                        // came back, is handed it again the moment it starts collecting, and playing it is
+                        // `prepare()` with `playWhenReady` - the sound of a track nobody pressed, on a bar
+                        // whose session was just rebuilt and so has no target for it.
+                        if (request != null && request.order > playedStreamOrder) {
+                            playedStreamOrder = request.order
+                            playYouTubeStream(request)
+                        }
                     }
                 }
                 launch {
@@ -1780,6 +2053,22 @@ class MainActivity : ComponentActivity() {
                         developerBox.setChecked(shown)
                         rebuildCards()
                         showTracks(model.tracks.value)
+                    }
+                }
+                launch {
+                    // The pool a shuffle draws out of is this setting, so the press of the tick moves the
+                    // session onto the list it is now allowed to walk - the tab's rows, or every chain tab's
+                    // files - standing on the file it was standing on, and repaints the bar's shuffle glyph,
+                    // which says what a Next does on this session.
+                    model.shuffleAcrossTabs.collectLatest { shown ->
+                        shuffleTabsBox.setChecked(shown)
+                        reseedSession()
+                        paintCheckedRow()
+                        playbar.paintShuffle(queue.shuffled)
+                        // The Settings page's own line is written by that page - on opening, and on the press
+                        // of the tick - and not from here: this watcher runs the moment the window starts
+                        // reading the flows, and a window that paints the Settings page's answer at startup
+                        // has written a page the person is not looking at.
                     }
                 }
                 launch {
@@ -1814,9 +2103,12 @@ class MainActivity : ComponentActivity() {
         // The list on the screen is the list the session plays out of, and the session has to be told every
         // time it changes: a session built once out of an empty list has nothing to walk, and the bar
         // answers "this is the last track in the host's list" over a screen full of files.
-        val keep = playingTrack?.name ?: queue.current()
+        // The list the session plays out of is worked out from the shuffle and the Settings tick together:
+        // this tab's rows, or every chain tab's files. It has to be worked out every time the rows change: a
+        // session built once out of an empty list has nothing to walk, and the bar answers "this is the last
+        // track in the host's list" over a screen full of files.
         trackRows = tracks
-        queue.reseed(tracks.map { it.name }, keep)
+        reseedSession()
         playbar.paintStopAfter(queue.stopAfter)
         playbar.paintShuffle(queue.shuffled)
 
@@ -1857,9 +2149,10 @@ class MainActivity : ComponentActivity() {
         Log.i("yt-msd", "rows " + rows.size + " for " + (chain?.name ?: "no chain") + ": " +
             rows.joinToString(", ") { it.label })
         // The row the session is standing on is the row the list shows checked, and not the row the list
-        // last showed checked: a tab switch moves the rows under the check.
-        trackList.clearChoices()
-        if (queue.index >= 0) trackList.setItemChecked(queue.index, true)
+        // last showed checked: a tab switch moves the rows under the check. A session drawing out of every
+        // chain tab has no row of its file on this tab when its file is a file of another tab, and the list
+        // says so by checking none - the bar's line names the file it is playing.
+        paintCheckedRow()
     }
 
     /**
@@ -1969,6 +2262,234 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         showPlayerPage()
     }
+
+    // -- what the rotation checks read -----------------------------------------------------
+
+    /** The page this window is standing on. */
+    internal fun pageKeyForChecks(): String = pageKey()
+
+    /** The highest YouTube play order this window has put on the player. */
+    internal fun playedStreamOrderForChecks(): Long = playedStreamOrder
+
+    /** How many reports this window has left on the player - the answer after it is destroyed is none. */
+    internal fun openPlayerHooksForChecks(): Int = playerHooks.size
+
+    /** The queue's session, as the window that is showing it. */
+    internal fun stopAfterForChecks(): StopAfter = queue.stopAfter
+
+    /** The files this session draws its shuffle out of, as the pool names it walks them by. */
+    internal fun poolKeysForChecks(): List<String> = ShufflePool.keys(shufflePool)
+
+    /** The file this session is standing on, named the way the list it walks names it. */
+    internal fun standingForChecks(): String? = queue.current()
+
+    /** The row the list on the screen shows checked. */
+    internal fun checkedRowForChecks(): Int = trackList.checkedItemPosition
+
+    /** The bar's shuffle square, the Next, and the previous, as the bar presses them. */
+    internal fun pressShuffleForTest() {
+        pressShuffle()
+    }
+
+    /** The Settings page's shuffle across tabs tick, as the window shows it. */
+    internal fun shuffleAcrossTabsForChecks(): Boolean = model.shuffleAcrossTabs.value
+
+    internal fun pressNextForTest() {
+        pressNext()
+    }
+
+    internal fun pressPreviousForTest() {
+        pressPrevious()
+    }
+
+    // -- the shuffle's pool: the tab it is on, or every chain tab ------------------------------------
+
+    /**
+     * The files this session draws its shuffle out of, when the phone shuffles across tabs, in the order the
+     * tabs are in. Empty is a session that draws out of the rows on the screen - which is what a phone with
+     * the Settings tick off is, and what every session is before shuffle is pressed.
+     */
+    private var shufflePool: List<PoolRow> = emptyList()
+
+    /** Is this session drawing out of every chain tab? Shuffle on, the tick on, and not on the search tab. */
+    private fun shufflingAcrossTabs(): Boolean =
+        queue.shuffled && model.shuffleAcrossTabs.value && !PlayerTabs.isSearch(model.selectedTabKey.value)
+
+    /**
+     * Tell the session what it draws out of - this tab's rows, or every chain tab's files - standing it on
+     * the file it was standing on.
+     *
+     * This is what a press of shuffle, a press of the Settings tick, a tab change and a rebuilt window all
+     * have in common: the list the bar walks moves under it, and a session that lost the file that is
+     * playing while it moved is a bar that has stopped knowing what it is playing.
+     */
+    private fun reseedSession(rows: List<Track> = trackRows): Int {
+        val pooled = shufflingAcrossTabs()
+        shufflePool = if (pooled) model.shuffleRowsAcrossTabs() else emptyList()
+        val standing = standingKey(pooled)
+        return queue.reseed(
+            if (pooled) ShufflePool.keys(shufflePool) else rows.map { it.name },
+            if (standingIsOnTheShownTab(standing, pooled)) standing else null,
+        )
+    }
+
+    /**
+     * Is the file the session stands on a file of the tab the window is showing?
+     *
+     * A pooled name carries its chain in it, so it answers for itself: a shuffle that crossed into another
+     * PC's folder stands on that folder's file, and a word typed into the search box that hides its row does
+     * not take the file away from the session. A plain name names a file and no chain, and the only chain it
+     * can belong to is the one showing - which this phone can check on its own disk, in the folder of the
+     * chain the tab shows. A tab switch is the case this answers: the file that is playing lies in the folder
+     * of the tab the window has just left, and a session that dragged it into the new tab's list would walk
+     * it as one of the new tab's files.
+     */
+    private fun standingIsOnTheShownTab(standing: String?, pooled: Boolean): Boolean {
+        val name = standing ?: return false
+        if (pooled) return true
+        val chain = model.playingChainOrNull() ?: return false
+        return File(model.folderFor(chain), name).isFile
+    }
+
+    /** The file the session is standing on, named the way the pool names it or the way the tab names it. */
+    private fun standingKey(pooled: Boolean): String? {
+        val current = queue.current() ?: playingTrack?.name ?: return null
+        val name = ShufflePool.nameOf(current)
+        if (!pooled) return name
+        // A session already standing on the pool is named by the pool, and that name is the one to keep.
+        if (current.contains(ShufflePool.SEPARATOR)) return current
+        // A session coming onto the pool stands on a file of the tab it is on, and the pool names its chain.
+        return model.playingChainOrNull()?.let { ShufflePool.key(it.key, name) } ?: name
+    }
+
+    /**
+     * The chain the file the session is standing on belongs to, and the tab a rebuilt window comes back on.
+     *
+     * A pooled session can stand on a file of a chain whose tab is not the one showing - the bar's Next
+     * moved it there, and the person then pressed a tab of their own. The file that is playing is the
+     * window's own footing, and the tab it belongs to is where the window finds its row.
+     */
+    private fun standingChainKey(): String? {
+        val current = queue.current()
+        if (current != null && current.contains(ShufflePool.SEPARATOR)) return ShufflePool.chainOf(current)
+        if (current != null) return model.selectedTabKey.value
+        return playingTrack?.name?.let { model.playingChainOrNull()?.key }
+    }
+    /** The row of the list on the screen that the session's file is, and -1 when it is a file of another tab. */
+    private fun rowIndexForSession(): Int {
+        if (shufflePool.isEmpty()) return queue.index
+        val picked = shufflePool.getOrNull(queue.index) ?: return -1
+        return trackRows.indexOfFirst { it.name == picked.track.name }
+    }
+
+    /**
+     * The row the list shows checked, worked out from where the session stands.
+     *
+     * The list's check is a number in the rows on the screen and the session's standing is a number in the
+     * list it draws out of, and those are the same number only while the session is drawing out of the rows
+     * on the screen.
+     */
+    private fun paintCheckedRow() {
+        trackList.clearChoices()
+        val row = rowIndexForSession()
+        if (row >= 0) trackList.setItemChecked(row, true)
+    }
+
+    /** The session's number of the row at [row] on the screen - the number the bar's presses walk from. */
+    private fun sessionIndexForRow(row: Int): Int {
+        val name = trackRows.getOrNull(row)?.name ?: return -1
+        if (shufflePool.isEmpty()) return row
+        val shown = model.selectedTabKey.value
+        return shufflePool.indexOfFirst { it.track.name == name && it.chainKey == shown }
+    }
+
+    /** The file the session's [position]th name names, with the chain it belongs to. */
+    private fun pickedAt(position: Int): PoolRow? {
+        // The session's own list is what the bar's presses walk, so it is what a position is read out of. The
+        // rows on the screen are the same list while they are what the session draws out of, and they stop
+        // being it the moment the rows have been narrowed past the file the session stands on - which the
+        // session keeps, at the end of its own list.
+        val named = queue.names.getOrNull(position) ?: return null
+        if (shufflePool.isEmpty()) {
+            val shown = model.selectedTabKey.value ?: ""
+            return trackRows.firstOrNull { it.name == named }?.let { PoolRow(shown, it) }
+                ?: PoolRow(shown, Track(named, 0L, "", named))
+        }
+        return shufflePool.getOrNull(position)
+            ?: ShufflePool.nameOf(named).let { PoolRow(ShufflePool.chainOf(named), Track(it, 0L, "", it)) }
+    }
+
+    /**
+     * Stand the bar on the [position]th file of what the session draws out of, and play it.
+     *
+     * Usually that is a file of the tab on the screen. When the phone shuffles across tabs it can be a file
+     * of a chain whose tab is not showing, and the window goes and stands on that tab: the list stays one
+     * chain's files, so a shuffle that lands on another PC's folder is the person looking at that PC's tab
+     * with its row checked, and not a bar playing a file whose row is on a tab they are not looking at.
+     */
+    private fun playSessionAt(position: Int): Boolean {
+        val picked = pickedAt(position) ?: return false
+        if (picked.chainKey.isNotEmpty() && picked.chainKey != model.selectedTabKey.value) {
+            model.selectTab(picked.chainKey)
+            trackRows = model.tracks.value
+        }
+        paintCheckedRow()
+        val file =
+            if (picked.chainKey.isNotEmpty()) model.fileFor(picked.track, picked.chainKey)
+            else model.fileFor(picked.track)
+        if (!file.isFile) {
+            playerLine.text = "${picked.track.name} is not on the phone yet - double-tap its row to take it."
+            return false
+        }
+        startTrackFile(picked.track, file)
+        return true
+    }
+
+    internal fun shuffledForChecks(): Boolean = queue.shuffled
+    internal fun finishedTrackNameForChecks(): String? = finishedTrack?.name
+    internal fun youtubeFinishedForChecks(): Boolean = finishedHit
+
+    companion object {
+        /**
+         * The view model a check builds the window with.
+         *
+         * A window makes its view model inside its own `onCreate`, and the player is made inside the view
+         * model - so a check that wants to read what a window asks a player to do, and what survives a
+         * rotation, has to name the view model before the window is built. `RotationTest` does, and clears
+         * it again when it is done.
+         */
+        internal var modelFactoryForChecks: ViewModelProvider.Factory? = null
+
+        internal const val PAGE_PLAYER = "player"
+        internal const val PAGE_SYNC = "sync"
+        internal const val PAGE_ADD_CHAIN = "add-chain"
+        internal const val PAGE_SETTINGS = "settings"
+
+        private const val KEY_PAGE = "ytmsd.page"
+        private const val KEY_PLAYING = "ytmsd.playing"
+
+        /** The chain the playing file belongs to - the tab the window comes back on. */
+        private const val KEY_PLAYING_CHAIN = "ytmsd.playing-chain"
+        private const val KEY_FINISHED = "ytmsd.finished"
+        private const val KEY_FINISHED_HIT = "ytmsd.finished-hit"
+        private const val KEY_TRACK_INDEX = "ytmsd.track-index"
+        private const val KEY_STOP_AFTER = "ytmsd.stop-after"
+        private const val KEY_SHUFFLED = "ytmsd.shuffled"
+        private const val KEY_YT_CHECKED = "ytmsd.youtube-checked"
+        private const val KEY_PORT = "ytmsd.port"
+        private const val KEY_SHAPE = "ytmsd.shape"
+        private const val KEY_STREAM_ORDER = "ytmsd.stream-order"
+        private const val KEY_SEARCH = "ytmsd.search"
+        private const val KEY_SEARCH_OPEN = "ytmsd.search-open"
+
+        /** The lines of news each of the player page's two status lines keeps on a window with room: see
+         *  [applyWindowShape], which takes one of them away on a window that is sideways. */
+        private const val STATUS_LINES = 2
+
+        /** Under this many dp of height a window lays its player page for itself - the phone lying sideways,
+         *  a window sharing its screen with another app, a foldable in the half of itself. */
+        private const val SHORT_WINDOW_DP = 480
+    }
 }
 
 /**
@@ -1985,8 +2506,12 @@ class MainActivity : ComponentActivity() {
  *
  * The renderers factory is the other half of why it is not one line: it is where the thirty percent that
  * every track gets before the phone's volume applies is put into the audio path (see [BoostedAudio]).
+ *
+ * It is `open`, and its presses are, so a check can play through a player that counts what it was asked to
+ * do - which is how `RotationTest` says a window rebuilt on a new screen did not start a stream a second
+ * time, and how any check can read a press without a phone making a sound.
  */
-class PhonePlayer(
+open class PhonePlayer(
     context: Context,
     private val renderers: RenderersFactory = BoostedRenderersFactory(context),
 ) {
@@ -2032,7 +2557,7 @@ class PhonePlayer(
         exo.setHandleAudioBecomingNoisy(true)
     }
 
-    fun play(file: File) {
+    open fun play(file: File) {
         exo.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
         exo.prepare()
         exo.playWhenReady = true
@@ -2046,7 +2571,7 @@ class PhonePlayer(
      * any cookie it carried - the way the desktop hands VLC its `:http-user-agent`. Nothing about the URL
      * is written to the log; a signed URL is a short-lived token, not a name.
      */
-    fun playStream(url: String, headers: Map<String, String>, type: String = "progressive") {
+    open fun playStream(url: String, headers: Map<String, String>, type: String = "progressive") {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(headers["User-Agent"] ?: "com.google.android.youtube")
             .setDefaultRequestProperties(headers)
@@ -2063,12 +2588,12 @@ class PhonePlayer(
     }
 
     /** Put the file on hold, with its place kept. The phone's focus loss does this, and Pause does it. */
-    fun pause() {
+    open fun pause() {
         exo.pause()
     }
 
     /** Let go of the file and the decoder. Play picks a file up again from the top. */
-    fun stop() {
+    open fun stop() {
         exo.stop()
     }
 
@@ -2076,14 +2601,21 @@ class PhonePlayer(
      * Every reason the player stops, in the words Media3 gives. A `Source error` alone is the message the
      * first emulator run produced and taught nothing; the cause underneath it - the file that was not there,
      * the bytes that are not audio, the decoder that refused - is the part a person needs.
+     *
+     * What is returned takes the report off the player. A window's reports are its own views written by the
+     * player's own threads, so a window that is going away has to hand them back: a listener left on a
+     * player outliving the window is a listener writing a window that is gone, and a phone that keeps doing
+     * that on every screen change is a phone that keeps every window it has ever had.
      */
-    fun reportErrors(report: (String) -> Unit) {
-        exo.addListener(object : Player.Listener {
+    fun reportErrors(report: (String) -> Unit): AutoCloseable {
+        val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 val reason = error.cause?.message ?: error.message ?: "the player refused the file"
                 report("${error.errorCodeName} - $reason")
             }
-        })
+        }
+        exo.addListener(listener)
+        return AutoCloseable { exo.removeListener(listener) }
     }
 
     /**
@@ -2095,8 +2627,8 @@ class PhonePlayer(
      * READY before and READY after, and only its `playWhenReady` moves - so `onPlayWhenReadyChanged` is the
      * one that can say "Paused", and it is also the one that names the reason the phone took the sound away.
      */
-    fun reportState(report: (String) -> Unit) {
-        exo.addListener(object : Player.Listener {
+    fun reportState(report: (String) -> Unit): AutoCloseable {
+        val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 report(
                     when (state) {
@@ -2111,7 +2643,9 @@ class PhonePlayer(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 report(playingOrPaused(playWhenReady) + " " + reasonWords(reason))
             }
-        })
+        }
+        exo.addListener(listener)
+        return AutoCloseable { exo.removeListener(listener) }
     }
 
     /**
@@ -2122,8 +2656,8 @@ class PhonePlayer(
      * Both callbacks again, for the same reason [reportState] uses both: a Pause moves only
      * `playWhenReady`, and a finished file moves only the playback state.
      */
-    fun reportPlayback(report: (Playback) -> Unit) {
-        exo.addListener(object : Player.Listener {
+    fun reportPlayback(report: (Playback) -> Unit): AutoCloseable {
+        val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 report(classify(state, exo.playWhenReady))
             }
@@ -2131,7 +2665,9 @@ class PhonePlayer(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 report(classify(exo.playbackState, playWhenReady))
             }
-        })
+        }
+        exo.addListener(listener)
+        return AutoCloseable { exo.removeListener(listener) }
     }
 
     /**
@@ -2141,12 +2677,14 @@ class PhonePlayer(
      * all decided by whoever is watching for this. A phone that never hears it is a phone whose session stops
      * after the first track and calls that playing.
      */
-    fun reportFinished(report: () -> Unit) {
-        exo.addListener(object : Player.Listener {
+    fun reportFinished(report: () -> Unit): AutoCloseable {
+        val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) report()
             }
-        })
+        }
+        exo.addListener(listener)
+        return AutoCloseable { exo.removeListener(listener) }
     }
 
     private fun classify(state: Int, playing: Boolean): Playback = when (state) {
@@ -2177,7 +2715,7 @@ class PhonePlayer(
             else -> "The phone paused it (reason $reason)."
         }
 
-    fun release() {
+    open fun release() {
         exo.release()
     }
 }

@@ -507,9 +507,18 @@ that build is tested against. Nothing here runs on a phone, and nothing here nee
   differently, and when a host naming no version is treated as a host naming version 1. `FixtureContractTest`
   says out loud when the contract is missing. `LiveHostTest` runs the session against a host that is not a
   recording (`-Pytmsd.host=…`) and skips itself when no host is named.
-- **`:app` builds, and its one window check is green.** `SyncViewModelTest` is M1's acceptance in Robolectric:
-  scan, pair, list, pull, and the file landing whole in the app's own library folder, hashing to the checksum the
-  host announced. `gradlew.bat :app:assembleDebug :app:testDebugUnitTest` builds an APK out of it.
+- **`:app` builds, and its checks are green (13 suites, 152 checks, 2 Dec 2026).** `SyncViewModelTest` is M1's
+  acceptance in Robolectric: scan, pair, list, pull, and the file landing whole in the app's own library folder,
+  hashing to the checksum the host announced. The rest of the suites are the player page (`SyncPageTest`), the
+  play bar (`PlaybarTest`), the session and its rules (`PlayQueueTest`, `RowTapsTest`, `PlayerTabsTest`), the
+  file tags (`TagsTest`), the shapes and quality rule (`ChainSyncTest`), the player's audio path
+  (`PhonePlayerTest`), the YouTube bridge (`YouTubeSearchTest`), the phone's screen changed under a playing
+  app (`RotationTest`, `R1`-`R12` - a rotation leaves the same window standing on the same player, does not
+  start the last stream again, touches nothing that is playing, and lays the sideways window as a band with
+  the list of files the rest of it) and the shuffle's pool across the chain tabs (`ShuffleTabsTest` - the
+  Settings tick, the pool of every chain tab's files, the window moving to the tab of the file it is playing).
+  `gradlew.bat :app:assembleDebug :app:testDebugUnitTest` builds an APK out of it, and writes nothing outside
+  the tree.
 - **Run it from the suite's own directory.** `build_dir_cython/android_desktop_suite.ps1 -Task all` runs the
   wire checks, this gate, the Kotlin protocol checks, the window build and the window checks, and exits non-zero
   if any of them failed; `-Task wire|gate|protocol|app|apptest|record` runs one. The Kotlin side takes its

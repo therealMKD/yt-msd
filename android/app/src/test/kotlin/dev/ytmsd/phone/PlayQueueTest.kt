@@ -239,16 +239,38 @@ class PlayQueueTest {
     }
 
     @Test
-    fun `a queue given a list that does not hold the track that is playing starts with nothing standing`() {
+    fun `a queue given a narrowed list keeps the track that is playing, at the end of the list`() {
         val queue = PlayQueue(names)
         queue.select("three")
         assertEquals(2, queue.index)
+        // A word typed into the search box took the rows down to two. The rows that are left keep the numbers
+        // they had, and the track that is playing - the one the words have taken off the screen - is the extra
+        // name at the end of the list, where the session has gone on standing. A session that answered a
+        // search word by standing on nothing is a bar that stopped knowing what it is playing.
         queue.reseed(listOf("five", "six"), keep = "three")
-        assertEquals("the queue stood on a row that is not in the list it was given", -1, queue.index)
-        assertNull(queue.current())
+        assertEquals("the queue lost the track that is playing when the list narrowed",
+            listOf("five", "six", "three"), queue.names)
+        assertEquals("the queue is not standing on the track that is playing", 2, queue.index)
+        assertEquals("three", queue.current())
+        assertEquals("a Previous did not walk the rows that are on the screen", 1, queue.previous())
+        assertEquals("six", queue.current())
+        assertEquals(0, queue.previous())
+        assertEquals("five", queue.current())
+        assertEquals(1, queue.next())
+        assertEquals(2, queue.next())
+        assertNull("the standing track at the end of the list walked off its own end", queue.next())
+
+        // A list that holds the standing track takes it on where it lies, and adds nothing to the list.
         queue.reseed(names, keep = "three")
         assertEquals("the queue lost the track that is playing when the list came back", 2, queue.index)
         assertEquals("three", queue.current())
+        assertEquals("the queue kept the standing track on the end of a list that holds it", names, queue.names)
+
+        // A list given with no track to stand on is a list with nothing standing - the tab with no rows, and
+        // the tab whose file the phone has left, which the window says by giving no track to keep.
+        queue.reseed(listOf("five", "six"))
+        assertEquals("the queue stood on a row of a list it was not given", -1, queue.index)
+        assertNull(queue.current())
     }
 }
 
