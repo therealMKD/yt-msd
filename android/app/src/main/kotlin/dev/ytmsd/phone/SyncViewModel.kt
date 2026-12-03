@@ -213,6 +213,17 @@ class SyncViewModel : ViewModel() {
     private val _shuffleAcrossTabs = MutableStateFlow(ChainSettings.DEFAULT_SHUFFLE_ACROSS_TABS)
     val shuffleAcrossTabs: StateFlow<Boolean> = _shuffleAcrossTabs.asStateFlow()
 
+    /**
+     * Whether the phone shows this app's play bar while the app is not its screen.
+     *
+     * On, and on for a phone that has never been asked: the strip in the shade is where a person finds the
+     * Next on a phone in a pocket, and a phone that has never been told no has never been told no. It is a
+     * flow because the window watches it and hands the answer to [PhonePlayback], which is the owner of the
+     * sound and of the service the sound is kept alive by. See [ChainStore.playbackNotification].
+     */
+    private val _playbackNotification = MutableStateFlow(ChainSettings.DEFAULT_PLAYBACK_NOTIFICATION)
+    val playbackNotification: StateFlow<Boolean> = _playbackNotification.asStateFlow()
+
     /** The tab the player page is showing. */
     private val _selectedTabKey = MutableStateFlow<String?>(null)
     val selectedTabKey: StateFlow<String?> = _selectedTabKey.asStateFlow()
@@ -253,38 +264,39 @@ class SyncViewModel : ViewModel() {
     /** The number given to the next play order. See [StreamPlay.order]: it is what a play order is played once by. */
     private var streamOrder = 0L
 
-    /**
-     * The player, which outlives the window that plays through it.
-     *
-     * The player has always been the window's - built in its `onCreate`, released in its `onDestroy` - and a
-     * phone's window is not a thing that lasts as long as the music does: the phone destroys a window to
-     * change its screen, its language, its font, its keyboard and its share of the screen, and a player
-     * inside that window goes with it. So the player is the view model's, built with the application's own
-     * context (which is not a window, and so cannot be leaked by a listener outliving one), taken by each
-     * window that opens and put away only when the view model itself ends - which is the app leaving.
-     */
-    private var player: PhonePlayer? = null
+    // -- the player ------------------------------------------------------------------------
+    //
+    // The player outlives the window that plays through it - and outlives this view model's reason for
+    // existing, which is why it is kept in [PhonePlayback] and not here.
+    //
+    // The player has always been the window's - built in its `onCreate`, released in its `onDestroy` - and a
+    // phone's window is not a thing that lasts as long as the music does: the phone destroys a window to
+    // change its screen, its language, its font, its keyboard and its share of the screen, and a player
+    // inside that window goes with it. It became this view model's, which was the right answer for a
+    // rotation and the wrong answer for a shade: a view model belongs to a task, and the app is asked to go
+    // on playing while its window is off the screen, in another app's foreground, with the phone locked.
+    //
+    // So the player is the process's, and these are the doors the windows come through: a window asks for
+    // the player here, the phone's own media session is built on the same player, and the sound is let go
+    // when the app leaves.
 
     /** The factory a check plays with, so a check can count what a window asked a player to do. Set it before [playerFor]. */
     internal var playerFactoryForChecks: ((Context) -> PhonePlayer)? = null
 
     /** The window's player: the one player this app has, made the first time a window asks for one. */
-    internal fun playerFor(context: Context): PhonePlayer {
-        player?.let { return it }
-        val made = (playerFactoryForChecks ?: { PhonePlayer(it) })(context.applicationContext)
-        player = made
-        return made
-    }
+    internal fun playerFor(context: Context): PhonePlayer =
+        PhonePlayback.playerFor(context, playerFactoryForChecks)
 
     /** Put the player away. The window presses this when it is leaving for good, and never on a configuration change. */
     internal fun releasePlayer() {
-        val held = player ?: return
-        player = null
-        held.release()
+        PhonePlayback.putAway()
     }
 
     /** A check reads the player the windows are playing through, and null when there is none yet. */
-    internal fun playerForChecks(): PhonePlayer? = player
+    internal fun playerForChecks(): PhonePlayer? = PhonePlayback.playerForChecks()
+
+    /** What the app has asked the phone's playing service to do, oldest first. */
+    internal fun playbackServiceCommandsForChecks(): List<String> = PhonePlayback.serviceCommandsForChecks()
 
 
     /** The context the phone searches YouTube with. Held from [init] so the extractor can read its script. */
@@ -349,6 +361,7 @@ class SyncViewModel : ViewModel() {
         _pinned.value = store!!.pinnedTabs()
         _stopAfterAlways.value = store!!.stopAfterAlways()
         _shuffleAcrossTabs.value = store!!.shuffleAcrossTabs()
+        _playbackNotification.value = store!!.playbackNotification()
         // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
         // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
         // it when the chain is made.
@@ -557,6 +570,24 @@ class SyncViewModel : ViewModel() {
         val wanted = store.setShuffleAcrossTabs(on)
         _shuffleAcrossTabs.value = wanted
         setStatus("Shuffle across tabs " + ChainSettings.shuffleAcrossWords(wanted) + ".")
+    }
+
+    /**
+     * Show the phone's own play bar for this app, or keep the app out of the shade.
+     *
+     * Written down before it is announced, for the interval's reason: it is the phone's answer and not a
+     * session's, so a phone put one way and restarted comes back that way.
+     *
+     * It is the bar and not the playing. The sound goes on with the window off the screen because the phone
+     * lets a process running the audio kind of foreground service make a sound (see [PlaybackService]), this
+     * app runs that service whenever it is playing, and a tick that stopped the sound would be a tick that
+     * stopped the music for a person who asked to not be shown a notification.
+     */
+    fun setPlaybackNotification(on: Boolean) {
+        val store = store ?: return
+        val wanted = store.setPlaybackNotification(on)
+        _playbackNotification.value = wanted
+        setStatus("Playback notification " + ChainSettings.playbackWords(wanted) + ".")
     }
 
     /**
@@ -1267,8 +1298,8 @@ class SyncViewModel : ViewModel() {
         sync?.close()
         // The player outlives every window, so this is the one place it is put away: the view model going is
         // the app going. A window that is being rebuilt for a new screen is not this, and does not press it.
-        player?.release()
-        player = null
+        // The phone's own service and the session on the phone go with the sound (see [PhonePlayback.putAway]).
+        PhonePlayback.putAway()
         work.shutdownNow()
         beats.shutdownNow()
     }

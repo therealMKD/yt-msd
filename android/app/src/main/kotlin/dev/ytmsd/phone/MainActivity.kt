@@ -28,10 +28,12 @@
 // plugin can name. A card, a code box, a status line and a Media3 player are the same window either way.
 package dev.ytmsd.phone
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Color
 import android.os.Bundle
@@ -64,7 +66,9 @@ import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -90,8 +94,12 @@ import kotlinx.coroutines.launch
  * `ComponentActivity` for what it brings - a view-model store, a lifecycle, a saved-state registry - and a
  * window built in code from framework views, so the app needs no resource files: the manifest's framework
  * theme is the theme.
+ *
+ * It is also the stage the playing asks its questions of (see [PlaybackStage]): the row a person has checked,
+ * the folder a chain's file lies in, the line the words are written on. The sound and the session are not
+ * here - they are the process's, in [PhonePlayback] - and this window is what reads them and paints them.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PlaybackStage {
 
     internal val model: SyncViewModel by viewModels { modelFactoryForChecks ?: ViewModelProvider.NewInstanceFactory() }
 
@@ -213,6 +221,27 @@ class MainActivity : ComponentActivity() {
      * card: a card's press would be one PC's answer to a question about every PC the phone is joined to.
      */
     internal lateinit var shuffleTabsBox: Switch
+
+    /**
+     * The Settings page's "Show playback notification" switch.
+     *
+     * It switches the phone's play bar for this app - the strip in the shade, on the locked screen, on a
+     * headset - and not the playing in the background, which is what the phone lets an app with the audio
+     * kind of foreground service do, and which this app does with [PlaybackService].
+     */
+    internal lateinit var playbackNotifyBox: Switch
+
+    /** The phone's own leave to show a notification, asked for when the switch is turned on (see [askNotificationLeave]). */
+    private val notificationLeave =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            // The switch follows the phone's answer. A person who said no is not given a switch standing on
+            // a notification this phone will not show, and the watcher on the flow takes the setting - and the
+            // service with it - back off.
+            if (!granted && model.playbackNotification.value) model.setPlaybackNotification(false)
+        }
+
+    /** Has this window asked the phone for its leave to show a notification? Asked once per window. */
+    private var askedNotificationLeave = false
     private var pickedPort = Protocol.SYNC_PORT_START
 
     /** The shape the Add Chain page is about to write onto the chain it is making. */
@@ -231,10 +260,23 @@ class MainActivity : ComponentActivity() {
     // and the insets briefly read it as not-yet-visible.
     private var keyboardWasUp = false
 
-    /** The host's list as a playing session - shuffle, prev/next and stop-after all read this. */
-    private var queue = PlayQueue(emptyList())
-    private var playingTrack: Track? = null
-    private var finishedTrack: Track? = null
+    /**
+     * The playing session, the file on the player, and the file that finished - read from [PhonePlayback]
+     * and written into it, and not kept here.
+     *
+     * They are properties and not fields because they outlive this window: the bar's Next, the bar's square
+     * and a track's end are answered by the process, which is the only thing standing between a window that
+     * is on the screen and a window that is not. A window that kept its own copy of these stopped knowing
+     * what the phone was playing the moment it left the screen, which is what the bar in the shade is now
+     * playing.
+     */
+    private val queue: PlayQueue get() = PhonePlayback.queue
+    private var playingTrack: Track?
+        get() = PhonePlayback.playingTrack
+        set(value) { PhonePlayback.playingTrack = value }
+    private var finishedTrack: Track?
+        get() = PhonePlayback.finishedTrack
+        set(value) { PhonePlayback.finishedTrack = value }
 
     /**
      * The YouTube tab's own session, kept beside the chain's fields and not in place of them.
@@ -280,6 +322,12 @@ class MainActivity : ComponentActivity() {
         // screen, and a player inside the window is a player that dies in the middle of a track on every
         // one of those, with a second player built behind it.
         player = model.playerFor(applicationContext)
+        // The playing asks its questions of this window from now until this window is destroyed (see
+        // [PlaybackStage] and [PhonePlayback.stage]). Registering here and not in `onStart` is what keeps a
+        // window that is only *stopped* - the shade down, another app in front, the phone locked - the window
+        // the session answers to: it is alive, its rows are on it, and the sound advancing behind the shade
+        // has to be able to check a row and say a sentence on its line.
+        PhonePlayback.stage = this
         bindPlaybar()
         applyWindowShape()
         watchKeyboard()
@@ -377,15 +425,17 @@ class MainActivity : ComponentActivity() {
         // The ticker goes with the window in every case: it writes this window's bar, and a window that is
         // going away - to be built again, or for good - has no bar left to write.
         ticker.removeCallbacksAndMessages(null)
-        // `isChangingConfigurations` is the framework's own word for "this window is being torn down to be
-        // built again on a new screen" - turned sideways, split with another app, unfolded, a new language,
-        // a new font, light into dark. The sound a person is listening to is the same sound on the other
-        // side of that, so a pause here is the app stopping a track for a person who pressed nothing, which
-        // is what a phone going sideways used to do mid-track.
-        if (isChangingConfigurations) return
-        // Nothing in this app plays in the background yet - that needs a foreground service. Pausing here is
-        // the honest half of that: the file stops, the phone is left alone, and Play takes it up again.
-        player.pause()
+        // Nothing is asked of the sound here, and this is the whole of the reason the sound now goes on when
+        // the shade comes down, the phone is locked, or another app is opened. The window has stopped; the
+        // playing has not, because the playing belongs to the process (see [PhonePlayback]) and the phone's
+        // audio rules let a process keep making a sound only when it is running the audio kind of foreground
+        // service (see [PlaybackService]) - which is what starting a track now asks for.
+        //
+        // `player.pause()` used to stand here, and it was the honest half of an app that had no service: the
+        // file stopped, the phone was left alone, and Play took it up again. A phone that stops a track for a
+        // person who pressed nothing is a phone that stopped a track for no reason, which is what this line
+        // was. Where the sound is let go is `onDestroy` on a window that is finishing, and the swipe out of
+        // Recents (see [PhonePlayback.swipedAway]).
     }
 
     override fun onDestroy() {
@@ -396,6 +446,10 @@ class MainActivity : ComponentActivity() {
         volumeWatch?.close()
         volumeWatch = null
         ticker.removeCallbacksAndMessages(null)
+        // The window's answer to the playing's questions goes back too. A rebuild hands it to the window
+        // being built a moment later; a leaving for good hands it to nothing, and the playing that goes with
+        // it goes by way of [SyncViewModel.releasePlayer] on the line below.
+        if (PhonePlayback.stage === this) PhonePlayback.stage = null
         // The player is released when the person leaves the app, and not when the phone rebuilds the window
         // to change its screen. A rebuild is not a leaving: the sound a person is listening to is the same
         // sound on the other side of it, the row the bar stands on is the same row, and the file the decoder
@@ -1306,6 +1360,31 @@ class MainActivity : ComponentActivity() {
         }
         column.addView(shuffleTabsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
 
+        // Whether the phone shows this app's play bar while the app is not its screen - in the shade, on the
+        // locked screen, on a headset, under an assistant. The sound going on with the window off the screen
+        // is not switched here: it is what the phone's audio rules allow an app that runs the audio kind of
+        // foreground service to do, this app does that, and a switch that stopped the sound would be a switch
+        // that stopped the music. What the person is choosing is the strip in the shade: on is the controls
+        // where the phone puts them, off is the music with nothing of the app in the shade.
+        //
+        // From Android 13 the phone's leave is needed to show a notification at all, so the press that turns
+        // this on asks the phone for the leave when the app has not been given it (see [askNotificationLeave]).
+        // The switch follows the answer, because a switch standing on a notification the phone will not
+        // permit is a switch lying about the phone.
+        playbackNotifyBox = ToggleSwitch(this).apply {
+            text = "Show playback notification"
+            contentDescription = "Show playback notification"
+            setChecked(model.playbackNotification.value)
+            setOnClickListener {
+                // The same rule as the switches above: the press asks for the other side, the watcher below
+                // puts the switch where the model ended up, and the phone's leave is asked for there - so a
+                // phone that says no moves the switch back, and the app never has a setting the phone refused.
+                model.setPlaybackNotification(!model.playbackNotification.value)
+                showSettingsMessage()
+            }
+        }
+        column.addView(playbackNotifyBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
+
         // The build number rides at the bottom-right of the window, out of the way of every setting. It is
         // the version of the window a person is reading - the number that tells two windows built minutes
         // apart - so it is small, grey, and the last thing on the page. The spacer above it carries the
@@ -1325,11 +1404,31 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
-    /** What the Settings page says about the phone's own three settings. */
+    /** What the Settings page says about the phone's own four settings. */
     private fun showSettingsMessage() {
         settingsStatusLine.text = "Sync " + ChainSettings.words(model.intervalMinutes.value) +
             ". Developer mode " + ChainSettings.developerWords(model.developerMode.value) +
-            ". Shuffle across tabs " + ChainSettings.shuffleAcrossWords(model.shuffleAcrossTabs.value) + "."
+            ". Shuffle across tabs " + ChainSettings.shuffleAcrossWords(model.shuffleAcrossTabs.value) +
+            ". Playback notification " + ChainSettings.playbackWords(model.playbackNotification.value) + "."
+    }
+
+    /**
+     * The phone's own leave to show a notification, asked for once per window and only with the switch
+     * standing on on.
+     *
+     * From Android 13 a notification the person has not let the app post is a notification the phone will
+     * not post, so the switch is worth nothing until the phone has been asked. Once per window is the honest
+     * amount: the press on the switch is the person asking, the app opening is not, and a phone that has
+     * refused twice stops showing the box at all - an app that pressed it on every opening is an app asking
+     * a person to read a box it has been told no to.
+     */
+    private fun askNotificationLeave() {
+        if (askedNotificationLeave) return
+        askedNotificationLeave = true
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        notificationLeave.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
 
@@ -1619,33 +1718,70 @@ class MainActivity : ComponentActivity() {
         if (twice) pressTake(pressed) else queue.selectAt(sessionIndexForRow(position))
     }
 
-    /** Put a track on the player from the beginning, and stand the session on it. */
-    private fun startTrack(track: Track) = startTrackFile(track, model.fileFor(track))
-
     /**
      * Put a file on the player from the beginning, and stand the session on it.
      *
      * The player is not asked for a file the phone does not have. It used to be, and what came back was a
      * source error two seconds deep in Media3 and a window that said nothing.
+     *
+     * The rest of it belongs to the process: this window's part is naming the file, saying the sentence when
+     * the file is not there, and standing the session where this window stands the track (see [standingFor]
+     * and [PhonePlayback.playFile]).
      */
     private fun startTrackFile(track: Track, file: File) {
         if (!file.isFile) {
             playerLine.text = "${track.name} is not on the phone yet - double-tap its row to take it."
             return
         }
-        // A session drawing out of the rows on the screen is stood on the row pressed. A session drawing out
-        // of every chain tab is already standing on this file - the press that picked it moved it there - and
-        // its number in the pool is the number that counts as played.
-        if (shufflePool.isEmpty()) queue.select(track.name) else queue.selectAt(queue.index)
+        PhonePlayback.playFile(track, file, standingFor(track))
+    }
+
+    // -- the window's answers to the playing's questions (see [PlaybackStage]) ----------------
+
+    /** Where a track's file lies on this phone, and which chain tab's folder it lies in. */
+    override fun fileFor(track: Track): File = model.fileFor(track)
+
+    /**
+     * The session's number to stand on when [track] starts.
+     *
+     * A session drawing out of the rows on the screen is stood on the row pressed. A session drawing out of
+     * every chain tab is already standing on this file - the press that picked it moved it there - and its
+     * number in the pool is the number that counts as played.
+     */
+    override fun standingFor(track: Track): Int =
+        if (shufflePool.isEmpty()) queue.names.indexOf(track.name) else queue.index
+
+    /** The row this window has checked, which the bar's Play falls back on when nothing is playing. */
+    override fun pickedTrack(): Track? = selectedTrack()
+
+    /** A sentence on the window's player line. */
+    override fun say(words: String) {
+        playerLine.text = words
+    }
+
+    /** The window's line for the playing having ended on a file this phone cannot play. */
+    override fun stoppedPlaying() {
+        playerLine.text = playerLine.text.toString().trimEnd('.') + ". The playing has stopped."
+    }
+
+    /** The list's checked row, after the session moved onto another file. */
+    override fun movedPaint() {
         paintCheckedRow()
-        playingTrack = track
-        finishedTrack = null
+    }
+
+    /** The bar's square, in the state the session spent. */
+    override fun paintedStopAfter(state: StopAfter) {
+        playbar.paintStopAfter(state)
+    }
+
+    /** A file went onto the player: the row, the bar's strip, the phone's volume, the tab's recency. */
+    override fun startedPaint(track: Track) {
+        paintCheckedRow()
         playbar.showProgress(0L, 0L)
-        player.play(file)
-        putKeyboardAway()
         // A track started from a search result: the keyboard and the field's focus are taken away, which
         // runs the field's focus listener and brings the play bar - with its controls for the track now
         // playing - back to the bottom of the page.
+        putKeyboardAway()
         searchField.clearFocus()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         // The chain whose file just played becomes the most recently played, so its tab moves to the front
@@ -1666,34 +1802,17 @@ class MainActivity : ComponentActivity() {
      * The play bar's middle button. It does what pressing it would do right now, which is the desktop's
      * rule for the same button: start a stopped track, pause a playing one, start a finished one from the
      * top.
+     *
+     * The rule is the process's (see [PhonePlayback.pressPlayPause]) so that the phone's own Play - the
+     * notification's, the lock screen's, a headset's - answers the same way the bar does. The search tab is
+     * this window's own session, and it stays here.
      */
     private fun pressPlayPause() {
         if (PlayerTabs.isSearch(model.selectedTabKey.value)) {
             pressPlayPauseYouTube()
             return
         }
-        val finished = finishedTrack
-        if (finished != null) {
-            startTrack(finished)
-            return
-        }
-        val current = playingTrack
-        if (current == null) {
-            val picked = selectedTrack()
-            if (picked == null) {
-                playerLine.text = PlaybackWords.nothingPlaying
-                return
-            }
-            startTrack(picked)
-            return
-        }
-        // A player let go of by "stop after current" has no media item left: pressing Play there starts the
-        // track again rather than asking a stopped player to play nothing.
-        if (player.exo.playbackState == Player.STATE_IDLE) {
-            startTrack(current)
-            return
-        }
-        if (player.exo.isPlaying) player.pause() else player.exo.playWhenReady = true
+        PhonePlayback.pressPlayPause()
     }
 
     private fun pressPrevious() {
@@ -1714,9 +1833,8 @@ class MainActivity : ComponentActivity() {
         playItemAt(moved)
     }
 
-    private fun playAt(position: Int) {
-        playSessionAt(position)
-    }
+    /** Stand this window on the session's [position]th file and play it - false when the phone lacks it. */
+    override fun playAt(position: Int): Boolean = playSessionAt(position)
 
     /**
      * Stand the bar on the item at [position] and play it - on a chain tab out of the files, on the search
@@ -1739,52 +1857,33 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pressStopAfter() {
-        queue.cycleStopAfter()
+        // The cycle and the sentence are the process's, so the square the phone's own controls arm and the
+        // square this square is are the same state (see [PhonePlayback.pressStopAfter]).
+        val armed = PhonePlayback.pressStopAfter()
         // The square, in its three states: nothing at off, the amber of "this track is the last one", the
         // red of "every track stops when it ends" - `#stopAfterBtn`'s three rules in `stylesheet.py`, and
         // the reason the square carries a field and not a caption.
-        playbar.paintStopAfter(queue.stopAfter)
-        playerLine.text = queue.stopAfterWords()
+        playbar.paintStopAfter(armed)
         // "Always" is the square's one state that outlives the phone, so the press writes it down; "off" and
         // "once" are written off, so a phone that was on "always" and was turned off comes back off.
-        model.setStopAfterAlways(queue.stopAfter == StopAfter.ALWAYS)
+        model.setStopAfterAlways(armed == StopAfter.ALWAYS)
     }
 
     /**
      * A file ran to its end. This is where "stop after current" and shuffle live, and it is the same on
      * the desktop: a track ending advances to the next one, stops when the button says to, and spends a
      * "once" on the way.
+     *
+     * The rule is answered by the process (see [PhonePlayback.trackFinished]), because the file that ends is
+     * ending while this window is in the shade, in a pocket, and behind another app - and the next file has
+     * to start then, not when the window comes back. The search tab's stream is this window's session.
      */
     private fun trackFinished() {
         if (PlayerTabs.isSearch(model.selectedTabKey.value)) {
             youtubeFinished()
             return
         }
-        val finished = playingTrack ?: return
-        finishedTrack = finished
-        val armed = queue.stopAfter
-        if (queue.shouldStopAfterCurrent()) {
-            playbar.paintStopAfter(queue.stopAfter)
-            playerLine.text = if (armed == StopAfter.ALWAYS) PlaybackWords.stoppedAfterAlways
-            else PlaybackWords.stoppedAfterOnce
-            player.stop()
-            return
-        }
-        val moved = queue.next()
-        if (moved == null) {
-            playerLine.text = PlaybackWords.noNext
-            return
-        }
-        // The file the session draws out of next is a file of this tab, or - when the phone shuffles across
-        // tabs - a file of any chain tab, in which case the window moves to that tab and its row is the row
-        // the list shows checked.
-        if (!playSessionAt(moved)) {
-            // Advancing onto a track that is not on the phone is not the player failing. It is the end of
-            // what this phone can play by itself, and saying so is what keeps a session from looking stuck.
-            // [playSessionAt] has named the file it could not play.
-            playerLine.text = playerLine.text.toString().trimEnd('.') + ". The playing has stopped."
-            player.stop()
-        }
+        PhonePlayback.trackFinished()
     }
 
     // -- the YouTube tab's session --------------------------------------------------------
@@ -2188,6 +2287,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 launch {
+                    // "Show playback notification" is the phone's play bar for this app, and the process's
+                    // playing is what carries it: the switch's answer goes to [PhonePlayback], which asks the
+                    // phone for the service when it is on and the sound is playing, and takes the service -
+                    // and the notification with it - off when it is not. The switch follows the model and not
+                    // the other way round, the same rule as the switches above, because the framework moves a
+                    // switch's own state after the press's handler has run.
+                    //
+                    // The leave the phone needs from Android 13 to show a notification at all is asked for
+                    // here too - once per window, and only with the switch standing on on, so the box is put
+                    // up by the press that asks for the notification and not by the app opening.
+                    model.playbackNotification.collectLatest { shown ->
+                        playbackNotifyBox.setChecked(shown)
+                        PhonePlayback.setNotificationWanted(applicationContext, shown)
+                        if (shown) askNotificationLeave()
+                    }
+                }
+                launch {
                     model.found.collectLatest { cards ->
                         foundChains = cards
                         foundAdapter.clear()
@@ -2346,7 +2462,10 @@ class MainActivity : ComponentActivity() {
         // square say what this session is set to. The tab is built before the bar exists on it - the initial
         // paint runs with no bar on the page yet - so the bar's own painting is only done once it is there.
         if (PlayerTabs.isSearch(model.selectedTabKey.value)) {
-            queue.reseed(rows, queue.current())
+            // The standing is kept across a repaint of the same answers, and dropped when the answers are not
+            // the ones it belongs to: a chain file that the bar was standing on is not one of the search's
+            // titles, and a session that kept it would walk a file the screen is not showing.
+            queue.reseed(rows, queue.current().takeIf { it in rows })
             ytChecked = queue.index
             paintYtChecked()
             // Results have answered, so the keyboard that was up to type the search is put away: the bar steps
@@ -2367,10 +2486,17 @@ class MainActivity : ComponentActivity() {
         if (::playbar.isInitialized) applyPlaybarVisibility()
     }
 
-    /** Hand the player a stream a search row asked for. The signed URL is never put on a status line. */
+    /**
+     * Hand the player a stream a search row asked for. The signed URL is never put on a status line.
+     *
+     * The stream is played by the same player as a chain's file, so the phone's right to keep making the
+     * sound with the window off the screen is asked for here too (see [PhonePlayback.soundStarted]) - a
+     * lecture that ends with the phone in a pocket is the reason the search tab exists.
+     */
     private fun playYouTubeStream(request: StreamPlay) {
         player.playStream(request.url, request.headers, request.type)
         playerLine.text = request.title
+        PhonePlayback.soundStarted()
     }
 
     /** The window's own back press, so a relaunch after a system kill opens where it opened. */
@@ -2409,6 +2535,12 @@ class MainActivity : ComponentActivity() {
 
     /** The Settings page's shuffle across tabs tick, as the window shows it. */
     internal fun shuffleAcrossTabsForChecks(): Boolean = model.shuffleAcrossTabs.value
+
+    /** The Settings page's "Show playback notification" switch, as the window shows it. */
+    internal fun playbackNotificationForChecks(): Boolean = model.playbackNotification.value
+
+    /** What the app has asked the phone's playing service to do, oldest first. */
+    internal fun playbackServiceCommandsForChecks(): List<String> = PhonePlayback.serviceCommandsForChecks()
 
     internal fun pressNextForTest() {
         pressNext()
@@ -2462,8 +2594,15 @@ class MainActivity : ComponentActivity() {
      */
     private fun standingIsOnTheShownTab(standing: String?, pooled: Boolean): Boolean {
         val name = standing ?: return false
+        // The search tab shows no chain's files, so no file of a chain is a file of the tab showing - and a
+        // chain's file dragged into the search's list is a session walking a file the screen is not showing.
+        val shown = model.selectedTabKey.value
+        if (PlayerTabs.isSearch(shown)) return false
         if (pooled) return true
-        val chain = model.playingChainOrNull() ?: return false
+        // The tab showing names the folder the file has to be in. The chain that is playing is a different
+        // chain when the window has moved on from it, and the file of the chain left behind is not a row of
+        // the tab that came in its place.
+        val chain = PlayerTabs.chainFor(shown, model.chains.value) ?: return false
         return File(model.folderFor(chain), name).isFile
     }
 
@@ -2712,6 +2851,22 @@ open class PhonePlayer(
     open fun stop() {
         exo.stop()
     }
+
+    /**
+     * Say the playing's name out to the phone, so the play bar in the shade and the lock screen say *Lore -
+     * Track 7* and not *yt-msd*.
+     *
+     * A chain's file is played from where it lies, and the phone reads the name under its controls off the
+     * uri's own file name - a chain's file is named for the recording it holds, so a chain's playing is named
+     * on the lock screen by itself, and needs nothing here.
+     *
+     * A YouTube stream is the case that is not named by itself: its uri is a short-lived signed url whose tail
+     * is a token and not a title. The stream's title lives in the app's own player line, and the phone's bar
+     * says the url's tail for as long as the stream plays. Naming the stream on the phone's bar is the next
+     * thing this app does for the shade; it needs the metadata a [MediaItem] carries, and the builder that
+     * carries it is not a shape this app has proved, so it is not pretended to here.
+     */
+    open fun namePlaying(name: String) = Unit
 
     /**
      * Every reason the player stops, in the words Media3 gives. A `Source error` alone is the message the

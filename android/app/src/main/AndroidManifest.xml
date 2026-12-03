@@ -12,6 +12,19 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!--
+      The three the phone asks for in return for letting an app make a sound with its window off the screen:
+      the right to run a foreground service at all, the narrower right to run the media-playback kind of one
+      (Android 14 will not start an audio app's foreground service without it, nor without an active media
+      session - which is why the service is a MediaSessionService and not a plain Service), and the person's
+      leave to show the notification the service rides on, which from Android 13 a notification without it is
+      a notification the phone will not post. The last is asked for on the Settings page's press and not at
+      install - see MainActivity.askNotificationLeave.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:label="yt-msd"
         android:icon="@mipmap/ic_launcher"
@@ -56,5 +69,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!--
+          The app's right to keep making the sound with its window off the screen, and the phone's own controls
+          for that sound. The type is the phone's word for "this service is playing audio", and the phone
+          checks it: from Android 14 an app with no FOREGROUND_SERVICE_MEDIA_PLAYBACK permission, or with no
+          active media session, is not allowed to start this service at all. See PlaybackService.
+        -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

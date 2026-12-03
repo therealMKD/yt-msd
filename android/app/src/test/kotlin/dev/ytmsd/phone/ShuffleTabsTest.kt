@@ -27,6 +27,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -39,6 +40,18 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ShuffleTabsTest {
+
+    /**
+     * Every check starts on a phone that has never played.
+     *
+     * The playing is the phone's and not the window's - it is the same queue, the same shuffle and the same
+     * standing through every window the check opens - so a check that did not clear it would start on the
+     * shuffle and the files the check before it left behind.
+     */
+    @Before
+    fun startOnAnIdlePhone() {
+        PhonePlayback.resetForChecks()
+    }
 
     /** Let the posted work run, which is the only way a Robolectric window is a window. */
     private fun settle() {

@@ -280,6 +280,27 @@ class ChainStore(context: Context) {
     }
 
     /**
+     * Whether this phone shows the phone's own play bar for this app while the app is not its screen.
+     *
+     * On is the answer of a phone that has been asked, because a bar in the shade is the app putting itself
+     * where the phone keeps its sounds, and a phone that has never been asked has never been told it may.
+     * The bar is the phone's shape - the strip in the shade, on the locked screen, on a headset - and what
+     * it says is which file is playing, with the phone's own Prev, Play and Next on it.
+     *
+     * This is not the switch that lets the music go on with the window off the screen. That right is the
+     * phone's audio rule about a process running the audio kind of foreground service, this app runs that
+     * service whenever it is playing, and a person who turns this off is asking not to see the app in the
+     * shade, not to be asked to stop listening.
+     */
+    fun playbackNotification(): Boolean =
+        prefs.getBoolean(KEY_PLAYBACK_NOTIFICATION, ChainSettings.DEFAULT_PLAYBACK_NOTIFICATION)
+
+    fun setPlaybackNotification(on: Boolean): Boolean {
+        prefs.edit().putBoolean(KEY_PLAYBACK_NOTIFICATION, on).apply()
+        return on
+    }
+
+    /**
      * The order the person dragged the player's tabs into, as the tab keys in that order.
      *
      * The tabs are the chains, so their default order is the chain cards' order; a tab order is a thing the
@@ -459,6 +480,9 @@ class ChainStore(context: Context) {
         /** Shuffle picking out of every chain tab, or only out of the tab it is standing on. */
         const val KEY_SHUFFLE_ACROSS_TABS = "shuffle_across_tabs"
 
+        /** The phone's own play bar for this app, shown while the app is not the phone's screen. */
+        const val KEY_PLAYBACK_NOTIFICATION = "playback_notification"
+
         /** The player's tab order, as the tab keys in the order the person dragged them into. */
         const val KEY_TAB_ORDER = "tab_order"
 
@@ -514,6 +538,14 @@ object ChainSettings {
      */
     const val DEFAULT_SHUFFLE_ACROSS_TABS = false
 
+    /**
+     * The state a phone that has never been asked about the phone's own play bar is in - on, so a phone
+     * that is playing has the phone's own controls where the phone keeps them. A bar in the shade is what
+     * lets a person find the Next on a phone in a pocket, and a phone that has never been asked is a phone
+     * that has never been told it may not.
+     */
+    const val DEFAULT_PLAYBACK_NOTIFICATION = true
+
     /** The interval in the words the Settings page and the status line use. */
     fun words(minutes: Int): String =
         if (minutes <= 0) "only when pressed" else "every $minutes minute(s)"
@@ -523,4 +555,7 @@ object ChainSettings {
 
     /** Shuffle across tabs in the words the Settings page and the status line use. */
     fun shuffleAcrossWords(on: Boolean): String = if (on) "on" else "off"
+
+    /** The phone's play bar in the words the Settings page and the status line use. */
+    fun playbackWords(on: Boolean): String = if (on) "shown" else "hidden"
 }

@@ -184,6 +184,9 @@ dependencies {
     implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.common)
     implementation(libs.media3.ui)
+    // The phone's own play bar for the sound - the notification, the lock screen, a headset button, an
+    // assistant - and the session the app's foreground service is built on. See PlaybackService.
+    implementation(libs.media3.session)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

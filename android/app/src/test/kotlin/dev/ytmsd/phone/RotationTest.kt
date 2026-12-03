@@ -22,7 +22,9 @@
 //   R10 the last order a person pressed is not pressed again by the window that comes back, and the next
 //       press a person makes is;
 //   R11 a window rebuilt for a new screen does not touch the sound it is playing - no pause, no stop, no
-//       release, no second play - and leaving the app is the one thing that pauses it;
+//       release, no second play - and leaving the app touches it only when the phone is not showing the
+//       playback notification: a phone that is showing it has asked to be listened to with the app out of
+//       the way, so the sound goes on and the notification is what the person presses;
 //   R12 a window the phone has made short - a screen split with another app, a foldable's half, a desktop
 //       window on a phone - the same window, the same player, the same track, the same row, the same shuffle
 //       and the same search words, with the bar a band across the bottom and the list the rest.
@@ -50,6 +52,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotSame
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -61,6 +64,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RotationTest {
+
+    /**
+     * Every check starts on a phone that has never played.
+     *
+     * The player, the queue and the shuffle belong to the phone and not to the window - that is the whole
+     * point of the checks in this suite - so a check that did not clear them would start on the sound and
+     * the standing the check before it left behind.
+     */
+    @Before
+    fun startOnAnIdlePhone() {
+        PhonePlayback.resetForChecks()
+    }
 
     /** The player a check plays through: it counts what the window asked it to do, and makes no sound. */
     private class CountingPlayer(context: Context) : PhonePlayer(context) {
@@ -464,12 +479,20 @@ class RotationTest {
             0, window.openPlayerHooksForChecks())
 
         // The control, in the real framework, on the same window and the same player: leaving the app is the
-        // other thing, and the pause is the one that belongs to it - nothing plays in the background on a
-        // phone until there is a foreground service. Both sides of the guard are real here, so the check
-        // above cannot be satisfied by an `onStop` that pauses nothing at all.
+        // other thing, and the count that goes with it belongs to it. Both sides of the guard are real here,
+        // so the check above cannot be satisfied by an `onStop` that pauses nothing at all.
+        //
+        // A phone that is showing the playback notification has said it wants to be listened to with the app
+        // out of the way, so the sound that goes on playing is the one thing that was asked for, and the
+        // window that is gone does not touch it. A phone that is not showing it has asked for nothing of that
+        // kind, and its own `onStop` puts the player away - the check above this one is that case.
         scene.controller.pause().stop()
         settle()
-        assertEquals("leaving the app left its track playing", 1, scene.player.pauses)
+        assertEquals(
+            "leaving the app paused the track a phone with the notification on asked to keep playing",
+            0,
+            scene.player.pauses,
+        )
     }
 
     // -- R12 ------------------------------------------------------------------------------

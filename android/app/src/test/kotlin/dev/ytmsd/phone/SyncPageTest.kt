@@ -23,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -34,6 +35,18 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SyncPageTest {
+
+    /**
+     * Every check starts on a phone that has never played.
+     *
+     * The Settings page speaks of the shuffle and of the playback notification, and both belong to the phone
+     * and not to the window - a check that did not clear them would start on the answer the check before it
+     * left behind.
+     */
+    @Before
+    fun startOnAnIdlePhone() {
+        PhonePlayback.resetForChecks()
+    }
 
     private fun opened(): MainActivity =
         Robolectric.buildActivity(MainActivity::class.java).setup().also { it.visible() }.get()
@@ -223,7 +236,8 @@ class SyncPageTest {
             said.any {
                 it.startsWith("Sync ") &&
                     it.contains("Developer mode Off.") &&
-                    it.endsWith("Shuffle across tabs off.")
+                    it.contains("Shuffle across tabs off.") &&
+                    it.endsWith("Playback notification shown.")
             })
         for (shape in listOf("Full copy", "128k copies", "96k copies")) {
             assertFalse("the $shape press is on the Settings page, where one press would set every chain " +
