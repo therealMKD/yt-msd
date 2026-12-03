@@ -1,4 +1,4 @@
-don'// Open Source Software under the Apache License, Version 2.0
+// Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.phone).
 //
 // The window, checked as a window. These are Robolectric checks - real framework views on this machine, the

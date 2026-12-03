@@ -12,10 +12,11 @@
 // file existed. The phone's `Widget.Material.Button` reads as a rectangle to an eye looking for the press it is
 // about to make, because the framework rounds it by 2 dp.
 //
-// The shape is drawn here, for every press in the app. Only the box and its corners are invented. The fill is
-// the colour the live theme paints a button with, read out of `colorButtonNormal`, so no press changes colour
-// because it changed shape; the captions, their sizes, their tooltips, their `contentDescription`s and their
-// 44 dp touch floors are the pages' own and untouched.
+// The shape is drawn here, for every press in the app. Only the box, its corners, the space its caption is
+// drawn in, the height the box is drawn at, and the space a press keeps from the press beside it are
+// invented. The fill is the colour the live theme paints a button with, read out of `colorButtonNormal`, so
+// no press changes colour because it changed shape; the captions, their sizes, their tooltips, their
+// `contentDescription`s and their glyph sizes are the pages' own and untouched.
 //
 // The states the theme's own selector drew are all drawn: the box at rest, the box under a finger, a box a
 // keyboard focus is standing on, and a disabled box. The shape is a `StateListDrawable` of `GradientDrawable`s,
@@ -32,6 +33,7 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.util.TypedValue
 import android.widget.Button
+import android.widget.LinearLayout
 
 /**
  * The app's button shape: the desktop's rounded box, drawn from the desktop's own values.
@@ -56,8 +58,48 @@ object Rounded {
      * The bar's presses and the tabs keep their own smaller radii - 4 dp and 8 dp on the 34 dp and 40 dp boxes
      * they are - because they are painted as the bar and the tab strip, in the desktop's own shapes, and they
      * were rounded before this file existed.
+     *
+     * The box these corners ride on is now [PRESS_HEIGHT_DP] dp tall, which puts the same corner at 15.6
+     * percent of it - a shade over the desktop's 14 percent, and closer to it than the 44 dp box this file
+     * first drew on was.
      */
     const val RADIUS_DP = 5.625f
+
+    /**
+     * The space above and below a press's caption, in dp.
+     *
+     * The framework's `Widget.Material.Button` paints a press with 10 dp above and below its words - measured
+     * on this app's own window, where the header's Sync press reads `paddingTop` 10 and `paddingBottom` 10 -
+     * and a 16 sp caption in that space is what the person read as a fat press. The ask was a tenth of that
+     * space; 5 dp is a tenth rounded to the dp the rest of the app is drawn in, and it is the same 5 dp the
+     * bar's presses keep around their glyphs.
+     */
+    const val CAPTION_PAD_DP = 5f
+
+    /**
+     * The height a press with a caption is drawn at, in dp.
+     *
+     * The padding alone changes nothing: the framework's own `minHeight` is 48 dp, so a press whose padding
+     * shrinks is measured by its minimum and not by its words, and the box stays 48 dp tall - measured here,
+     * a 16 sp caption in 5 dp of padding comes to 31 dp, inside a 48 dp box. The height is therefore named
+     * here as 36 dp: below the phone's 44 dp accessibility floor, which is the person's call, and the size
+     * the bar's own presses read at on this screen.
+     *
+     * `includeFontPadding` is taken off the captioned presses for the same reason - the framework adds the
+     * font's own leading above and below the glyphs on top of any padding, and a box that has its height
+     * named has to be drawn without it.
+     */
+    const val PRESS_HEIGHT_DP = 36f
+
+    /**
+     * The space a press keeps from the press beside it, in dp.
+     *
+     * A `LinearLayout` lays its children edge to edge. Measured on this app's window, a chain card's Force
+     * Sync press ended at x=88 and its Pause Sync press began at x=88 - the boxes touch, and the pair reads
+     * as one wide press. The person asked for 6 dp between the presses; with the padding around the captions
+     * taken down, that is the space that says where one press ends and the next begins.
+     */
+    const val GAP_DP = 6f
 
     /** A border, in dp, the box a focused press wears. */
     private const val BORDER_DP = 1f
@@ -163,8 +205,49 @@ object Rounded {
         GlyphDrawable(glyph, DesktopPalette.FOREGROUND, sizePx),
     ))
 
-    /** The press with a caption, in the app's shape. */
+    /**
+     * The press with a caption, in the app's shape: the box, the space its caption is drawn in, and the
+     * height the box is drawn at.
+     */
     fun round(button: Button) {
         button.background = boxes(button.context)
+        button.minHeight = px(button.context, PRESS_HEIGHT_DP)
+        button.includeFontPadding = false
+        val edge = px(button.context, CAPTION_PAD_DP)
+        button.setPadding(button.paddingLeft, edge, button.paddingRight, edge)
+    }
+
+    /**
+     * The press that is its word and no box: the box is taken away, and with it the elevation the framework
+     * animates for a box that is no longer drawn.
+     *
+     * [round] is what every press in this app is given as it is made, so a press that is asked to lose its box
+     * loses it after that and keeps everything else - the caption, the space it is drawn in, the height it is
+     * drawn at, the touch box, the `contentDescription`, the press. A box is drawn where there is a background
+     * to round, and this press has none.
+     */
+    fun boxless(button: Button) {
+        button.background = null
+        button.stateListAnimator = null
+    }
+
+    /**
+     * The row or column a press is laid out in, given the space it asks for around its presses.
+     *
+     * The space is given as a margin on every child after the lane's first, which is the only way a
+     * `LinearLayout` will keep it: the framework has no spacing on a `LinearLayout` - `setHorizontalSpacing`
+     * belongs to `TableLayout` and `GridLayout`, not here - and a margin on a press is thrown away by a page
+     * that adds it with the layout parameters it names. The margin is therefore put on the children from the
+     * lane, once, after the last of them is in, so the lane's first child keeps the lane's own edge and
+     * nothing is added after its last.
+     */
+    fun spaced(lane: LinearLayout) {
+        val gap = px(lane.context, GAP_DP)
+        val stacked = lane.orientation == LinearLayout.VERTICAL
+        for (index in 1 until lane.childCount) {
+            val params = lane.getChildAt(index).layoutParams as? LinearLayout.LayoutParams ?: continue
+            if (stacked) params.topMargin += gap else params.marginStart += gap
+        }
+        lane.requestLayout()
     }
 }

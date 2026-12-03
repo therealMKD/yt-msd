@@ -591,6 +591,10 @@ class MainActivity : ComponentActivity() {
         settingsButton = gearButton { showSettingsPage() }
         header.addView(syncButton)
         header.addView(settingsButton)
+        // The row gives the presses it holds the app's 6 dp between them ([Rounded.spaced]), and it is given
+        // once every press is in - the space goes between the children, and not before the logo or after the
+        // gear.
+        Rounded.spaced(header)
         column.addView(header)
 
         statusLine = TextView(this).apply {
@@ -810,6 +814,8 @@ class MainActivity : ComponentActivity() {
             ytSearchButton,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT),
         )
+        // The Search press stands at the field's right end, and the row gives the two of them the app's 6 dp.
+        Rounded.spaced(ytRow)
         searchPane.addView(
             ytRow,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
@@ -873,6 +879,7 @@ class MainActivity : ComponentActivity() {
         addChainButton = topButton("Add Chain", "Add Chain") { showAddChainPage() }
         header.addView(cancelButton)
         header.addView(addChainButton)
+        Rounded.spaced(header)
         column.addView(header)
 
         syncStatusLine = TextView(this).apply {
@@ -922,6 +929,9 @@ class MainActivity : ComponentActivity() {
             return
         }
         chains.forEach { chain -> chainCards.addView(cardView(chain)) }
+        // The cards are presses stacked on presses: the stack gives them the app's 6 dp between one card and
+        // the next, and it is given once the cards are all in.
+        Rounded.spaced(chainCards)
     }
 
     /**
@@ -949,7 +959,13 @@ class MainActivity : ComponentActivity() {
         )
         val delete = fileButton("\u2715") { confirmDelete(chain) }
         delete.contentDescription = "Delete chain " + chain.name
+        // The cross is a press and not a box: the person asked for its background gone, and a card's name with
+        // a cross after it reads as a name with a way of deleting it, and not as two boxes. The press keeps
+        // everything else it has - the caption, the space it is drawn in, the height, the touch box, the name
+        // a screen reader is given, the press.
+        Rounded.boxless(delete)
         header.addView(delete)
+        Rounded.spaced(header)
         card.addView(header)
 
         card.addView(TextView(this).apply {
@@ -964,6 +980,9 @@ class MainActivity : ComponentActivity() {
             { if (chain.isPausedAt(System.currentTimeMillis())) model.resumeSync(chain) else promptPause(chain) },
         ))
         actions.addView(fileButton(chain.wifiSsid.ifEmpty { "Bind Wi-Fi" }) { promptWifi(chain) })
+        // Three presses in one row, laid edge to edge: the row gives them the app's 6 dp between them so the
+        // row does not read as one wide press.
+        Rounded.spaced(actions)
         card.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(actions)
@@ -1110,6 +1129,7 @@ class MainActivity : ComponentActivity() {
             model.scanForChains(codeBox.text.toString())
             putKeyboardAway()
         })
+        Rounded.spaced(codeRow)
         column.addView(codeRow)
 
         // The copy this chain's files will be kept in, chosen here, at the moment the chain is made, under
@@ -1167,7 +1187,8 @@ class MainActivity : ComponentActivity() {
         }
         column.addView(hostIpBox)
 
-        column.addView(fileButton("Connect") {
+        // The press stands under the box it reads, in the space the page's column gives its members.
+        val connect = fileButton("Connect") {
 
             model.addChain(
                 chainNameBox.text.toString(),
@@ -1178,7 +1199,15 @@ class MainActivity : ComponentActivity() {
             )
             putKeyboardAway()
             showSyncPage()
-        })
+        }
+        column.addView(
+            connect,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        // Column elements: the space is given between each of them, so the page does not read as one block.
+        Rounded.spaced(column)
         return column
     }
 
@@ -1238,15 +1267,16 @@ class MainActivity : ComponentActivity() {
             showSettingsMessage()
             putKeyboardAway()
         })
+        Rounded.spaced(intervalRow)
         column.addView(intervalRow)
 
         developerBox = ToggleSwitch(this).apply {
             text = "Developer mode"
             contentDescription = "Developer mode"
             // The app's own toggle shape - a body and a circle the body's own height ([ToggleSwitch]) - and not
-            // the framework's groove with a knob standing above it. The shape is the body's 27 dp; the 44 dp
-            // floor every press in this app stands on is the row's height, given below, with the body centred
-            // in it.
+            // the framework's groove with a knob standing above it. The shape is the body's 27 dp; the row it
+            // rides in is 44 dp tall - the height this switch's own row is given below, with the body centred
+            // in it, and not the 36 dp the presses with a caption are drawn at ([Rounded.PRESS_HEIGHT_DP]).
             setChecked(model.developerMode.value)
             setOnClickListener {
                 // Pressing the tick asks for the other side of the setting. The framework moves the tick's

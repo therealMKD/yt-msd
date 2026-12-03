@@ -109,8 +109,9 @@ class ToggleSwitch(context: Context) : Switch(context) {
         textOff = ""
         switchPadding = 0
         thumbTextPadding = 0
-        // The body's height is the shape's, and the 44 dp floor every press in this app stands on is the row's
-        // own height, so the body rides centred in the row.
+        // The body's height is the shape's. The switch is not a press with a caption and is not drawn at the
+        // 36 dp those are ([Rounded.PRESS_HEIGHT_DP]); the 44 dp it rides in is the row the page gives it, and
+        // the body is centred in that row.
         minHeight = bodyHeightPx
         // A `TextView` puts its text at the top of the space it is given; the word naming the setting rides on
         // the body's middle line instead.

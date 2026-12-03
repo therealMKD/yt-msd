@@ -21,6 +21,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -198,4 +200,166 @@ class PhoneStyleTest {
         assertEquals("the switch did not come back", standing, toggle.isChecked)
         assertEquals("the setting did not come back", standing, activity.model.shuffleAcrossTabs.value)
     }
+
+    // -- the height of a press, the space in it, and the space between the presses --------------
+
+    /** The press with [caption] written on it, found in [page]. */
+    private fun buttonIn(page: View, caption: String): Button =
+        page.tree().filterIsInstance<Button>().first { it.text.toString() == caption }
+
+    /** The card the app built for the chain that [addChainForTest] named - newest first, so the first card. */
+    private fun cardOf(activity: MainActivity): LinearLayout =
+        activity.chainCards.getChildAt(0) as LinearLayout
+
+    @Test
+    fun `a press with a caption in it is drawn at the app's press height, in the app's space`() {
+        // The person who uses the phone said the presses with words in them were too fat, and asked for the
+        // space above and below the words to be a tenth of what it was. It measured 10 dp on this app's own
+        // window - the framework's own inset for a button's words - so the ask is 5 dp ([Rounded.CAPTION_PAD_DP]).
+        //
+        // Taking the padding down alone did nothing, measured here: a press is as tall as the framework's own
+        // minimum, 48 dp, whatever its words and padding come to. So the height a captioned press is drawn at
+        // is named too ([Rounded.PRESS_HEIGHT_DP], 36 dp) and the font's own leading is taken off the words.
+        // The ask was a tenth of the band a person sees, and the band is now 36 dp.
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settle()
+        val card = cardOf(activity)
+        val edge = dp(activity, Rounded.CAPTION_PAD_DP)
+        val height = dp(activity, Rounded.PRESS_HEIGHT_DP)
+        assertEquals("the app's space above and below a caption is not a tenth off the 10 dp it measured",
+            5f, Rounded.CAPTION_PAD_DP, 0.01f)
+        listOf(
+            activity.syncButton to "the header's Sync",
+            activity.addChainButton to "the header's Add Chain",
+            activity.ytSearchButton to "the YouTube page's Search",
+            buttonIn(card, "Force Sync") to "a chain card's Force Sync",
+            buttonIn(card, "Pause Sync") to "a chain card's Pause Sync",
+            buttonIn(card, "Bind Wi-Fi") to "a chain card's Bind Wi-Fi",
+            buttonIn(activity.addChainPage, "Scan") to "the Add Chain page's Scan",
+            buttonIn(activity.addChainPage, "Connect") to "the Add Chain page's Connect",
+            buttonIn(activity.settingsPage, "Save") to "the Settings page's Save",
+        ).forEach { (press, named) ->
+            assertEquals("$named does not carry the app's space above its words", edge, press.paddingTop)
+            assertEquals("$named does not carry the app's space below its words", edge, press.paddingBottom)
+            assertEquals("$named is not drawn at the app's press height", height, press.minHeight)
+            assertFalse("$named still carries the font's own leading above and below its words",
+                press.includeFontPadding)
+            // The box is drawn on it as it was - the ask was the space, and not the box.
+            assertTrue("$named is not drawn in a box", press.background is StateListDrawable)
+        }
+        // The gear, the glass and the clear X are presses with a glyph and no caption. They keep the room
+        // they are measured in, and the 0 padding they were drawn with.
+        listOf(
+            activity.settingsButton to "the header's gear",
+            activity.searchButton to "the tab row's glass",
+            activity.searchClear to "the search field's clear X",
+        ).forEach { (press, named) ->
+            assertEquals("$named is not drawn with the padding it was measured in", 0, press.paddingTop)
+            assertEquals("$named is not drawn with the padding it was measured in", 0, press.paddingBottom)
+        }
+    }
+    /**
+     * The space a lane gives its members: [gap] in the lane's own direction between every member and the one
+     * before it, the lane's own edge kept at its first member, and nothing added after its last.
+     */
+    private fun apart(lane: LinearLayout, named: String, gap: Int) {
+        val stacked = lane.orientation == LinearLayout.VERTICAL
+        assertTrue("$named is not laid out with more than one member in it", lane.childCount > 1)
+        val first = lane.getChildAt(0).layoutParams as LinearLayout.LayoutParams
+        assertEquals("$named does not keep its own edge for its first member",
+            0, if (stacked) first.topMargin else first.marginStart)
+        for (index in 1 until lane.childCount) {
+            val child = lane.getChildAt(index)
+            val previous = lane.getChildAt(index - 1)
+            val params = child.layoutParams as LinearLayout.LayoutParams
+            assertEquals("$named does not stand a member off the one before it",
+                gap, if (stacked) params.topMargin else params.marginStart)
+            assertEquals("$named does not measure the space between its members",
+                gap, if (stacked) child.top - previous.bottom else child.left - previous.right)
+        }
+        val last = lane.getChildAt(lane.childCount - 1).layoutParams as LinearLayout.LayoutParams
+        assertEquals("$named adds space after its last member",
+            0, if (stacked) last.bottomMargin else last.marginEnd)
+    }
+
+    @Test
+    fun `the presses in a lane stand apart from one another, and not from the lane's edges`() {
+        // The presses on this app's pages were drawn touching one another - measured on this app's window, a
+        // chain card's Force Sync press ended where its Pause Sync press began - and the person who uses the
+        // phone asked for space between them. The space is one number ([Rounded.GAP_DP], 6 dp: the space the
+        // Settings page already drew between its presses and its switch, and the space the desktop's Qt layouts
+        // draw between their widgets), and [Rounded.spaced] sets it in a lane in the lane's own direction:
+        // between every member and the one before it. The lane's own edge is kept, and nothing is added after
+        // the lane's last member - the space is between presses, and is not a border round the lane.
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.addChainForTest("Back Porch", "192.168.1.21", "5678")
+        settle()
+        val gap = dp(activity, Rounded.GAP_DP)
+        assertEquals("the space between presses is not the one number the app draws with",
+            6f, Rounded.GAP_DP, 0.01f)
+        val card = cardOf(activity)
+        // A page that is not on the screen is not laid out, so each lane is measured on the page it is on.
+        apart(activity.syncButton.parent as LinearLayout, "the header", gap)
+        activity.syncButton.performClick()
+        settle()
+        apart(activity.addChainButton.parent as LinearLayout, "the Sync page's header", gap)
+        apart(buttonIn(card, "\u2715").parent as LinearLayout, "a chain card's header", gap)
+        apart(buttonIn(card, "Force Sync").parent as LinearLayout, "a chain card's row of presses", gap)
+        apart(activity.chainCards, "the chain cards", gap)
+        activity.addChainButton.performClick()
+        settle()
+        apart(activity.addChainPage, "the page that adds a chain", gap)
+        activity.pressTabForTest(activity.tabCaptionsForTest().first { it.contains("YouTube") })
+        settle()
+        apart(activity.ytSearchButton.parent as LinearLayout, "the YouTube tab's search row", gap)
+    }
+
+    @Test
+    fun `the chain card's cross keeps its place as a press and carries no box`() {
+        // The person who uses the phone named the cross in the chain card and asked for the space taken out
+        // from around it. Its glyph is drawn with no box already; what it carried was the press's own box - the
+        // framework's grey square, painted under the glyph on the card's header. The box is off the cross now
+        // ([Rounded.boxless]), and nothing else about the press is touched: it is the one way to get rid of a
+        // chain, so it stays pressable, stays named for a screen reader, and stays measured in the header it
+        // is drawn in.
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.syncButton.performClick()
+        settle()
+        val card = cardOf(activity)
+        val cross = buttonIn(card, "\u2715")
+        val header = cross.parent as LinearLayout
+        // It is a press in the header, as it was.
+        assertEquals("the chain card's cross is not named for the person who uses it",
+            "Delete chain Front Room", cross.contentDescription.toString())
+        assertTrue("the chain card's cross cannot be pressed", cross.isClickable)
+        assertTrue("the chain card's cross is not measured in the header", cross.measuredHeight > 0)
+        assertEquals("the chain card's cross is not drawn in the header it was drawn in", header, cross.parent)
+        // The space around it is gone: no background, and no animation drawing one.
+        assertNull("the chain card's cross is painted with a box", cross.background)
+        assertNull("the chain card's cross keeps the framework's press animation", cross.stateListAnimator)
+        // The header it stands in is the card's name and the cross, and the name carries no box either. A
+        // Button is a TextView, so the name is counted as the text in the header that is not a press.
+        assertEquals("the chain card's header does not carry one press: the cross",
+            1, header.tree().filterIsInstance<Button>().size)
+        val labels = header.tree().filterIsInstance<TextView>().filterNot { it is Button }
+        assertEquals("the chain card's header does not carry its name beside the cross", 1, labels.size)
+        assertNull("the chain card's name is painted with a box", labels.single().background)
+        // The presses around it keep their boxes: the ask was the cross's box, and not the card's boxes.
+        listOf("Force Sync", "Pause Sync", "Bind Wi-Fi").forEach { caption ->
+            assertTrue("the chain card's $caption has lost its box",
+                buttonIn(card, caption).background is StateListDrawable)
+        }
+        // The gear and the glass keep the drawing they are given.
+        assertTrue("the header's gear has lost the glyph it is drawn with",
+            activity.settingsButton.background is LayerDrawable)
+        assertTrue("the tab row's glass has lost the glyph it is drawn with",
+            activity.searchButton.background is LayerDrawable)
+    }
 }
+

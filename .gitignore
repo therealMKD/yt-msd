@@ -80,3 +80,4 @@ CLI Source Code/*.c
 # Deliberately untracked: it is not documentation for users and must never be committed.
 AI Readme.md
 GUI Source Code/AI Readme.md
+.clinerules/
