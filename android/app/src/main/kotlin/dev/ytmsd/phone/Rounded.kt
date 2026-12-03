@@ -4,11 +4,13 @@
 // The shape every press in the app is drawn with.
 //
 // The desktop rounds its buttons. `QPushButton { ... border-radius: 4px }` (`ui/stylesheet.py:114-119`) is a
-// box about 28 px tall with 4 px of corner on it, and the presses that carry a glyph and not a word - the gear,
-// the magnifying glass - are `OutlinedButton`s: a transparent fill, a 1 px border, the same 4 px of corner. The
-// phone's `Widget.Material.Button` is the same box with corners the framework rounds by 2 dp, which reads as a
-// rectangle to an eye looking for the press it is about to make; and the phone's glyph presses had the
-// framework's grey box taken away altogether, so they were shapes floating on the page with no box at all.
+// box about 28 px tall with 4 px of corner on it - 14 percent of the box it rounds. The phone's shortest legal
+// press is 44 dp, and 14 percent of it is 6 dp.
+//
+// A box is drawn, and so rounded, only where there is a background to round. The presses that carry a glyph and
+// not a word - the gear, the magnifying glass, the clear X - have no box at all, as they had none before this
+// file existed. The phone's `Widget.Material.Button` reads as a rectangle to an eye looking for the press it is
+// about to make, because the framework rounds it by 2 dp.
 //
 // The shape is drawn here, for every press in the app. Only the box and its corners are invented. The fill is
 // the colour the live theme paints a button with, read out of `colorButtonNormal`, so no press changes colour
@@ -34,29 +36,33 @@ import android.widget.Button
 /**
  * The app's button shape: the desktop's rounded box, drawn from the desktop's own values.
  *
- * Used by every press the app builds - the header's Sync and Cancel Sync, the gear, the magnifying glass, the
- * clear X, Add Chain, Save, Connect, Scan, the YouTube Search, and the four presses on a chain's card.
+ * The presses with a background - the header's Sync, Cancel Sync and Add Chain, a chain card's presses, the
+ * Add Chain page's Scan, Connect and Save, and the YouTube Search - are drawn by [round]. The presses that are
+ * a glyph and no word - the gear, the magnifying glass, the clear X - are drawn by [glyphOnly]: the glyph, the
+ * space it is pressed in, and no box around it.
  */
 object Rounded {
 
     /**
-     * The corners every press is drawn with, in dp.
+     * The corners every press with a background is drawn with, in dp.
      *
-     * The desktop's 4 px travel with the box they round: its button is about 28 px tall, and the phone's
-     * shortest legal press is 44 dp, so the round a person sees on a desktop is 10 dp on a phone.
+     * The desktop's 4 px travel with the box they round: its button is about 28 px tall, so a corner is 14
+     * percent of the box it rounds. The first pass here scaled the 4 px up by the box's height - the phone's
+     * 44 dp floor - and drew 10 dp, which is 23 percent of a 44 dp press and reads on a phone as a press
+     * modelled in clay. A quarter off it is 7.5 dp: 17 percent, nearer the desktop's own proportion.
      *
      * The bar's presses and the tabs keep their own smaller radii - 4 dp and 8 dp on the 34 dp and 40 dp boxes
      * they are - because they are painted as the bar and the tab strip, in the desktop's own shapes, and they
      * were rounded before this file existed.
      */
-    const val RADIUS_DP = 10
+    const val RADIUS_DP = 7.5f
 
-    /** A border, in dp, the desktop's outlined box has. */
-    private const val BORDER_DP = 1
+    /** A border, in dp, the box a focused press wears. */
+    private const val BORDER_DP = 1f
 
     /** dp, in the pixels of the screen this view is being drawn on. */
-    private fun px(context: Context, dp: Int): Int = TypedValue.applyDimension(
-        TypedValue.COMPLEX_UNIT_DIP, dp.toFloat(), context.resources.displayMetrics,
+    private fun px(context: Context, dp: Float): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, dp, context.resources.displayMetrics,
     ).toInt()
 
     /**
@@ -99,12 +105,12 @@ object Rounded {
     )
 
     /** A box in the app's shape: filled, and bordered when a border is asked for. */
-    private fun box(context: Context, fill: Int, borderDp: Int = 0, borderColour: Int = 0): GradientDrawable =
+    private fun box(context: Context, fill: Int, borderDp: Float = 0f, borderColour: Int = 0): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(fill)
             cornerRadius = px(context, RADIUS_DP).toFloat()
-            if (borderDp > 0) setStroke(px(context, borderDp), borderColour)
+            if (borderDp > 0f) setStroke(px(context, borderDp), borderColour)
         }
 
 
@@ -124,36 +130,34 @@ object Rounded {
     }
 
     /**
-     * The box a press drawn as a glyph is drawn in: the desktop's outlined box.
+     * The box a press drawn as a glyph is drawn in: no box, and nothing around the glyph.
      *
-     * `ui/stylesheet.py` gives the bar's glyph presses a transparent fill and a 1 px border, and takes the fill
-     * away from the box entirely; the phone's glyph presses had the framework's grey box cleared for the same
-     * reason, and a border is what is left when the box a person asked to have taken away is taken away. The
-     * finger puts a wash of the page's own foreground into the box - the desktop's `btn_hover` is the same wash
-     * - and the border stays in every state.
+     * The gear, the magnifying glass and the clear X carry a glyph and no word, and a box is drawn only where
+     * there is a background to round. There is none to round here, so the box is transparent in every state and
+     * carries no border in any of them - the shape the phone had before this file existed, the framework's grey
+     * box taken away. The finger puts a wash of the desktop's `btn_hover` in the space, which is the one answer
+     * a press with no box has that says where it is standing, and the keyboard focus asks for the same wash.
      */
-    private fun outlinedBoxes(context: Context): StateListDrawable {
-        val border = withAlpha(DesktopPalette.FOREGROUND, 150)
-        val wash = withAlpha(DesktopPalette.FOREGROUND, 38)
-        val faint = withAlpha(DesktopPalette.FOREGROUND, 60)
+    private fun ghostBoxes(context: Context): StateListDrawable {
+        val wash = DesktopPalette.HOVER
         return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), box(context, wash, BORDER_DP, border))
-            addState(intArrayOf(-android.R.attr.state_enabled), box(context, Color.TRANSPARENT, BORDER_DP, faint))
-            addState(intArrayOf(android.R.attr.state_focused), box(context, Color.TRANSPARENT, 2, DesktopPalette.accent))
-            addState(intArrayOf(), box(context, Color.TRANSPARENT, BORDER_DP, border))
+            addState(intArrayOf(android.R.attr.state_pressed), box(context, wash))
+            addState(intArrayOf(-android.R.attr.state_enabled), box(context, Color.TRANSPARENT))
+            addState(intArrayOf(android.R.attr.state_focused), box(context, wash))
+            addState(intArrayOf(), box(context, Color.TRANSPARENT))
         }
     }
 
     /**
-     * The rounded box under a glyph press, with the glyph centred in it.
+     * The glyph, in the space it is pressed in, with no box around it.
      *
      * The glyph rides in the button's *background*, and not as a compound drawable: a compound drawable with no
      * caption beside it draws in the box's upper band, which is why the magnifying glass was painted as a
      * background in the first place - measured on the emulator, the glass rose above the tab captions it shares
-     * its row with. A [LayerDrawable] keeps that, with the box underneath the glyph.
+     * its row with. A [LayerDrawable] keeps that, with the transparent press space underneath the glyph.
      */
-    fun glyphChip(button: Button, glyph: Glyph, sizePx: Int): Drawable = LayerDrawable(arrayOf(
-        outlinedBoxes(button.context),
+    fun glyphOnly(button: Button, glyph: Glyph, sizePx: Int): Drawable = LayerDrawable(arrayOf(
+        ghostBoxes(button.context),
         GlyphDrawable(glyph, DesktopPalette.FOREGROUND, sizePx),
     ))
 

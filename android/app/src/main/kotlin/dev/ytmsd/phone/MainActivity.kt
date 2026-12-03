@@ -693,9 +693,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         // The clear press, drawn as the X, in the same shape the search glass is drawn - a framework
-        // `Button` carrying the glyph as its background so it sits centred in the box, level with the
-        // field's text, in the app's rounded outlined box ([Rounded.glyphChip]). Pressing it empties the
-        // field; the field keeps the keyboard and the focus.
+        // `Button` carrying the glyph as its background so it sits centred in the space it is pressed in, level
+        // with the field's text, and with no box around it ([Rounded.glyphOnly]): a box is drawn only where
+        // there is a background to round, and this press has none. Pressing it empties the field; the field
+        // keeps the keyboard and the focus.
         searchClear = Button(this).apply {
             text = ""
             contentDescription = "Clear search"
@@ -703,7 +704,7 @@ class MainActivity : ComponentActivity() {
             stateListAnimator = null
             includeFontPadding = false
             setPadding(0, 0, 0, 0)
-            background = Rounded.glyphChip(this, Glyph.CLEAR, dp(20))
+            background = Rounded.glyphOnly(this, Glyph.CLEAR, dp(20))
             setOnClickListener {
                 searchField.setText("")
                 searchField.requestFocus()
@@ -1212,12 +1213,13 @@ class MainActivity : ComponentActivity() {
         })
         column.addView(intervalRow)
 
-        developerBox = Switch(this, null, android.R.attr.switchStyle).apply {
+        developerBox = ToggleSwitch(this).apply {
             text = "Developer mode"
             contentDescription = "Developer mode"
-            // A switch's own box is shorter than a tick box's, so the row asks for the 44 dp floor every
-            // press in this app is drawn with.
-            minHeight = dp(44)
+            // The app's own toggle shape - a body and a circle the body's own height ([ToggleSwitch]) - and not
+            // the framework's groove with a knob standing above it. The shape is the body's 27 dp; the 44 dp
+            // floor every press in this app stands on is the row's height, given below, with the body centred
+            // in it.
             setChecked(model.developerMode.value)
             setOnClickListener {
                 // Pressing the tick asks for the other side of the setting. The framework moves the tick's
@@ -1227,16 +1229,16 @@ class MainActivity : ComponentActivity() {
                 showSettingsMessage()
             }
         }
-        column.addView(developerBox)
+        column.addView(developerBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
 
         // Shuffle's pool is the phone's own rule about its own tabs - one answer per phone, kept with the
         // chains, so a phone set to shuffle across its tabs shuffles across them after a restart. It is a
         // switch and not a square, because it has two sides and no "once" in it, and a switch is the shape
-        // the phone's own settings screens use for a thing with two sides.
-        shuffleTabsBox = Switch(this, null, android.R.attr.switchStyle).apply {
+        // the phone's own settings screens use for a thing with two sides - drawn, like the switch above, in
+        // the shape the phone's own settings screens draw it in ([ToggleSwitch]).
+        shuffleTabsBox = ToggleSwitch(this).apply {
             text = "Shuffle across tabs"
             contentDescription = "Shuffle across tabs"
-            minHeight = dp(44)
             setChecked(model.shuffleAcrossTabs.value)
             setOnClickListener {
                 // The same rule as developer mode's tick: the handler asks for the other side, and the
@@ -1245,7 +1247,7 @@ class MainActivity : ComponentActivity() {
                 showSettingsMessage()
             }
         }
-        column.addView(shuffleTabsBox)
+        column.addView(shuffleTabsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
 
         // The build number rides at the bottom-right of the window, out of the way of every setting. It is
         // the version of the window a person is reading - the number that tells two windows built minutes
@@ -1861,14 +1863,14 @@ class MainActivity : ComponentActivity() {
         contentDescription = "Settings"
         tooltipText = "Settings"
         textSize = 16f
-        // The gear rides in the app's rounded outlined box ([Rounded.glyphChip]): the desktop's settings press
-        // is a gear drawn in a box with a border and no fill, and this is that box - the framework's grey
-        // square is gone, as the person asked, and what is left is the border the shape is read by. The touch
-        // box stays a 44 dp square - the phone's accessibility floor - with the gear centred in it, and the
-        // default 16 dp button padding taken off so the glyph has the square to itself.
+        // The gear carries the glyph and no box ([Rounded.glyphOnly]): the framework's grey square is gone, as
+        // the person asked, and no outline is drawn in its place - a box is drawn, and so rounded, only where
+        // there is a background to round, and a gear has none. The touch box stays a 44 dp square - the phone's
+        // accessibility floor - with the gear centred in it, and the default 16 dp button padding taken off so
+        // the glyph has the square to itself.
         minWidth = 0
         minHeight = 0
-        background = Rounded.glyphChip(this, Glyph.GEAR, dp(24))
+        background = Rounded.glyphOnly(this, Glyph.GEAR, dp(24))
         stateListAnimator = null
         // The glyph is drawn by the background, which fills the box and puts the glyph on the box's middle
         // line. A compound *top* drawable - the way this gear used to ride - draws in the box's upper band,
@@ -1892,13 +1894,13 @@ class MainActivity : ComponentActivity() {
         stateListAnimator = null
         includeFontPadding = false
         setPadding(0, 0, 0, 0)
-        // The glass is drawn in the app's rounded outlined box ([Rounded.glyphChip]) as the button's
-        // background, which fills the box and centres the glyph in it. A compound *top* drawable - the way
-        // the header's gear rides - draws in the box's upper band, so the glass sat a touch above the tab
-        // line (measured: the glass rose above the tab captions it shares the row with). A background has no
-        // top-band bias, so the glass lands on the tab's middle line. The box is a fixed square so the
-        // centring has room to work in.
-        background = Rounded.glyphChip(this, Glyph.SEARCH, dp(22))
+        // The glass carries the glyph and no box ([Rounded.glyphOnly]), as the header's gear does. It rides as
+        // the button's background, which fills the space it is pressed in and centres the glyph in it. A
+        // compound *top* drawable - the way the header's gear used to ride - draws in the box's upper band, so
+        // the glass sat a touch above the tab line (measured: the glass rose above the tab captions it shares
+        // the row with). A background has no top-band bias, so the glass lands on the tab's middle line. The
+        // touch box is a fixed square so the centring has room to work in.
+        background = Rounded.glyphOnly(this, Glyph.SEARCH, dp(22))
         layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         setOnClickListener { action() }
     }

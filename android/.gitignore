@@ -9,3 +9,6 @@ local.properties
 
 # The Gradle daemon writes these in a project that is opened on a phone build.
 *.hprof
+
+# The Kotlin daemon's session folder, left in the project root by the Kotlin Gradle plugin.
+.kotlin/
