@@ -610,11 +610,14 @@ As of 28 Nov 2026 the harness is in the build and runs:
   is a download a harness cannot make. `gradlew :harness:compileKotlin` is BUILD SUCCESSFUL. It declares no
   repositories of its own, because `settings.gradle.kts` is in `FAIL_ON_PROJECT_REPOS` mode.
 - The commands are `help`, `doctor [avd]`, `avd`, `wire`, `sync`, `desktop [probe.py]`, `check`,
-  `emulator [stop|status]`, `phone-scratch`. Each does its work, prints what it found, and ends with the
+  `emulator [stop|status]`, `phone-scratch`, `push [start] [--no-build]`. Each does its work, prints what it
+  found, and ends with the
   `RESULT: pass|fail - what ran` line a caller parses. Run them from `android/` as
   `gradlew :harness:run --args=doctor` - and quote the whole `--args` value when it holds a space
   (`--args="emulator status"`): passed unquoted, `cmd` splits it and Gradle reads the second word as a task
   name, answering `Task 'probe_sync.py' not found in root project 'yt-msd-phone'`.
+- `phone-scratch` works on the first device `adb` lists, and `push` - added on 2 Dec 2026, measured in
+  `voice-2026-12-02-portrait-toggles-rounds.md` - works on every device that is answering, at once.
 - The tasks it names are the tasks this build has. `:protocol` is plain Kotlin/JVM, so its tests are
   `:protocol:test`, never `:protocol:testDebugUnitTest`; the app's unit checks are `:app:testDebugUnitTest` in
   package `dev.ytmsd.phone` - `PhonePlayerTest`, `PlayQueueTest`, `SavedHostsTest`, `SyncViewModelTest`; the

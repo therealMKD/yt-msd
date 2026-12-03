@@ -295,7 +295,18 @@
             "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
-            "detail": "Needs a device. Installs the debug APK, starts dev.ytmsd.phone, reads its pid and its own logcat tag."
+            "detail": "Needs a device. Installs the debug APK, starts dev.ytmsd.phone, reads its pid and its own logcat tag - on the first device adb lists, which is the emulator when one is running. `Push To All Devices` is the task that names them all."
+        },
+        {
+            "label": "yt-msd: Harness Push To All Devices",
+            "type": "shell",
+            "command": "${workspaceFolder}\\android\\gradlew.bat",
+            "args": [":harness:run", "--args=push start", "--console=plain", "--no-daemon"],
+            "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
+            "group": "build",
+            "runOptions": { "instanceLimit": 1 },
+            "problemMatcher": [],
+            "detail": "Needs a device on adb. :app:assembleDebug, then adb install -r -t on every answering device at once - one thread each, so the emulator does not wait on a phone that is still being approved - and the window opened on each. `--args=push` installs without opening the window; `--args=\"push start --no-build\"` skips the build; a phone listed as unauthorized is named, not skipped."
         },
         {
             "label": "yt-msd: Phone Playbar Check",

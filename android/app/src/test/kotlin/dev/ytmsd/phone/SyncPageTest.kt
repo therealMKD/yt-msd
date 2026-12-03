@@ -1,4 +1,4 @@
-// Open Source Software under the Apache License, Version 2.0
+don'// Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.phone).
 //
 // The window, checked as a window. These are Robolectric checks - real framework views on this machine, the
@@ -278,7 +278,7 @@ class SyncPageTest {
         settle()
         activity.settingsButton.performClick()
         settle()
-        activity.onBackPressed()
+        activity.pressBackForChecks()
         settle()
         assertEquals(View.VISIBLE, activity.playerPage.visibility)
         assertEquals(View.GONE, activity.settingsPage.visibility)
@@ -290,16 +290,44 @@ class SyncPageTest {
         settle()
         button(activity.syncPage, "Add Chain").performClick()
         settle()
-        activity.onBackPressed()
+        activity.pressBackForChecks()
         settle()
         assertEquals(View.VISIBLE, activity.syncPage.visibility)
         assertEquals(View.GONE, activity.addChainPage.visibility)
         assertFalse(activity.isFinishing)
 
         // Sync goes to the player, and the player is the page a back press leaves the app from.
-        activity.onBackPressed()
+        activity.pressBackForChecks()
         settle()
         assertEquals(View.VISIBLE, activity.playerPage.visibility)
+    }
+
+    @Test
+    fun `a back press finds the search field open, closes it, and leaves on the press after`() {
+        val activity = opened()
+        settle()
+        activity.searchButton.performClick()
+        settle()
+        assertEquals(View.VISIBLE, activity.searchRow.visibility)
+        assertTrue(
+            "the search field is one line, so the keyboard's own action key is the field's search action " +
+                "and not a newline the field swallows",
+            activity.searchField.isSingleLine,
+        )
+
+        // A back press that found the search row open and took the app out ended the search by ending the
+        // app. The press closes the search and stays on the player, with the words the person typed left in
+        // the field to type over.
+        activity.pressBackForChecks()
+        settle()
+        assertEquals(View.GONE, activity.searchRow.visibility)
+        assertEquals(View.VISIBLE, activity.playerPage.visibility)
+        assertFalse(activity.isFinishing)
+
+        // The press after it is the press with nothing left to close, and that is the press that leaves.
+        activity.pressBackForChecks()
+        settle()
+        assertTrue(activity.isFinishing)
     }
 
     @Test
@@ -384,7 +412,7 @@ class SyncPageTest {
         // reason a page switch is a visibility change and not a rebuilt window.
         button(activity.syncPage, "Add Chain").performClick()
         settle()
-        activity.onBackPressed()
+        activity.pressBackForChecks()
         settle()
         assertEquals(1, activity.chainCardCountForTest())
     }
@@ -403,7 +431,7 @@ class SyncPageTest {
         // The ticker keeps painting behind the sync page, so coming back shows the live place in the file.
         activity.syncButton.performClick()
         settle()
-        activity.onBackPressed()
+        activity.pressBackForChecks()
         settle()
         val bar = activity.playerPage.tree().filterIsInstance<Playbar>().single()
         assertEquals(View.VISIBLE, bar.visibility)

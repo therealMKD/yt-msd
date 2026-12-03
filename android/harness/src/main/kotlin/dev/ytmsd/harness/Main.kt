@@ -23,6 +23,7 @@
 package dev.ytmsd.harness
 
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** The commands, in the order `help` prints them. */
@@ -35,7 +36,9 @@ private val commands = listOf(
     "desktop [probe.py]" to "the whole desktop gate, ten probes at once; name probes to run those alone",
     "check" to "every Android unit test",
     "emulator [stop|status]" to "start the emulator, put it down, report it",
-    "phone-scratch" to "launch the phone app on the device for a scratch probe",
+    "phone-scratch" to "launch the phone app on the device for a scratch probe - the first device adb lists",
+    "push [start] [--no-build]" to "build the debug APK and install it on every device on adb at once; " +
+        "`start` opens the window on each, `--no-build` installs the APK as it stands",
 )
 
 fun main(args: Array<String>) {
@@ -52,6 +55,7 @@ fun main(args: Array<String>) {
         "check" -> check()
         "emulator" -> emulator(args)
         "phone-scratch" -> phoneScratch()
+        "push" -> push(args)
         else -> {
             println("no such command: ${args.joinToString(" ")}")
             commands.forEach { (command, note) -> println("$command - $note") }
@@ -659,5 +663,125 @@ private fun phoneScratch() {
     window.takeLast(4).forEach { println("  $it") }
     val ok = installed == 0 && started == 0 && pid.isNotBlank() && window.isNotEmpty()
     println("RESULT: ${if (ok) "pass" else "fail"} - $label")
+}
+
+/**
+ * Put the app on every device that is attached, all at once.
+ *
+ * `phone-scratch` names one device - the first `adb` lists - because a scratch probe reads one window. A
+ * phone plugged in beside a running emulator is the second device, and the third, and the fourth, and the
+ * same build has to be in front of both hands. `adb` takes one device per command line (`-s <serial>`), so
+ * one install per device is what "at once" is made of: a phone whose pairing prompt nobody has tapped is
+ * not a reason for the emulator's install to wait, and a device that answers late does not hold back the
+ * report of the ones that answered.
+ *
+ * The APK is built first, because "push the app" is a sentence about the code that is on disk now, and a
+ * push that installed the last APK that happened to be built answers with a green line about a build the
+ * phone never got. `--no-build` is the short way, for a tree built a moment ago.
+ */
+private fun push(args: Array<String>) {
+    val label = "push"
+    val adb = sdkBin("adb")
+    if (adb == null) {
+        println("no adb under the Android SDK - sdkmanager platform-tools installs it")
+        println("RESULT: fail - $label")
+        return
+    }
+    val devices = adbDevices().sorted()
+    // A device that is attached and not answering is a device a person has to answer on. A phone shows as
+    // `unauthorized` until "Allow USB debugging" is tapped on its own screen, and a push that named only
+    // the devices it installed on reads as a push that installed on all of them.
+    val silent = adbLines()
+        .map { it.substringBefore("\t").trim() to it.substringAfter("\t", "no state").trim() }
+        .filter { it.first.isNotBlank() && it.second != "device" }
+    if (devices.isEmpty()) {
+        silent.forEach { (serial, state) -> println("device $serial - $state") }
+        println("no device answering on adb - `emulator` starts one, and a phone needs USB debugging accepted on its screen")
+        println("RESULT: fail - $label")
+        return
+    }
+    val built = if ("--no-build" in args) 0 else gradle(":app:assembleDebug")
+    if (built != 0) {
+        println("the debug APK was not built - exit ${built ?: "the Android build is not runnable"}")
+        println("RESULT: fail - $label")
+        return
+    }
+    val apk = appApk()
+    if (!apk.exists()) {
+        println("no debug APK at ${apk.absolutePath}")
+        println("RESULT: fail - $label")
+        return
+    }
+    val openWindow = "start" in args
+    println(
+        "apk ${apk.absolutePath} - ${apk.length()} bytes - ${devices.size} device(s) at once" +
+            if (openWindow) ", the window opened on each" else "",
+    )
+    silent.forEach { (serial, state) -> println("device $serial - $state - installed on nothing") }
+    val runs = ConcurrentHashMap<String, DeviceRun>()
+    devices.map { device ->
+        Thread {
+            val run = DeviceRun()
+            runs[device] = run
+            val installed = installOn(adb, device, apk)
+            run.ok = installed.first
+            run.note = installed.second
+            if (openWindow && installed.first) {
+                val window = openWindowOn(adb, device)
+                run.ok = window.first
+                run.note = "${installed.second}, ${window.second}"
+            }
+        }.apply { isDaemon = true; start() }
+    }.forEach { it.join(TimeUnit.MINUTES.toMillis(10)) }
+    var failed = 0
+    devices.forEach { device ->
+        val run = runs[device] ?: DeviceRun().apply {
+            ok = false
+            note = "no answer - the install thread had not finished in 10 minute(s)"
+        }
+        if (!run.ok) failed++
+        println("device $device - ${run.note}")
+    }
+    println(
+        "RESULT: ${if (failed == 0) "pass" else "fail"} - $label - ${devices.size} device(s)" +
+            if (failed > 0) ", $failed failed" else "",
+    )
+}
+
+/** One device's push, written by that device's own thread and read after the threads are joined. */
+private class DeviceRun(var ok: Boolean = false, var note: String = "")
+
+/**
+ * Install the debug APK on one device: `adb install -r -t`, the reinstall that keeps the app's own data.
+ *
+ * A phone that already has this app from somewhere else - the Play Store, a build signed with another key -
+ * answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and the answer to that is an uninstall first. This harness
+ * prints that command and does not run it: `adb uninstall dev.ytmsd.phone` takes the app's data with it,
+ * which on this app is the saved hosts and the chain it paired with. Taking a phone's pairing down is a
+ * person's decision, and not a side effect of a push.
+ */
+private fun installOn(adb: String, device: String, apk: File): Pair<Boolean, String> {
+    val out = runAndCapture(listOf(adb, "-s", device, "install", "-r", "-t", apk.absolutePath), rootDir(), 5L)
+        ?: return false to "adb install -r -t - the command could not start"
+    val said = out.first.lines().map { it.trim() }.filter { it.isNotBlank() }
+    if (out.second == 0) return true to "installed"
+    val line = said.firstOrNull { "INSTALL_FAILED" in it } ?: said.lastOrNull() ?: "adb install -r -t exited ${out.second}"
+    val over = "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in line || "signatures do not match" in line
+    return false to line +
+        if (over) " - adb -s $device uninstall $PHONE_PACKAGE clears it, with the phone's saved hosts" else ""
+}
+
+/** Open the phone window on one device, and answer with the pid `pidof` gives back. */
+private fun openWindowOn(adb: String, device: String): Pair<Boolean, String> {
+    val started = runAndCapture(
+        listOf(adb, "-s", device, "shell", "am", "start", "-W", "-n", "$PHONE_PACKAGE/$PHONE_ACTIVITY"),
+        rootDir(),
+        3L,
+    ) ?: return false to "am start - the command could not start"
+    val pid = sh(adb, "-s", device, "shell", "pidof", PHONE_PACKAGE)
+        .lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    val status = started.first.lines().map { it.trim() }.firstOrNull { it.startsWith("Status:") } ?: "Status unread"
+    return (started.second == 0 && pid.isNotBlank()) to
+        (if (pid.isNotBlank()) "window opened as pid $pid" else "window did not open - $status")
 }
 

@@ -13,6 +13,10 @@ circle the body's own height - and not as Android's groove with a knob standing 
 look that makes an app read as a generic Android app. Those are in too, and the sections below say
 where each of them is written down.
 
+A fourth ask came with a phone in hand: the harness's device tasks install on one device, and a build
+wanted on a phone and an emulator at the same time wanted a command. The harness has one now, `push`, and
+the section on it is the one before the checks.
+
 ---
 
 ## The phone keeps one direction
@@ -154,6 +158,43 @@ One note for whoever builds this on a machine like this one: the platform jar he
 the alpha arithmetic is written out in `Rounded.kt` directly, and the theme's button colour is read by
 the `resourceId` the answer carries rather than by a type number.
 
+## The app on every device at once
+
+A phone arrived, and the tasks that put the app on a device do not reach a second one. `phone-scratch`
+takes the devices `adb` lists and installs on `devices.first()` - the emulator when an emulator is
+running - and with more than one attached it prints `the probe names the first` and installs on the one
+it named. `build_dir_cython/tmp/phone_playbar.ps1` names the emulator outright, in its
+`param([string] $Device = 'emulator-5554')`. The Gradle task that installs on every connected device,
+`installDebug`, is in no task in `.vscode/tasks.json`.
+
+`push` is the harness command that names them all, and the task `yt-msd: Harness Push To All Devices`
+runs it as `--args=push start`. It builds `:app:assembleDebug`, then runs `adb -s <serial> install -r -t`
+on every answering device on **its own thread** - a thread each is what "at once" is made of, and it is
+what stops the emulator's install from queueing behind a phone whose "Allow USB debugging" prompt nobody
+has tapped - and with `start` it opens `dev.ytmsd.phone/.MainActivity` on each device and reads `pidof`
+back. A device attached and not answering is named by its own state (`unauthorized`, `offline`) instead
+of being left out of the report, which is the difference between a push that installed on one phone and a
+push that reported one phone. Measured on this machine on 2 Dec 2026, with the `ytmsd_mvp` emulator as
+the only device attached:
+
+```
+apk %LOCALAPPDATA%\yt-msd-build\app\outputs\apk\debug\app-debug.apk - 47212954 bytes - 1 device(s) at once, the window opened on each
+device emulator-5554 - installed, window opened as pid 14657
+RESULT: pass - push - 1 device(s)
+```
+
+`:harness:run --args="push --no-build"` - the same install with the build skipped - answers
+`device emulator-5554 - installed` and `RESULT: pass - push - 1 device(s)` in 9 s. The two-device run is
+the phone's own measurement and is not claimed here: the loop is one `adb` call per serial, so a second
+device is the same call with `-s` naming it, and it is measured the first time the phone answers on adb.
+
+A phone that already has this app signed by another key - the Play Store's copy, an earlier build -
+answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. The report prints
+`adb -s <serial> uninstall dev.ytmsd.phone` and does not run it: an uninstall takes the app's data with
+it, which on this app is the saved hosts and the chain it paired with, and taking a phone's pairing down
+is a person's decision and not a side effect of a push. `adb install -r` is the reinstall that keeps that
+data, which is what every push here uses.
+
 ## What the checks prove
 
 `.\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest :app:lintRelease --console=plain` in
@@ -217,3 +258,139 @@ puts back, and its suite is the one that reads today's portrait request out of t
 window's own lock. The landscape note stays where it is, with its numbers; the window it measured
 is the window this note takes away, and the checks that were written for it are the checks that now
 read a short window instead.
+
+## The second pass on this phone: 16 KB pages, the back button, the keyboard, a quarter off again
+
+Four things the phone and the store reported after this note's build was pushed to it.
+
+**The store's 16 KB rule, and what the archive actually held.** The store says an app from the release this
+app targets must have its native libraries aligned for a 16 KB page. The check is not a build flag; it is
+the number each `.so` carries in its own program header table, and the offset its bytes sit at in the
+archive. `android/scripts/elfalign.py` reads both, out of the built APK, for every `.so` in it. Measured
+on the debug APK as this note left it: all 42 entries - the nine Chaquopy libraries in `arm64-v8a` and the
+nine in `x86_64`, and the twelve bootstrap-native modules in each - declared `p_align = 0x1000`, four
+kilobytes, and were Deflate-compressed in the archive at four-kilobyte boundaries. Chaquopy `15.0.1`
+builds its Python 3.12 runtime for 4 KB pages, and `gradle/libs.versions.toml` is where that version is
+named. It is `17.2.0` now: the release whose Android wheels are built for 16 KB, which splits OpenSSL,
+SQLite and ssl out of the Python library and adds the `libpython3.so` stub, and whose pip index serves
+16 KB builds. `app/build.gradle.kts` says `jniLibs { useLegacyPackaging = false }` in the open, so the
+packaging is stated and not inherited. Measured again after the bump: all 42 entries declare
+`p_align = 0x4000`, all are stored uncompressed, and each begins on a 16 KB boundary; `zipalign -c -P 16 4
+app-debug.apk` from build-tools exits 0.
+
+The phone in hand is not what this rule is for, and the measurement says so: a Pixel 6a on Android 17
+answers `getconf PAGE_SIZE` with `4096`. So the 4 KB libraries loaded on it, and a phone running a 16 KB
+kernel is the phone where they fail outright - which is the reason the rule is taken on its own terms and
+the alignment is measured, rather than argued from what this one phone reports.
+
+**The back button, which went to the home screen from every page.** The app's page order - Add Chain back
+to the chain list, the chain list back to Sync, Sync back to the player, the player back out, and an open
+search closed before any of that - was written in an override of `Activity.onBackPressed`. The window this
+app targets stopped asking a window that question: a back press goes to the window's
+`OnBackPressedDispatcher`, and the dispatcher calls `onBackPressed` only when nothing else is enabled -
+which is the way out, not the way back. An override of the method the dispatcher falls back to is a rule
+that a phone with predictive back never reads, so every press on every page took the window out to the
+home screen, exactly as reported. The order now lives in `MainActivity.installBackPress`, a callback
+`onBackPressedDispatcher.addCallback` takes, whose rule is `goBack`: close the search, come back through
+Add Chain, the chain list and Sync to the player, and `leaveTheApp` - `moveTaskToBack` when the window is
+not all the phone has, `finish` when it is - only from the player, where nothing is left to close.
+`android:enableOnBackInvokedCallback="true"` is the manifest's half of the same rule, and the `AndroidX`
+prefix on `android.defaults.backup.sharedpref` is what lets the framework's own predictive-back resource
+load on the release this app supports from 26 up.
+
+**The keyboard that stayed up, and the search key that did nothing.** The Search-tab field had no IME
+action, so the keyboard's own search key was a newline the field ignored: no search, and the keyboard
+stayed covering the rows a search would have brought back. The field asks for `IME_ACTION_SEARCH` now, and
+the listener that answers it puts the keyboard away, fires the search, and consumes the key - the same
+press as the Search button. The Search button press puts the keyboard away before asking for a search,
+which is the first thing a search press should do. The player's add-a-YouTube-link box keeps
+`IME_ACTION_GO`, which is the word for what that press does.
+
+**A quarter off the corners again.** The last pass took the corner from 10 dp to 7.5 dp. A quarter off 7.5
+is 5.625 dp, and that is the corner every press, box and field now carries; `PhoneStyleTest` reads the
+number off the shape it is painted on.
+
+## What the second pass checks
+
+`.gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --continue` in `android/`, on the
+dev profile: 157 unit checks across 14 suites, 0 failures - the 156 of the note above with one added,
+`SyncPageTest` at 21. The added check presses a back press that finds the search open: the press closes
+the search, stays on the player, keeps the words typed in the field, and does not finish the window; the
+press after it, with nothing left to close, finishes. The five back presses the suite was already pressing
+- Settings to player, Add Chain to the chain list, Sync to player, Add Chain back to the chain list, Sync
+back to the player - go through `activity.pressBackForChecks()`, the window's own dispatcher, which is
+what the phone's back button presses. `PhoneStyleTest` reads 5.625 dp off the corners of the Open-file
+box, the file list, the chain cards, the Sync and Open-file boxes and the search field.
+
+`lintDebug` reports 100 issues, all of them warnings: the `GestureBackNavigation` error this note recorded
+above is gone, taken out by the override being taken out. What is left in the manifest line is
+`UnusedAttribute`, which says `enableOnBackInvokedCallback` is read from API 33 and the app supports from
+26 - the release below it uses the dispatcher through the framework's own call, which is why the warning
+is taken. `LockedOrientationActivity` and the two `DiscouragedApi` entries are the ones recorded above,
+and `Chaquopy` at 17.2.0 adds nothing to the count.
+
+
+
+## What the phone said
+
+**The phone cannot fail this test, and says so.** The phone in front of us - a Pixel 6a on Android 17 -
+answers `getconf PAGE_SIZE` with 4096. It is not running 16 KB pages, so it cannot show the failure the
+upload was refused for; what it can prove is that the 16 KB packaging is harmless where pages are 4 KB, and
+that everything the app loads does load on it.
+
+**The 42 native libraries in the built apk, read off the file.** The APK is built into
+`C:\Users\mason\AppData\Local\yt-msd-build` (the repository has no `android\local` share, so the whole
+output tree lives there). `android/scripts/elfalign.py` walks every entry in it: 42 `.so` files - the seven
+of Chaquopy 17.2.0, six of `ffmpeg-kit-full-gpl`, 28 of `miniaudio`, one of `daemon`, the four
+`libcpufeatures` and `libandroidx_rqcommsdk` entries the release build adds - every one of them stored
+uncompressed, every `PT_LOAD` at `p_align` 0x4000, every entry's data starting on a 16 KB boundary.
+`zipalign -c -P 16 4` exits 0 on the same file. Two things about the second half of that check cost the
+writing: a `.so` in an apk is read from the entry's *local* header, whose name and extra field are shorter
+than the central directory's record of the same file - 35 and 16 bytes against 35 and 44 - and a checker
+that reads the central record computes an offset 28 bytes out, which reads as an alignment failure on a
+file that installs. It is the local record for the data offset and the central record for the method, and
+nothing else.
+
+**Chaquopy 15.0.1 is 4 KB; 17.2.0 is 16 KB.** `libpython3.9.so` in 15.0.1 is aligned `0x1000` in all six
+of its ABIs; in 17.2.0 it is `0x4000`. That is the whole of the upgrade - the app's own code and the other
+two native libraries were already 16 KB aligned, so the Play Console's list named the Chaquopy libraries
+and nothing else. `build.gradle.kts` states the packaging half next to it, in a `jniLibs` block that says
+`useLegacyPackaging = false` where the 15.0.1 note had said the opposite.
+
+**One edit was not enough for the keyboard, and the phone is what found it.** With `IME_ACTION_SEARCH`
+added and `maxLines = 1`, the field was reported by `uiautomator` as a two-line field (`lineCount 2`), and
+pressing the keyboard's Enter key put `&#10;` in the field and left `mInputShown=true` - the newline case,
+the one the field's own listener rejects. The line that closes it is `setSingleLine()`, which is what asks
+for the field's action; `maxLines = 1` only says how many lines fit. `SyncPageTest` reads `isSingleLine`
+off the field so this does not open again.
+
+**What came back from the phone.** Back through every page in the order the note above records - Settings
+to player, Add Chain to the chain list, Sync to player, an open search closed before the app is left.
+A YouTube search from the Search button and from the keyboard's search key: the keyboard goes away, the
+status line names what is being looked for, rows land with titles and lengths, and a row tapped starts
+playing. The search engine is started in the app's own process by Chaquopy, and the logcat line
+`starting ytmsd.phone.search engine ...` followed by `engine up` - with no `ModuleNotFoundError` - is the
+proof the 17.2.0 runtime carries the app's own Python package.
+
+## Checking it by hand
+
+The list a person with the phone in hand can run in a few minutes. Build and install first
+(`.gradlew.bat :app:assembleDebug` in `android/`, then `adb install -r` the apk), and take the logcat
+window open on `ytmsd` (`adb logcat -s ytmsd:V ytmsd_python:* ActivityManager:I`).
+
+1. The app opens on the player, with the three tabs under a bar that is never hidden.
+2. Back from the player leaves the app; back from the launcher icon returns to the player.
+3. Sync opens the sync page. Add Chain opens the chain list; back returns to Sync; back returns to the
+   player. Settings opens settings; back returns to the player.
+4. In Sync, a paired host lists its folders, a folder's files come back, a row selected starts a pull
+   with a progress bar that moves.
+5. Search on the tab: tap Search, tap the field, type a word. Tap the keyboard's search key: the keyboard
+   closes and the rows below change to what matches. No newline appears in the field. Tap the Search
+   button: the same thing. Back once closes the search and leaves the typed word in the field; back
+   again leaves the app.
+6. YouTube search: tap the YouTube tab, tap the field, type a phrase, tap the keyboard's go key: the
+   keyboard closes, the status line says the search is running, rows land with titles and lengths. Tap a
+   row: video plays in the player.
+7. Corners: press boxes, boxes, fields and cards are all cornered at the same quarter-off quarter-off
+   size, visibly softer than a 10 dp box and not as soft as 7.5.
+8. Rotate the phone: the player stays portrait.

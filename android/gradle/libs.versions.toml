@@ -20,9 +20,18 @@ coroutines = "1.9.0"
 coreKtx = "1.13.1"
 lifecycle = "2.8.7"
 media3 = "1.5.1"
-# Chaquopy: CPython embedded in the app, so yt-dlp (pure Python) runs on the phone. 15.2 supports AGP 8.13
-# and host Python up to 3.13; the on-device interpreter is CPython 3.8, which yt-dlp supports.
-chaquopy = "15.0.1"
+# Chaquopy: CPython embedded in the app, so yt-dlp (pure Python) runs on the phone.
+#
+# 17.2.0 is the 16 KB page rule. Chaquopy 17.0.0's change log entry #1171 - "Devices with 16 KB pages are now
+# supported by Chaquopy itself" - is where Chaquopy's own prebuilt native libraries (libpython, libssl,
+# libcrypto, libsqlite3, the bootstrap modules) began to be built with 16 KB ELF segment alignment. The 15.0.1
+# line this app carried ships every one of them aligned to 4 KB - `p_align = 0x1000` in the PT_LOAD program
+# headers, read off the built APK - and on a phone whose pages are 16 KB that is exactly the condition the
+# Play console reports as "not 16 KB compatible", and the reason an embedded interpreter's library will not
+# load. 17.2.0 compiles with AGP 7.3-9.5, so 8.13.0 is inside the rule; it needs minSdk 24 (this app is 26)
+# and a host `buildPython` of the same major and minor as the app's `version` (host 3.12.10, app 3.12); it is
+# published on Maven Central, which this build already lists.
+chaquopy = "17.2.0"
 # Rhino cannot run a script on Android: its public APIs (evaluateString/compileString) always compile a
 # script to a generated Java class and hand it to ClassLoader.defineClass, which ART forbids at runtime -
 # the "can't load this type of class file" a YouTube search hit. Verified across Rhino 1.7.15, 1.7.13 and

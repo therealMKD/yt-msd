@@ -13,7 +13,8 @@
 // The pages are reached in one order and left in the same order by the phone's own back press - Add Chain
 // to Sync to Player to out - so there is no back arrow anywhere: a phone has a back button on it, and an
 // app that puts a second one in the header is an app whose header is not telling the truth about the
-// button. `onBackPressed` is where that order lives.
+// button. The window's `OnBackPressedDispatcher` callback is where that order lives; `onBackPressed` is the
+// question a phone stopped asking, and a window that answered only there never heard the button.
 //
 // Every press on a chain card is answered on the status line with the host's own words when a host
 // answered, and with the reason the phone has when no host did. Nothing in this file decides anything
@@ -62,6 +63,7 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -316,6 +318,7 @@ class MainActivity : ComponentActivity() {
         restoreSession(savedInstanceState)
         readFlows()
         applyRestoredPage()
+        installBackPress()
     }
 
     override fun onResume() {
@@ -654,12 +657,30 @@ class MainActivity : ComponentActivity() {
         searchField = EditText(this).apply {
             hint = "Search this tab"
             textSize = 15f
-            maxLines = 1
+            // A single line, the way the YouTube box is. `maxLines = 1` caps the height and leaves the
+            // field a multi-line field: the keyboard's Enter key is then a character the field takes, and
+            // a key that is typed is a key that is never asked what the field's action is. `setSingleLine`
+            // takes the multi-line flag out of the input type as well, which is what makes the keyboard
+            // hand the press to the action wired below.
+            setSingleLine()
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) = model.setQuery(s?.toString().orEmpty())
             })
+            // The keyboard's own search key. This field narrows the standing tab as each letter goes in, so
+            // the key has no filtering left to do; what it is for is putting the keyboard off the list it
+            // covers and leaving the words typed. With no IME action named on it, the key is a newline the
+            // field swallows and pressing it is the nothing the phone reported.
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId != EditorInfo.IME_ACTION_SEARCH) false
+                else {
+                    putKeyboardAway()
+                    clearFocus()
+                    true
+                }
+            }
             // The field sits under the tab bar. Its underline carries a generous top inset that reads as
             // a wide gap under the tabs; measured on the emulator the gap ran about 20 px (dp8). The
             // request is half of it, so 10 px (dp4) is taken off the top inset - the field moves up to
@@ -773,7 +794,13 @@ class MainActivity : ComponentActivity() {
         ytSearchButton = Button(this).apply {
             text = "Search"
             Rounded.round(this)
-            setOnClickListener { model.searchYouTube(ytSearchField.text.toString()) }
+            // The keyboard covers the results this press is about to bring back, so the press that asks for a
+            // search puts the keyboard away first. The keyboard's own search key is the same press, wired on
+            // the box above.
+            setOnClickListener {
+                putKeyboardAway()
+                model.searchYouTube(ytSearchField.text.toString())
+            }
         }
         ytRow.addView(
             ytSearchField,
@@ -825,7 +852,7 @@ class MainActivity : ComponentActivity() {
     /**
      * The Sync page: the chains, as cards.
      *
-     * No back arrow - the phone's own back press comes back to the player, and `onBackPressed` is the one
+     * No back arrow - the phone's own back press comes back to the player, and [goBack] is the one
      * place that order is written. No port box, no Clear, no Forget host: a chain's address, port, code,
      * names, pause, binding and quality are one record on one card, and the four presses a card carries are
      * everything a chain needs.
@@ -1323,23 +1350,59 @@ class MainActivity : ComponentActivity() {
         putKeyboardAway()
     }
 
+    // -- the phone's own back press ---------------------------------------------------------
+
     /**
-     * The phone's own back press, which is the only way back the window has.
+     * The window's answer to the phone's back button, put on the window's dispatcher.
      *
-     * Add Chain goes to Sync, Sync goes to the player, Settings goes to the player, and a back press on
-     * the player leaves the app. There is no back arrow in a header because the phone has a back button on
-     * it, and an app that draws a second one in a header is an app whose header is not telling the truth
-     * about the button. A phone whose back press leaves the app from the middle of a scan is a phone that
-     * lost a chain list it took several seconds to collect, so the first press goes back one page and only
-     * the last one leaves.
+     * The rule is written on the dispatcher and not in an `onBackPressed` override, because from the release
+     * this app targets the phone does not ask a window that question at all. A back press is handed to the
+     * window's `OnBackPressedDispatcher`; the dispatcher's own answer calls `Activity.onBackPressed` only
+     * when nothing else is enabled, and that is the way out, not the way back. This window overrode the
+     * `onBackPressed` method and wrote its page order there, so on a phone that asks the dispatcher the order
+     * was never read - every press on every page took the window out to the home screen. The manifest's
+     * `enableOnBackInvokedCallback` is the other half of the same rule: with it the phone hands the system
+     * back gesture to this dispatcher and draws the predictive animation out of it.
+     *
+     * A keyboard stands above this stack, on both ways the phone delivers a press: the input method takes the
+     * back press and puts itself away before the window is asked, so a press with a keyboard up is a keyboard
+     * press and not a page press.
      */
-    override fun onBackPressed() {
+    private fun installBackPress() {
+        val pages = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goBack()
+        }
+        onBackPressedDispatcher.addCallback(this, pages)
+    }
+
+    /**
+     * The one step back, in the plan's order: Add Chain to Sync, Sync and Settings to the player, an open
+     * search closed, and the app left only when there is nothing left to close.
+     *
+     * The window's checks ask this of the window; the phone's own press arrives through [installBackPress].
+     */
+    internal fun pressBackForChecks() = goBack()
+
+    private fun goBack() {
         when {
             addChainPage.visibility == View.VISIBLE -> showSyncPage()
             settingsPage.visibility == View.VISIBLE -> showPlayerPage()
             syncPage.visibility == View.VISIBLE -> showPlayerPage()
-            else -> super.onBackPressed()
+            searchRow.visibility == View.VISIBLE -> closeSearch()
+            else -> leaveTheApp()
         }
+    }
+
+    /**
+     * Leave, the way a phone's back press leaves: the window's task goes off the screen behind the rest of
+     * the phone, and a window that is all the phone has is finished.
+     *
+     * Written out and not handed to `Activity.onBackPressed`, because that method is the deprecated half of
+     * a back press this window has taken over, and on a phone running with predictive back it is not a way
+     * out at all.
+     */
+    private fun leaveTheApp() {
+        if (isTaskRoot) finish() else moveTaskToBack(true)
     }
 
     // -- what the window checks read -------------------------------------------------------

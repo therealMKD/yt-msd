@@ -49,13 +49,15 @@ object Rounded {
      * The desktop's 4 px travel with the box they round: its button is about 28 px tall, so a corner is 14
      * percent of the box it rounds. The first pass here scaled the 4 px up by the box's height - the phone's
      * 44 dp floor - and drew 10 dp, which is 23 percent of a 44 dp press and reads on a phone as a press
-     * modelled in clay. A quarter off it is 7.5 dp: 17 percent, nearer the desktop's own proportion.
+     * modelled in clay. A quarter off that was 7.5 dp. A quarter off 7.5 is 5.625 dp: 12.8 percent of a
+     * 44 dp press, a shade under the desktop's own 14 percent, which is the proportion this file was written
+     * to keep.
      *
      * The bar's presses and the tabs keep their own smaller radii - 4 dp and 8 dp on the 34 dp and 40 dp boxes
      * they are - because they are painted as the bar and the tab strip, in the desktop's own shapes, and they
      * were rounded before this file existed.
      */
-    const val RADIUS_DP = 7.5f
+    const val RADIUS_DP = 5.625f
 
     /** A border, in dp, the box a focused press wears. */
     private const val BORDER_DP = 1f

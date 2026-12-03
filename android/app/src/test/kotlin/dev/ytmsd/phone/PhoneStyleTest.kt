@@ -85,15 +85,15 @@ class PhoneStyleTest {
     // -- the box, and where a box is drawn -----------------------------------------------------
 
     @Test
-    fun `a press with a background is drawn in a box, and its corners are 7 and a half dp`() {
+    fun `a press with a background is drawn in a box, and its corners are a quarter off the last pass`() {
         val activity = opened()
         settle()
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
         settle()
         val card = activity.syncPage.tree().filterIsInstance<Button>().first { it.text.toString() == "Force Sync" }
         val corners = dp(activity, Rounded.RADIUS_DP).toFloat()
-        assertEquals("the app's corner is not the quarter that was asked off the first pass",
-            7.5f, Rounded.RADIUS_DP, 0.01f)
+        assertEquals("the app's corner is not the quarter that was asked off the 7.5 dp pass",
+            5.625f, Rounded.RADIUS_DP, 0.01f)
         listOf(
             activity.syncButton to "the header's Sync",
             activity.addChainButton to "the header's Add Chain",

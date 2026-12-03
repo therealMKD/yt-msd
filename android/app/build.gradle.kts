@@ -95,6 +95,20 @@ android {
         }
     }
 
+    // --- 16 KB PAGE ALIGNMENT ---
+    // A native library stored uncompressed and page-aligned in the archive is mmapped straight out of it,
+    // which is how a phone whose pages are 16 KB loads one. `useLegacyPackaging = false` is the switch that
+    // keeps them that way: with it the `.so` entries stay stored and aligned, without it they are deflated
+    // into the app's private directory at install, where their alignment is the filesystem's and not the
+    // archive's. AGP 8.5.1 and newer write the 16 KB alignment a 16 KB-page device asks for, so this is the
+    // rule the toolchain already applies, written down as this app's own so a future default cannot quietly
+    // undo it. `zipalign -c -P 16 4` on the built APK is the check that says it held.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -140,7 +154,8 @@ kotlin {
 }
 
 // The YouTube engine is yt-dlp, run by CPython embedded by Chaquopy. The host interpreter is pinned to the
-// 3.12 Chaquopy supports (3.15 on PATH is too new). `pip install yt-dlp` pulls yt-dlp and its wheels
+// 3.12 Chaquopy supports (3.15 on PATH is too new), and Chaquopy requires host and app to name the same
+// major and minor version. `pip install yt-dlp` pulls yt-dlp and its wheels
 // (pure-Python plus Chaquopy's Android wheels for brotli/pycryptodomex/websockets) into the APK per ABI.
 chaquopy {
     defaultConfig {

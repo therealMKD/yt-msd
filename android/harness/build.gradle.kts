@@ -81,5 +81,5 @@ tasks.named<JavaExec>("run") {
 }
 
 description = "The harness: the commands a desktop run of the phone client goes through - doctor, avd, " +
-    "wire, sync, check, desktop, emulator, phone-scratch"
+    "wire, sync, check, desktop, emulator, phone-scratch, push"
 
