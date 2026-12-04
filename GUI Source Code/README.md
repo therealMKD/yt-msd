@@ -250,7 +250,7 @@ That function runs the following steps on the title, in order:
 15. Hashtag removal. Hashtags (`#`) and any characters attached after them are removed. Solves `Artist - Title #Coachella2026`
 16. Double quotes removed. At this point, they should all be the ASCII `U+0022`, but non ASCII quotes are rechecked here, just in case.
 17. Contractions (`Don't, Can't, Won't, etc.`) are protected from removal. This prevents their single quote from being deleted in step 20.
-18. Single quote title solving. With Kpop especially, it's often hard to fine `Artist - Title` videos. Instead, they are often `Artist 'Title'`. If no separator exists, the first group of single quote enclosed characters become the title. Solves `Artist 'Title'`
+18. Single quote title solving. With Kpop especially, it's often hard to find `Artist - Title` videos. Instead, they are often `Artist 'Title'`. If no separator exists, the first group of single quote enclosed characters become the title. Solves `Artist 'Title'`
 19. Paired single quotes are removed, keeping their content.
 20. Unattached single quotes are removed, except those touching a letter.
 21. Contractions masked in step 16 are unmasked
