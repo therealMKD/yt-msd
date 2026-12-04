@@ -20,8 +20,18 @@
 // Shuffle sits to the left of the transport and "stop after current" to its right: the queue's two states
 // flank the three transport buttons, read left to right in one row. The volume is the number on the row:
 // a press on it opens the dial in a dropdown popup anchored to the number, because a 411 dp panel has no
-// room for the desktop's 100 px dial beside a whole transport. The time sits between the row and the
-// progress strip, close to the play head.
+// room for the desktop's 100 px dial beside a whole transport. The time keeps the desktop's own line: the
+// numbers stand above the strip they name - on a line of their own when the window has one to give, and at
+// the right end of the row of controls, which is where the desktop's `addStretch(1)` puts them, when the
+// window is short and every line the bar takes is a row off the list of files above it.
+//
+// The bar is opened into the now-playing sheet by a press on its own blank air: the invisible
+// [openSheetButton] lies under the row of controls, in the band's space that belongs to no button. A swipe up
+// used to be the way it opened, and a swipe up on the bar is a gesture the bar cannot have: the strip's drag
+// down the file and the dial's drag along its groove both live under a thumb there, and a bar that takes the
+// gesture before it knows what it is answers them with nothing. The sheet a person is looking at still takes a
+// swipe down to put itself away - nothing under that gesture but the sheet - along with the phone's back press.
+//
 // The accent of everything on the bar is the phone's own system accent - see [DesktopPalette.useSystemAccent].
 //
 // And it is always visible. `PlayerView` is out of this app: its controller is a bar that hides itself, and
@@ -57,6 +67,16 @@ class Playbar(context: Context) : LinearLayout(context) {
     val timeLabel: TextView
     val progress: BarSlider
 
+    /** The strip's own row: the groove, and nothing else - the numbers that name it stand on the row above it
+     *  (see [readoutRow]), as they do on the desktop. */
+    val progressRow: LinearLayout
+
+    /** The duration numbers' own row: the line above the strip they name, as the desktop puts them above its
+     *  progress slider. A short window cannot pay a line of the list of files for them, and takes the row back
+     *  into the right end of the row of controls, which is the line the desktop's own `time_label` stands on
+     *  (see [applyNowPlaying] and [setBand]). */
+    val readoutRow: LinearLayout
+
     /** The row of controls, exposed for the checks that read the order the controls are in - the row now
      *  sits inside the frame the transport and the strip share, so it is not a direct child of the bar. */
     val controlRow: LinearLayout
@@ -65,9 +85,14 @@ class Playbar(context: Context) : LinearLayout(context) {
     var volumePopup: PopupWindow? = null
         private set
 
-    /** The band the controls and the duration numbers share - the play button's bottom and the numbers' bottom
-     *  on one line. Named, because the bar's two forms move it (see [applyNowPlaying]). */
+    /** The band the row of controls rides in, with the invisible open lying under it. Named, because the bar's
+     *  two forms move it (see [applyNowPlaying]). */
     val controlsAndReadout: FrameLayout
+
+    /** The invisible press in the band's blank air, above the duration numbers: the way the bar is opened into
+     *  the now-playing sheet. It is the band's bottom layer, so a button still answers a press on itself and
+     *  only the air that belongs to none of them opens the sheet. */
+    val openSheetButton: View
 
     /** The picture of what is playing, and the note the bar draws in its place when there is none. The pane is
      *  the weighted member of the bar's column in the now-playing form, and out of the way in the bar as built. */
@@ -83,6 +108,11 @@ class Playbar(context: Context) : LinearLayout(context) {
      *  down. See [setBand]. */
     private var stripBoxDp = MIN_TOUCH_DP
 
+    /** Whether the window the bar is standing in is short. A short window is the one that cannot pay for a line
+     *  of its own under the controls, so it is the window that decides where the duration numbers live (see
+     *  [applyNowPlaying]). Set by [setBand]. */
+    private var compactBand = false
+
     /**
      * Which form the bar is in: the bar under the list of files, or the bar filling a window as the now-playing
      * sheet.
@@ -92,8 +122,9 @@ class Playbar(context: Context) : LinearLayout(context) {
      * second set of those wires, a second volume control, and a widget the window's checks would have to say
      * `single()` about and could not. So the bar is built once, and moved.
      *
-     * The window owns this. The bar's own swipe asks for a form through [onExpand] and the window puts the bar
-     * where that form is and sets this; the bar lays itself out in answer.
+     * The window owns this. The bar asks for a form through [onExpand] - a press on its blank air asks for the
+     * sheet, and the sheet's swipe down asks for the bar back - and the window puts the bar where that form is and
+     * sets this; the bar lays itself out in answer.
      */
     var expanded: Boolean = false
         set(value) {
@@ -102,7 +133,7 @@ class Playbar(context: Context) : LinearLayout(context) {
             applyNowPlaying()
         }
 
-    /** The swipe's ask. The bar says which form it wants; the window decides where the bar goes. */
+    /** The ask for a form. The bar says which form it wants; the window decides where the bar goes. */
     var onExpand: ((Boolean) -> Unit)? = null
 
     private val swipeGate = SwipeGate.forMetrics(resources.displayMetrics)
@@ -161,8 +192,8 @@ class Playbar(context: Context) : LinearLayout(context) {
             context,
             maximum = 150,
             seekable = true,
-            grooveHeightPx = dp(6),
-            handlePx = dp(28),
+            grooveHeightPx = dp(VOLUME_GROOVE_DP),
+            handlePx = dp(VOLUME_HANDLE_DP),
             fillColour = { DesktopPalette.volumeColour(volumePercentValue) },
         ).apply {
             contentDescription = "Volume"
@@ -258,17 +289,36 @@ class Playbar(context: Context) : LinearLayout(context) {
             onScrubFinish = { tenThousandths -> onSeek?.invoke((tenThousandths.toLong() * durationMs) / 10000L) }
         }
 
-        // The play button's bottom lines up with the bottom of the duration readout - the `0:00 / 0:00`
-        // numbers, not the thin strip. The row of controls and the time label are put in one FrameLayout,
-        // both resting on its bottom edge, so the play button's lower edge and the numbers' lower edge read
-        // on the same horizontal line. The progress strip is the line below them, on its own.
+        // The row of controls is one band, the numbers another line, and the strip is under them. The desktop
+        // puts its `0:00 / 0:00` at the right end of the controls' row and its slider under that row; the phone
+        // keeps that order and gives the numbers a line of their own, because a phone's row is 411 dp wide and
+        // already carries five controls and a volume in it. The strip has the width to itself, so a thumb aiming
+        // at a place in the file never lands on the numbers, and the numbers never ride over the groove.
+
+        // The band the row of controls rides in, and the invisible press that lies under it. The press is
+        // added first, so the row is the band's top layer: a press on a button is taken by the button, and a
+        // press in the air beside one - the air that belongs to no control and has nothing else to answer it -
+        // comes through to the press and asks the window for the sheet. It is asked for only while the bar is
+        // the bar: the sheet does not open a second sheet.
         controlsAndReadout = FrameLayout(context)
+        openSheetButton = View(context).apply {
+            contentDescription = "Now playing - press to open"
+            isClickable = true
+            setOnClickListener { if (!expanded) onExpand?.invoke(true) }
+        }
+        // The press is as tall as the band it lies in - which is a number the bar has to give it. A child that
+        // asks to match its parent's height is measured against the room the parent's own parent offered, so a
+        // `MATCH_PARENT` here measured the invisible press against the whole player page and made a play bar as
+        // tall as the window. The band's height is the row of controls taken 4 dp shorter (see
+        // [ROW_OVERHANG_DP]), so the press is named at that height and the two cannot drift apart.
+        controlsAndReadout.addView(
+            openSheetButton,
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(BAR_PLAY_DP - ROW_OVERHANG_DP)),
+        )
         controlsAndReadout.addView(row, FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM,
-        ).apply { bottomMargin = -dp(4) })
+        ).apply { bottomMargin = -dp(ROW_OVERHANG_DP) })
 
-        // The time sits at the right end of the same band as the controls, on the same bottom edge, so the
-        // play button and the duration numbers share one line.
         timeLabel = TextView(context).apply {
             text = Playbar.wordsOf(0L, 0L)
             textSize = 11f
@@ -276,9 +326,20 @@ class Playbar(context: Context) : LinearLayout(context) {
             setTextColor(DesktopPalette.FOREGROUND)
             contentDescription = "Position and length of the track"
         }
-        controlsAndReadout.addView(timeLabel, FrameLayout.LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END,
-        ).apply { bottomMargin = -dp(2) })
+        // The numbers' own line, above the strip: `layout.py` gives the controls' row its `addStretch(1)` and
+        // then its `time_label`, and the progress slider is the member of the column under that row. So the
+        // numbers keep the desktop's right end and the desktop's place - the line above the groove they name,
+        // and not the line beside it or the line under it.
+        readoutRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+        }
+        readoutRow.addView(timeLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        progressRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        progressRow.addView(progress, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         addView(controlsAndReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // The cover pane: the picture of what is playing, taking whatever room the window gives it, with the
@@ -310,10 +371,9 @@ class Playbar(context: Context) : LinearLayout(context) {
             visibility = View.GONE
         }
 
-        // The strip is the line under the controls and the readout: the desktop's `ClickableSlider`, 20 px,
-        // 0-10000, press anywhere to seek. A press paints the bar where the finger is at once; the file is
-        // seeked where the finger let go.
-        addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(MIN_TOUCH_DP)))
+        // The numbers' line is the line above the strip, and the strip is the last line of the bar.
+        addView(readoutRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(progressRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(MIN_TOUCH_DP)))
 
         // The bar's parts are put where a form wants them, and the bar as built is the collapsed form putting
         // them there. One place says where every part of a bar goes, in both forms.
@@ -328,8 +388,12 @@ class Playbar(context: Context) : LinearLayout(context) {
      * axis: the box it sits in comes down from the 44 dp touch floor of a window standing up to the 24 dp its
      * groove and its handle are drawn in. The row of controls keeps its 44 dp floor - a thumb lands on a
      * button from any direction, and a button under 44 dp is a button a palm presses by accident - and the
-     * bar's edges keep their padding, so the whole of what a short window takes back from the bar is the
-     * empty air above and below the strip.
+     * bar's edges keep their padding, so the empty air above and below the strip is what a short window takes
+     * back first.
+     *
+     * The duration numbers give up their own line to the same budget. A short window's bar is the height the
+     * list of files standing above it does not get, and a line of numbers is a row of files; the numbers go
+     * back onto the right end of the row of controls, which is the line the desktop itself writes them on.
      *
      * This is the half of the landscape layout the bar has a say in. The rest is the page's weights: the bar
      * is `WRAP_CONTENT` and the list above it is the weighted child, so the height this takes off is a height
@@ -338,14 +402,19 @@ class Playbar(context: Context) : LinearLayout(context) {
     fun setBand(compact: Boolean) {
         // The strip's box is remembered, because the bar's two forms each lay the strip out again (see
         // [applyNowPlaying]) and a form that laid the strip out at the touch floor would undo what a short
-        // window just asked for.
+        // window just asked for. The box is the row's, not the groove's: the strip is the one line a short
+        // window can take back to its ink, without touching the controls a thumb aims at.
         stripBoxDp = if (compact) STRIP_BAND_DP else MIN_TOUCH_DP
+        compactBand = compact
         val box = dp(stripBoxDp)
-        val params = progress.layoutParams
+        val params = progressRow.layoutParams
         if (params.height != box) {
             params.height = box
-            progress.layoutParams = params
+            progressRow.layoutParams = params
         }
+        // The numbers' line is the other thing a short window takes back (see [applyNowPlaying]), and it is
+        // asked for here, where the window's shape is known.
+        applyNowPlaying()
     }
 
     /**
@@ -503,11 +572,21 @@ class Playbar(context: Context) : LinearLayout(context) {
      * its ink: the sheet is the control a person works at arm's length, in a car, with the phone on a mount, and
      * 52 dp is a box for a thumb aimed at a button beside a list. The queue's two states are half again, because
      * they are set once and pressed rarely, and a square as large as the play button reads as the loudest thing on
-     * the page. The strip goes 15 dp lower under the controls: the air the enlarged row needs beneath it before the
-     * strip's band begins, so a thumb reaching for the play button is not on the strip it would seek with.
+     * the page. The numbers' line and the strip under it go 15 dp lower together: the air the enlarged row needs
+     * beneath it before the strip's band begins, so a thumb reaching for the play button is not on the strip it
+     * would seek with.
      */
     private fun applyNowPlaying() {
         val big = expanded
+
+        // The invisible open is stretched to the band this form gives the row of controls: the row's own box -
+        // the play button's - taken [ROW_OVERHANG_DP] shorter, which is how tall the band comes to.
+        val air = openSheetButton.layoutParams as FrameLayout.LayoutParams
+        val bandHeight = dp(if (big) NOW_PLAYING_PLAY_DP else BAR_PLAY_DP) - dp(ROW_OVERHANG_DP)
+        if (air.height != bandHeight) {
+            air.height = bandHeight
+            openSheetButton.layoutParams = air
+        }
 
         // The row of controls, in the order this form reads them, left to right.
         controlRow.removeAllViews()
@@ -554,33 +633,63 @@ class Playbar(context: Context) : LinearLayout(context) {
         coverPane.visibility = if (big) View.VISIBLE else View.GONE
         addView(coverPane, LayoutParams(LayoutParams.MATCH_PARENT, 0, if (big) 1f else 0f))
         addView(controlsAndReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        // The sheet's second line of controls rides directly under the first. The modes and the volume are
-        // pressed with the transport, so they are put where the eye has just been; a line of them below the
-        // strip would be a line a thumb reaches only by crossing the strip it seeks with.
+        // The extras row rides directly under the first row of controls, the numbers' line is under that, and
+        // the strip is under the numbers. In the big form the shuffle, the stop-after box and the volume are
+        // read and worked while the person reads the title, so they belong under the transport; the numbers
+        // come next because they name the line under them, and a line of numbers below the strip would be a
+        // line a thumb reaches only by crossing the strip it seeks with.
         if (big) addView(extrasRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(stripBoxDp)).apply {
-            topMargin = if (big) dp(NOW_PLAYING_STRIP_SHIFT_DP) else 0
-        })
+        // The numbers, in the one line they can be paid for. A window that stands up has room for a line of
+        // their own, and the numbers take it, above the groove they name. A short window does not: what the bar
+        // takes off a short window comes off the list of files standing above it, and a list a person cannot
+        // read is the price of a line the bar did not need. So a short window puts the numbers back where the
+        // desktop writes them - `addStretch(1)` and then `time_label`, at the right end of the row of controls -
+        // which is one line above the strip all the same, and one the bar already carries.
+        if (big || !compactBand) {
+            // The air the enlarged row needs before the numbers and their strip begin goes above the numbers, so
+            // the line stays glued to the groove it names in both forms.
+            addView(readoutRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = if (big) dp(NOW_PLAYING_READOUT_SHIFT_DP) else 0
+            })
+        } else {
+            controlRow.addView(readoutRow, LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+            ).apply { leftMargin = dp(8) })
+        }
+        addView(progressRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(stripBoxDp)))
         if (big) {
-            // The queue's two states and the volume, on a line of their own, with the dial inline. The popup is the
-            // row's way of reaching a dial on a panel 411 dp wide; the sheet has the room, so it shows the
-            // desktop's own line - the modes, the number, and the dial beside them.
+            // The queue's two states, the volume's number, and the volume's slider, on a line of their own, down
+            // the middle of the window. The popup is the bar's way of reaching a dial on a panel 411 dp wide; the
+            // sheet has the room, so it shows the desktop's own line - the modes, the number, and the dial beside
+            // them, centred, with the slider taking the width that is left.
             ink(shuffleButton, NOW_PLAYING_MODE_FRACTION)
             ink(stopAfterButton, NOW_PLAYING_MODE_FRACTION)
             extrasRow.removeAllViews()
+            extrasRow.addView(View(context), LinearLayout.LayoutParams(0, dp(NOW_PLAYING_VOLUME_DP), 1f))
             extrasRow.addView(shuffleButton, rowSlot(NOW_PLAYING_SHUFFLE_DP))
             extrasRow.addView(stopAfterButton, rowSlot(NOW_PLAYING_STOP_DP, 12))
             volumePercent.textSize = 20f
             extrasRow.addView(volumePercent, LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, dp(NOW_PLAYING_VOLUME_DP),
             ).apply { leftMargin = dp(16) })
+            // The slider is as big as the row it stands in: a volume a thumb works at arm's length, with a groove
+            // and a handle that read at the distance the sheet is looked at from.
+            volumeDial.grooveHeightPx = dp(NOW_PLAYING_VOLUME_GROOVE_DP)
+            volumeDial.handlePx = dp(NOW_PLAYING_VOLUME_HANDLE_DP)
             extrasRow.addView(volumeDial, LinearLayout.LayoutParams(0, dp(NOW_PLAYING_VOLUME_DP), 1f)
-                .apply { leftMargin = dp(16) })
+                .apply { leftMargin = dp(12) })
+            extrasRow.addView(View(context), LinearLayout.LayoutParams(0, dp(NOW_PLAYING_VOLUME_DP), 1f))
             extrasRow.visibility = View.VISIBLE
+            volumeDial.invalidate()
         } else {
+            extrasRow.removeAllViews()
             extrasRow.visibility = View.GONE
             volumePercent.textSize = 18f
+            // The dial is drawn at the size the bar's popup has, the size its groove and handle were built with.
+            volumeDial.grooveHeightPx = dp(VOLUME_GROOVE_DP)
+            volumeDial.handlePx = dp(VOLUME_HANDLE_DP)
         }
+        // The duration numbers grow with the rest of the sheet, and ride the strip's own row.
         timeLabel.textSize = if (big) 14f else 11f
         requestLayout()
         invalidate()
@@ -592,7 +701,8 @@ class Playbar(context: Context) : LinearLayout(context) {
      * The bar's two forms are assembled from the same widgets, and the widgets move between the bar's row and
      * the sheet's line. A `removeAllViews` on the row a widget is going to is not a way of taking the widget
      * off the row it is in - a widget with a parent is a widget `addView` refuses, and the bar is asked to
-     * change form with the window's swipe, so the refusal is a crash a person would feel as the app closing.
+     * change form with the window's press and swipe, so the refusal is a crash a person would feel as the app
+     * closing.
      */
     private fun detach(widget: View) {
         (widget.parent as? ViewGroup)?.removeView(widget)
@@ -641,28 +751,72 @@ class Playbar(context: Context) : LinearLayout(context) {
     }
 
     /**
-     * The swipe that asks for the sheet, taken off the buttons under it.
+     * The sheet's swipe down, taken off the controls under it.
+     *
+     * Only the sheet takes a gesture at all. A bar riding at the bottom of the player page is opened by a press
+     * in its own blank air (see [openSheetButton]) and asks for nothing else, because the direction a bar at the
+     * bottom of the window would open in is the direction a seek travels in: the strip's drag down the file and
+     * the dial's drag along its groove both live under a thumb there, and a bar that claimed a swipe in that
+     * place would answer a seek with a sheet and a volume with nothing.
      *
      * A bar takes a gesture away from its own buttons only once it knows the gesture is a swipe, because a bar
      * that intercepts early is a bar whose play button never presses. The rule is [SwipeGate]'s, and it is asked
-     * while the finger is still down: the first move that has risen past the threshold, and stayed within the side
+     * while the finger is still down: the first move that has fallen past the threshold, and stayed within the side
      * limit, is the moment the bar takes the rest of the gesture, and the button under the finger gets the cancel
      * a take hands it and does not press.
      *
-     * The strip is safe from this. A seek travels along the strip - sideways - and a gesture that has wandered
-     * past the side limit off its own line is not intercepted at all, so a seek goes on painting the bar where the
-     * finger is and seeking the file where the finger let go.
+     * The take is asked in [dispatchTouchEvent] and not in [onInterceptTouchEvent], and that is the phone's rule
+     * and not a preference: a parent's `onInterceptTouchEvent` is not asked about a gesture a child has already
+     * taken, so a swipe that landed on the play button - the biggest thing on the sheet, and the place a thumb
+     * is when a person decides to put the sheet away - is a swipe a bar that only asks the intercept question
+     * never hears about. Dispatch is asked about every event, whoever it is heading to.
+     *
+     * The direction is part of the question, because a bar has one direction to give: the bar standing on the
+     * sheet has the player page below it and nothing above. A swipe the way the bar cannot go is left where it
+     * landed - the strip's drag down the file is the strip's, the dial's drag is the dial's, and a bar that ate
+     * them would answer them with nothing.
+     *
+     * The cancel a take hands the child travels through [onInterceptTouchEvent] on its way, so the bar leaves
+     * that answer to the phone: the gesture is measured here, once, and the release is answered in
+     * [onTouchEvent]. A bar that measured the swipe in both places would clear its own swipe on the way to the
+     * release, and answer the person's swipe with nothing.
      */
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 swipeGate.onDown(event.x, event.y)
                 swiping = false
             }
-            MotionEvent.ACTION_MOVE -> if (!swiping) swiping = swipeGate.crossed(event.x, event.y)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> swiping = false
+            MotionEvent.ACTION_MOVE -> {
+                val way = swipeWanted()
+                if (!swiping && way != null && swipeGate.crossed(event.x, event.y, way)) {
+                    swiping = true
+                    handTheGestureToOurselves(event)
+                }
+            }
         }
-        return swiping
+        if (swiping) return onTouchEvent(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    /**
+     * The direction a swipe on this bar has somewhere to go, and null for a bar that has nothing to give: the
+     * bar standing on the sheet has the player page below it, and the bar riding at the bottom of the player
+     * page is opened by a press and so takes no gesture at all.
+     */
+    private fun swipeWanted(): Swipe? = if (expanded) Swipe.DOWN else null
+
+    /**
+     * Tell the control under the finger that the gesture is the bar's now, the way a parent that intercepts
+     * tells it - with a cancel. A swipe that began on the play button is a swipe and not a press on the play
+     * button, and a swipe that began on a slider is a swipe and not a volume.
+     */
+    private fun handTheGestureToOurselves(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(
+            event.downTime, event.eventTime, MotionEvent.ACTION_CANCEL, event.x, event.y, event.metaState,
+        )
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
     }
 
     /** The gesture the bar took: one answer when the finger lets go, and the bar asks for the form it is not in. */
@@ -743,6 +897,15 @@ class Playbar(context: Context) : LinearLayout(context) {
         const val BAR_STOP_DP = MIN_TOUCH_DP
 
         /**
+         * How far the row of controls hangs past the bottom of the band it rides in. The row is laid at the
+         * band's bottom and 4 dp below it, which is what puts the buttons low in the bar and close to the
+         * numbers' line under them, so the band comes to the row's own box taken 4 dp shorter - the height the
+         * invisible open is named at, since a press that asked to match its parent's height would be measured
+         * against the whole page instead (see [openSheetButton]).
+         */
+        const val ROW_OVERHANG_DP = 4
+
+        /**
          * The now-playing sheet's boxes: the transport twice the bar's, the queue's two modes half again, and the
          * volume's number and dial at the height a thumb works at. The sheet is the bar's controls enlarged for
          * the arm's length a phone on a mount is worked at, and every one of these is a bar number doubled -
@@ -754,16 +917,27 @@ class Playbar(context: Context) : LinearLayout(context) {
         const val NOW_PLAYING_STOP_DP = 60
         const val NOW_PLAYING_VOLUME_DP = 56
 
+        /**
+         * The volume dial's own ink, in the two sizes it is drawn at. The sheet's row is 56 dp, worked at arm's
+         * length, so its groove is as thick as a finger and its handle fills the row; the bar's popup is a 220 dp
+         * groove in a 28 dp row, the size the dial was built with. The ink is the size of the slider - a row that
+         * is twice as tall has to say so about the groove and the handle, and not only about the box.
+         */
+        const val NOW_PLAYING_VOLUME_GROOVE_DP = 10
+        const val NOW_PLAYING_VOLUME_HANDLE_DP = 48
+        const val VOLUME_GROOVE_DP = 6
+        const val VOLUME_HANDLE_DP = 28
+
         /** The sheet draws the transport's ink twice as large as the bar's, and the modes' half again. */
         const val NOW_PLAYING_TRANSPORT_FRACTION = 2f
         const val NOW_PLAYING_MODE_FRACTION = 1.5f
 
         /**
-         * How far the duration strip sits below the controls in the sheet. The enlarged row needs air beneath it
-         * before the strip's band begins: 15 dp is the amount that keeps a thumb reaching for a 104 dp play
-         * button off the strip a seek works on.
+         * How far the numbers' line - and the strip under it - sits below the controls in the sheet. The
+         * enlarged row needs air beneath it before the seeking half of the sheet begins: 15 dp is the amount
+         * that keeps a thumb reaching for a 104 dp play button off the strip a seek works on.
          */
-        const val NOW_PLAYING_STRIP_SHIFT_DP = 15
+        const val NOW_PLAYING_READOUT_SHIFT_DP = 15
 
         /**
          * `0:00 / 0:00` in the desktop's own time shape - `M:SS` under an hour, `H:MM:SS` at an hour or more,

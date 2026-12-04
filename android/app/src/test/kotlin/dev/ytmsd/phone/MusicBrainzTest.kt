@@ -28,7 +28,7 @@
 //   M10  a release lookup with no releases in it is a cover not there
 //   M11  a service at its limit is asked once and then left alone
 //   M12  the asking stops the moment the service says it is at its limit
-//   M13  a recording named by one name is not asked at all
+//   M13  a recording named by no title is not asked at all
 //   M14  a phone out of range of the radio is a cover not there
 //   M15  a redirect that keeps pointing is not walked around
 //   M16  the search names the recording by both names, quoted
@@ -38,6 +38,12 @@
 //   M20  a lookup's releases are read in both shapes MusicBrainz answers
 //   M21  an answer that is not json is an answer with nothing in it
 //   M22  the user agent names this app, its build, and a place to reach them
+//   M23  the asks of one cover are spaced by the limit the service states
+//   M24  the first ask of a cover waits for nothing
+//   M25  a walked redirect is asked on the same spacing as the address that pointed at it
+//   M26  the spacing is a check's own when a check says there is none
+//   M27  a recording named by no artist is asked by its title alone
+//   M28  the search leaves the artist clause out when the file carries no artist
 package dev.ytmsd.phone
 
 import org.junit.Assert.assertArrayEquals
@@ -70,6 +76,18 @@ class MusicBrainzTest {
         /** The source, asked to make no connections of its own. */
         fun source(): MusicBrainzCoverSource =
             MusicBrainzCoverSource(userAgent = MusicBrainz.userAgentFor("3.5"), open = ::open)
+
+        /**
+         * The source with the pacing the constructor carries by default - the phone's own - and a [gaps] list
+         * the check reads the waits out of. No pacing number is passed here on purpose: this is the source a
+         * phone builds when it asks for a cover, and the pacing it keeps is the pacing being checked.
+         */
+        fun defaultPacedSource(gaps: MutableList<Long>): MusicBrainzCoverSource =
+            MusicBrainzCoverSource(
+                userAgent = MusicBrainz.userAgentFor("3.5"),
+                open = ::open,
+                pause = { millis -> gaps.add(millis) },
+            )
     }
 
     /** An address answered with a body. */
@@ -253,16 +271,52 @@ class MusicBrainzTest {
 
 
     @Test
-    fun `a recording named by one name is not asked at all`() {
+    fun `a recording named by no title is not asked at all`() {
         val web = FakeWeb()
         web.answers[MusicBrainz.searchUrlFor(query)] = served("""{"recordings":[{"id":"rec-1"}]}""")
         val source = web.source()
-        assertNull(source.coverFor(CoverQuery("", "Yesterday")))
+        assertNull(source.coverFor(CoverQuery("A2O Lite", "")))
         assertEquals(CoverOutcome.NOT_ASKABLE, source.outcomeForChecks)
-        assertNull(source.coverFor(CoverQuery("A2O Lite", "  ")))
+        assertNull(source.coverFor(CoverQuery("A2O Lite", "   ")))
         assertEquals(CoverOutcome.NOT_ASKABLE, source.outcomeForChecks)
-        // Not one address asked: a search with one name in it is a search that asks about everything.
+        assertNull(source.coverFor(CoverQuery("", "")))
+        assertEquals(CoverOutcome.NOT_ASKABLE, source.outcomeForChecks)
+        // Not one address asked: a search with nothing in it is a search that asks about everything.
         assertTrue(web.asked.isEmpty())
+    }
+
+    @Test
+    fun `a recording named by no artist is asked by its title alone`() {
+        // A good many of the files this phone plays carry a title and no artist, and a phone that would not
+        // ask about them found no cover for a recording it has the words for. The title is the ask.
+        val titleOnly = CoverQuery("", "Yesterday")
+        val web = FakeWeb()
+        web.answers[MusicBrainz.searchUrlFor(titleOnly)] = served("""{"recordings":[{"id":"rec-1"}]}""")
+        web.answers[MusicBrainz.recordingLookupUrlFor("rec-1")] = served("""{"releases":[{"id":"rel-1"}]}""")
+        web.answers[CoverArt.frontUrlFor("rel-1")] = CoverAnswer(200, picture, null)
+        val source = web.source()
+        assertArrayEquals(picture, source.coverFor(titleOnly))
+        assertEquals(CoverOutcome.FOUND, source.outcomeForChecks)
+        // The whole chain is asked for a file with one name on it, as it is for a file with two.
+        assertEquals(
+            listOf(
+                MusicBrainz.searchUrlFor(titleOnly),
+                MusicBrainz.recordingLookupUrlFor("rec-1"),
+                CoverArt.frontUrlFor("rel-1"),
+            ),
+            web.asked,
+        )
+    }
+
+    @Test
+    fun `the search leaves the artist clause out when the file carries no artist`() {
+        // `artist:""` is a clause that matches nothing. A search that carries it answers with nothing, which
+        // is a bar with no picture on a phone that has the title and a signal.
+        assertEquals("""recording:"Yesterday"""", MusicBrainz.queryFor(CoverQuery("", "Yesterday")))
+        assertEquals("""recording:"Yesterday"""", MusicBrainz.queryFor(CoverQuery("   ", "Yesterday")))
+        val url = MusicBrainz.searchUrlFor(CoverQuery("", "Yesterday"))
+        assertFalse(url.contains("artist"))
+        assertTrue(url.contains("%22Yesterday%22"))
     }
 
     @Test
@@ -322,7 +376,7 @@ class MusicBrainzTest {
     fun `an answer with no bytes is not a cover`() {
         assertNull(MusicBrainz.bytesOf(query, ByteArray(0)))
         assertNull(MusicBrainz.bytesOf(query, null))
-        assertNull(MusicBrainz.bytesOf(CoverQuery("", "Yesterday"), picture))
+        assertNull(MusicBrainz.bytesOf(CoverQuery("A2O Lite", "  "), picture))
         assertArrayEquals(picture, MusicBrainz.bytesOf(query, picture))
     }
 
@@ -357,6 +411,80 @@ class MusicBrainzTest {
         assertTrue(recordingsOf("""{"recordings":[{"id":""},{"title":"Yesterday"}]}""").isEmpty())
         // A listing whose front picture has no 250 px picture and no image of its own has nothing to fetch.
         assertNull(frontThumbOf("""{"images":[{"thumbnails":{}}]}"""))
+    }
+
+    @Test
+    fun `the asks of one cover are spaced by the limit the service states`() {
+        // MusicBrainz asks a caller for no more than one request a second and answers a caller over that
+        // limit with 503. A cover is a chain of asks, and a chain asked as fast as a thread can ask it is a
+        // chain that spends its first second well and its second in answers that say come back later - a bar
+        // with no picture on a phone with a signal and a full database of covers behind the answer.
+        val web = webOf(front = CoverAnswer(200, picture, null))
+        val gaps = mutableListOf<Long>()
+        val source = web.defaultPacedSource(gaps)
+        assertArrayEquals(picture, source.coverFor(query))
+        assertEquals(3, web.asked.size)
+        assertEquals(listOf(MusicBrainz.PACING_MS.toLong(), MusicBrainz.PACING_MS.toLong()), gaps)
+    }
+
+    @Test
+    fun `the first ask of a cover waits for nothing`() {
+        // The spacing is between asks. A phone that paused before the first one of them would be a phone
+        // that made a person wait a second for a picture it was not yet asking about.
+        val web = webOf(front = CoverAnswer(200, picture, null))
+        val gaps = mutableListOf<Long>()
+        web.defaultPacedSource(gaps).coverFor(query)
+        assertEquals("one gap fewer than asks", web.asked.size - 1, gaps.size)
+    }
+
+    @Test
+    fun `a walked redirect is asked on the same spacing as the address that pointed at it`() {
+        // A hop is an ask of the web. A chain that walked five hops in five milliseconds was five asks to a
+        // server that counts every one of them.
+        val web = webOf(front = CoverAnswer(307, null, "http://archive.org/covers/rel-1-250.jpg"))
+        web.answers["http://archive.org/covers/rel-1-250.jpg"] = CoverAnswer(200, picture, null)
+        val gaps = mutableListOf<Long>()
+        assertArrayEquals(picture, web.defaultPacedSource(gaps).coverFor(query))
+        assertEquals(4, web.asked.size)
+        assertEquals(3, gaps.size)
+        assertTrue("every gap is at least the published second", gaps.all { it >= 1_000L })
+    }
+
+    @Test
+    fun `a cover asked of a service at its limit spends its asks on the pacing and not on the service`() {
+        // The asking stops the moment the service says it is at its limit, so the phone cannot be the thing
+        // that keeps a loaded server down. The asks it did make were spaced.
+        val web = webOf(front = CoverAnswer(MusicBrainz.SERVICE_UNAVAILABLE, null, null))
+        val gaps = mutableListOf<Long>()
+        val source = web.defaultPacedSource(gaps)
+        assertNull(source.coverFor(query))
+        assertEquals(CoverOutcome.RATE_LIMITED, source.outcomeForChecks)
+        assertEquals(web.asked.size - 1, gaps.size)
+    }
+
+    @Test
+    fun `the spacing is a check's own when a check says there is none`() {
+        // A check that measured the pacing by living through it would spend eleven seconds on one cover. The
+        // waiting is injectable for that, and only for that: the phone's own source keeps the gap.
+        val web = webOf(front = CoverAnswer(200, picture, null))
+        val gaps = mutableListOf<Long>()
+        val source = MusicBrainzCoverSource(
+            userAgent = MusicBrainz.userAgentFor("3.5"),
+            open = web::open,
+            pacingMs = 0,
+            pause = { millis -> gaps.add(millis) },
+        )
+        assertArrayEquals(picture, source.coverFor(query))
+        assertTrue("no gap was asked for", gaps.isEmpty())
+    }
+
+    @Test
+    fun `the limit the source keeps is the one MusicBrainz publishes`() {
+        // One request a second is the service's stated limit; the gap the source keeps is over it, so a
+        // chain of asks is a chain a server can answer.
+        assertEquals(MusicBrainz.PACING_MS, MusicBrainzCoverSource.DEFAULT_PACING_MS)
+        assertTrue("over a second", MusicBrainz.PACING_MS >= 1_000)
+        assertTrue("and not so long a cover goes unfetched", MusicBrainz.PACING_MS <= 2_000)
     }
 
     @Test

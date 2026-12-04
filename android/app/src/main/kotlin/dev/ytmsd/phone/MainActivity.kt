@@ -1596,9 +1596,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      * Put the bar's big form on the screen.
      *
      * The bar is moved out of the player page's bottom row and into the sheet, where it fills the window.
-     * The bar is asked for its big form by its own swipe, and by a window coming back on the sheet, and the
-     * window is the one place that knows where the bar lives - a second bar painted with the same playing
-     * is a bar that answers a person's presses twice.
+     * The bar is asked for its big form by a press on the blank air of its own band, and by a window coming
+     * back on the sheet, and the window is the one place that knows where the bar lives - a second bar painted
+     * with the same playing is a bar that answers a person's presses twice.
      */
     private fun showNowPlaying() {
         if (nowPlaying) return
@@ -1641,7 +1641,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** Is the play bar standing expanded on the now-playing sheet? */
     internal fun isNowPlayingForChecks(): Boolean = nowPlaying
 
-    /** The sheet's answers, pressed the way the bar's swipe presses them. */
+    /** The sheet's answers, pressed the way the bar's blank air and the sheet's swipe press them. */
     internal fun showNowPlayingForChecks() = showNowPlaying()
 
     /** The Settings page, shown - a check seam for the album art setting. */
@@ -1819,7 +1819,8 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         playbar.onShuffle = { pressShuffle() }
         playbar.onStopAfter = { pressStopAfter() }
         playbar.onSeek = { positionMs -> player.exo.seekTo(positionMs) }
-        // The bar's swipe asks for the form the window keeps it in. The bar asks; the window moves it,
+        // The bar asks for the form the window keeps it in: a press in the band's blank air asks for the sheet,
+        // and the sheet's swipe down asks for the bar back. The bar asks; the window moves it,
         // because the window is the one place that knows the bar is a member of the player page's bottom
         // row and of the now-playing sheet, and never of both (see [Playbar.expanded]).
         playbar.onExpand = { wanted -> if (wanted) showNowPlaying() else closeNowPlaying() }

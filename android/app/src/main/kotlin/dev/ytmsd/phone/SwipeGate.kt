@@ -57,11 +57,31 @@ class SwipeGate(val riseNeededPx: Int, val sideLimitPx: Int, val slopPx: Int) {
      * take the gesture away from the button under the finger, so a swipe that started on the play button is a
      * swipe and not a press on the play button.
      */
-    fun crossed(x: Float, y: Float): Boolean {
+    /**
+     * Whether the finger has travelled far enough up or down, and straight enough, that this gesture is a
+     * swipe and not a press. A bar asks this while the finger is still down: the answer is what tells it to
+     * take the gesture away from the button under the finger, so a swipe that started on the play button is a
+     * swipe and not a press on the play button.
+     *
+     * [wanted] is the direction the bar has somewhere to go, and it is not decoration. A bar at the bottom of
+     * the player page has a sheet above it and nothing below; a bar standing on the sheet has the player page
+     * below it and nothing above. A swipe the way the bar cannot go is answered [Swipe.NONE] by [onUp] anyway,
+     * and a bar that takes a gesture it is only going to answer [Swipe.NONE] to is a bar that has eaten the
+     * gesture of the widget under the finger: the downward seek on the strip of a bar that is already a sheet,
+     * and a dial's drag under a thumb, both vanish into the bar and come back as nothing - which is what a
+     * person feels as a swipe that does not do anything. Left where they landed, the same drags do what the
+     * widget under the finger does. With [wanted] null the question is only whether the travel is a swipe.
+     */
+    fun crossed(x: Float, y: Float, wanted: Swipe? = null): Boolean {
         if (!holding) return false
         if (isTap(x, y)) return false
-        return straight(downY - y) >= riseNeededPx && straight(x - downX) <= sideLimitPx
+        if (straight(downY - y) < riseNeededPx) return false
+        if (straight(x - downX) > sideLimitPx) return false
+        return wanted == null || wanted == wayOf(y)
     }
+
+    /** The direction the finger stands in now, measured from where it landed. */
+    private fun wayOf(y: Float): Swipe = if (downY - y > 0f) Swipe.UP else Swipe.DOWN
 
     /**
      * The finger left. One answer per landing: [onUp] spends the gesture, so a lifted finger that is followed

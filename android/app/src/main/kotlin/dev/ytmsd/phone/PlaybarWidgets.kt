@@ -142,8 +142,15 @@ class BarSlider(
     context: Context,
     var maximum: Int = 10000,
     val seekable: Boolean = true,
-    private val grooveHeightPx: Int,
-    private val handlePx: Int,
+    /**
+     * The slider's ink: the groove's thickness and the handle's diameter, both in pixels.
+     *
+     * Settable, because the same dial is drawn at two sizes - the size a 411 dp bar's popup has, and the size a
+     * sheet a person works at arm's length has. The ink is the size of the thing, so a form that is bigger has
+     * to be able to say so about the groove and the handle and not only about the box they are laid out in.
+     */
+    var grooveHeightPx: Int,
+    var handlePx: Int,
     private val fillColour: () -> Int = { DesktopPalette.accent },
 ) : View(context) {
 

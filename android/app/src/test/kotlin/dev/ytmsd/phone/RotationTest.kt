@@ -560,6 +560,12 @@ class RotationTest {
         val listHeight = after.trackList.measuredHeight
         val newsHeight = after.statusBlock.measuredHeight
         assertTrue("the bar has no height on the sideways screen: $barHeight", barHeight > 0)
+        // The duration numbers give up the line of their own to the sideways window's budget and stand at the
+        // right end of the row of controls, the line the desktop itself writes them on: the third line the bar
+        // would otherwise take is a row of files the person looking at the list above it does not get.
+        assertSame("the sideways bar gave the duration numbers a third line of its own",
+            scene.bar().controlRow, scene.bar().readoutRow.parent)
+
         assertTrue("the bar is not a band on the sideways screen - it took $barHeight of the $sidewaysHeight " +
             "the window is, more than a third of it", barHeight <= sidewaysHeight / 3)
         assertEquals("the bar's strip kept the 44 dp touch box a window standing up needs on the sideways " +

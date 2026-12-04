@@ -5,11 +5,11 @@
 // Settings - on a real window.
 //
 // The bar is one view, standing on the player page, and it is the bar the person sees at the bottom of the
-// app and the bar they see filling the sheet when they swipe up into it. That rule - one bar, moved and not
-// copied - is the whole reason the sheet is a child of the player page, and it is a rule a test can only read
-// from a window: a bar built in code has no window to move from, the bar's cover square is a framework
-// ImageView whose bitmap the framework paints, and the Settings line is a TextView a flow writes. This suite
-// opens the app's own window and reads the widgets off it:
+// app and the bar they see filling the sheet when they press the bar's blank air into it. That rule - one bar,
+// moved and not copied - is the whole reason the sheet is a child of the player page, and it is a rule a test
+// can only read from a window: a bar built in code has no window to move from, the bar's cover square is a
+// framework ImageView whose bitmap the framework paints, and the Settings line is a TextView a flow writes.
+// This suite opens the app's own window and reads the widgets off it:
 //
 //   N1  one bar, standing on the player page, with no sheet showing;
 //   N2  opening the sheet *moves* that bar into it - the same view, no second bar, the player page gone;
@@ -41,6 +41,7 @@ import android.widget.TextView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
+import androidx.core.view.children
 import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.After
@@ -61,6 +62,15 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+/**
+ * A phone's own window, in the shape a real phone gives the app - 411 dp wide and 891 dp tall. The checks that
+ * ask where a line of the bar stands ask it of a window that has the room to keep every line: the row of
+ * controls on a narrower window has no blank air left in it for a thumb to land in, and a window shorter than
+ * the app's own 480 dp takes a line back off the bar. What a short window does instead is the sideways window's
+ * own checks in RotationTest.
+ */
+private const val PHONE_WINDOW = "w411dp-h891dp-port"
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -367,30 +377,24 @@ class NowPlayingTest {
         return head + bytes + byteArrayOf(0xFF.toByte(), 0xFB.toByte())
     }
 
-    // -- The swipe the plan asks for: the bar opens the sheet on an upward swipe, and the
-    // strip's own sideways drag stays a seek under it. The window is the one under test - the
-    // bar asks, the window moves it, and the strip is the view the finger lands on.
+    // -- How the sheet is opened and put away: a press in the bar's blank air opens it, the bar
+    // takes no gesture there at all, and the strip's own drags stay its own. The window is the one
+    // under test - the bar asks, the window moves it, and the band of controls is where the thumb is.
 
     @Test
-    fun `an upward swipe on the strip opens the sheet, and the bar goes back the way it came`() {
+    fun `a press in the bar's blank air opens the sheet, and the bar goes back the way it came`() {
         val scene = opened()
         val bar = scene.bar()
-        // The bar laid across a phone screen, with the strip painted inside it: a gesture has to land on
-        // the strip for the bar's own swipe guard to be the thing that answers it.
-        bar.laidAcrossScreen()
-        bar.progress.layout(0, 0, bar.width, 60)
-        assertFalse("the window is not showing a sheet before the swipe", scene.window.isNowPlayingForChecks())
-        val x = bar.width / 2f
-        val y = 30f
-        val rise = 40f * bar.resources.displayMetrics.density
-        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
-        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, x, y - rise, 0))
-        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y - rise, 0))
+        assertFalse("the window is not showing a sheet before the press", scene.window.isNowPlayingForChecks())
+        // The invisible press the band's blank air carries: the same question a thumb in the space between two
+        // controls asks the view. Where the space actually is, and that a control does not answer a press in
+        // it, are the checks under this one - this one is about the window moving the bar when the press asks.
+        bar.openSheetButton.performClick()
         settleWindow()
-        assertTrue("an upward swipe on the strip did not open the sheet", scene.window.isNowPlayingForChecks())
+        assertTrue("the press in the bar's blank air did not open the sheet", scene.window.isNowPlayingForChecks())
         assertEquals("the same bar, moved into the sheet", 1, scene.bars().size)
         assertSame("the sheet holds the bar directly", scene.window.nowPlayingSheet, bar.parent)
-        // Closed the way the bar's swipe down closes it: the bar is back on the player page.
+        // Closed the way the sheet's swipe down closes it: the bar is back on the player page.
         scene.window.closeNowPlayingForChecks()
         settleWindow()
         assertFalse("the sheet is closed", scene.window.isNowPlayingForChecks())
@@ -398,15 +402,91 @@ class NowPlayingTest {
     }
 
     @Test
+    fun `the band's blank air carries the invisible open, under the row of controls`() {
+        val scene = opened()
+        val bar = scene.bar()
+        assertSame("the invisible open is in the band the controls ride in",
+            bar.controlsAndReadout, bar.openSheetButton.parent)
+        assertTrue(
+            "and it lies under the row, so a control still answers a press on itself",
+            bar.controlsAndReadout.indexOfChild(bar.openSheetButton) <
+                bar.controlsAndReadout.indexOfChild(bar.controlRow),
+        )
+        assertNull("it is invisible: a band with a painted panel in it is not blank air",
+            bar.openSheetButton.background)
+        assertEquals("and it says what a press on it opens",
+            "Now playing - press to open", bar.openSheetButton.contentDescription?.toString())
+        // Its height is named and not `MATCH_PARENT`: a child that asks to match a wrapping parent's height is
+        // measured against the room that parent's parent offered, and the bar under the list of files would grow
+        // to the whole page the moment the invisible open was laid under its controls.
+        val density = bar.resources.displayMetrics.density
+        val air = bar.openSheetButton.layoutParams as android.widget.FrameLayout.LayoutParams
+        assertEquals("the bar's open is as tall as the band it lies in, and no taller",
+            (Playbar.BAR_PLAY_DP * density).toInt() - (Playbar.ROW_OVERHANG_DP * density).toInt(), air.height)
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertEquals("and the sheet's open is as tall as the sheet's band",
+            (Playbar.NOW_PLAYING_PLAY_DP * density).toInt() - (Playbar.ROW_OVERHANG_DP * density).toInt(),
+            (bar.openSheetButton.layoutParams as android.widget.FrameLayout.LayoutParams).height)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `a touch in the band's blank air reaches the open, and presses no control of the transport`() {
+        val scene = opened()
+        val bar = scene.bar()
+        bar.laidAcrossScreen()
+        var plays = 0
+        bar.onPlayPause = { plays++ }
+        assertFalse("the window is not showing a sheet before the press", scene.window.isNowPlayingForChecks())
+        // The air the row keeps between its controls: the row's weighted spacer, which is the one place in the
+        // band that belongs to no button. The row's own midpoint is not that place - the play button is built
+        // to land on the bar's middle - so the blank air is looked for where it is, and not where it might be.
+        val air = (0 until bar.controlRow.childCount)
+            .map { bar.controlRow.getChildAt(it) }
+            .first { !it.isClickable && it !== bar.volumePercent }
+        assertTrue("the row's blank air has a width a thumb can land in", air.width > 0)
+        val (x, y) = air.centreIn(bar)
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y, 0))
+        settleWindow()
+        assertTrue("a press in the band's blank air did not open the sheet", scene.window.isNowPlayingForChecks())
+        assertNull("and the press opened no volume dial", bar.volumePopup)
+        assertEquals("and the press was taken by no control of the transport", 0, plays)
+    }
+
+    @Test
+    fun `a swipe up on the bar asks for nothing - the sheet is opened by a press`() {
+        val scene = opened()
+        val bar = scene.bar()
+        bar.laidAcrossScreen()
+        // A bar at the bottom of the window no longer claims a swipe up: the strip's drag and the dial's drag
+        // travel the same way, and a bar that took the gesture would answer them with a sheet. The direction
+        // is left to the widgets under the finger, and the sheet comes from the band's invisible press.
+        val (x, y) = bar.progressRow.centreIn(bar)
+        val rise = 40f * bar.resources.displayMetrics.density
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, x, y - rise, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y - rise, 0))
+        settleWindow()
+        assertFalse("a swipe up on the bar opened a sheet", scene.window.isNowPlayingForChecks())
+        assertSame("and the bar never left the player page", scene.window.playerPage, bar.parent)
+    }
+
+    @Test
     fun `a sideways drag on the strip seeks the track and asks for no sheet`() {
         val scene = opened()
         val bar = scene.bar()
         bar.laidAcrossScreen()
-        bar.progress.layout(0, 0, bar.width, 60)
+        bar.progressRow.layout(0, 0, bar.width, 60)
+        bar.progress.layout(0, 0, bar.width - 120, 60)
         bar.showProgress(0L, 10_000L)
         var seeked: Long? = null
         bar.onSeek = { played -> seeked = played }
-        val x = bar.width / 2f
+        // The press lands a quarter along the groove, so the drag the check asks about travels along the
+        // groove and not off the end of it - a head parked at the last pixel of the strip is a seek of the
+        // whole file, and the check is about a drag that seeks, not about the end of a file.
+        val x = bar.width / 4f
         val y = 30f
         val shove = 40f * bar.resources.displayMetrics.density
         bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
@@ -419,6 +499,201 @@ class NowPlayingTest {
         )
         assertFalse("and a sideways drag on the strip is not a swipe into the sheet", scene.window.isNowPlayingForChecks())
     }
+
+    @Test
+    fun `the sheet's rows are the cover, the controls, the modes and volume, the readout, and the strip`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        // The order is the bar's own column: the sheet is the frame the bar is standing in, and the bar's rows
+        // are inside it. A check that asked the sheet about the bar's rows would read four -1s and call them
+        // an order.
+        val at = listOf(bar.coverPane, bar.controlsAndReadout, bar.extrasRow, bar.readoutRow, bar.progressRow)
+            .map { bar.indexOfChild(it) }
+        assertTrue("the cover pane is above the controls: $at", at[0] < at[1])
+        assertTrue("the modes and volume come under the controls: $at", at[1] < at[2])
+        assertTrue("the duration numbers come under those: $at", at[2] < at[3])
+        assertTrue("and the strip comes last, under the numbers it is named by: $at", at[3] < at[4])
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the duration readout stands above the strip it names, in the bar and in the sheet`() {
+        val scene = opened()
+        val bar = scene.bar()
+        // The bar as it rides at the bottom of a window that has room for a line of its own: the desktop writes
+        // its `0:00 / 0:00` on the line above the progress slider, and the phone keeps that order - the numbers
+        // on their own line, the groove on the line under them. (A window too short to pay for the line is the
+        // sideways window's own check in RotationTest, which asks for the numbers back on the row of controls.)
+        assertSame("the numbers stand on a line of their own", bar.readoutRow, bar.timeLabel.parent)
+        assertSame("and that line is the bar's own, under the controls and not in the row of them",
+            bar, bar.readoutRow.parent)
+        assertTrue(
+            "the strip's row carries the groove and nothing else",
+            bar.progressRow.indexOfChild(bar.progress) >= 0 && bar.progressRow.indexOfChild(bar.timeLabel) < 0,
+        )
+        assertTrue("and the numbers' line is the line above the strip",
+            bar.indexOfChild(bar.readoutRow) < bar.indexOfChild(bar.progressRow))
+        assertFalse("the controls' band carries no numbers of its own", bar.controlsAndReadout.contains(bar.timeLabel))
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertTrue("and the sheet keeps the same order",
+            bar.indexOfChild(bar.readoutRow) < bar.indexOfChild(bar.progressRow))
+    }
+
+    @Test
+    fun `the sheet's volume line is centred, and its dial is as big as the row it rides in`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        val line = bar.extrasRow
+        val dial = bar.volumeDial
+        val density = bar.resources.displayMetrics.density
+        assertTrue(
+            "the dial sits after the shuffle and stop boxes: ${line.names()}",
+            line.indexOfChild(bar.shuffleButton) < line.indexOfChild(bar.stopAfterButton) &&
+                line.indexOfChild(bar.stopAfterButton) < line.indexOfChild(dial),
+        )
+        val ends = listOf(line.getChildAt(0), line.getChildAt(line.childCount - 1))
+        assertTrue(
+            "the line is centred: a spacer takes the empty width on each side of it",
+            ends.all { it.javaClass == View::class.java &&
+                (it.layoutParams as android.widget.LinearLayout.LayoutParams).weight == 1f },
+        )
+        val ink = dial.layoutParams as android.widget.LinearLayout.LayoutParams
+        assertEquals("the dial takes the width the line has left to it", 0, ink.width)
+        assertEquals(
+            "and it is a row a thumb works on, not the desktop's 34 px line",
+            (Playbar.NOW_PLAYING_VOLUME_DP * density).toInt(), ink.height,
+        )
+        assertEquals(
+            "the groove is a finger's 10 dp, not the desktop's 4 px",
+            (Playbar.NOW_PLAYING_VOLUME_GROOVE_DP * density).toInt(), dial.grooveHeightPx,
+        )
+        assertTrue(
+            "and so is the handle it carries - a disc a thumb can find",
+            dial.handlePx > (Playbar.VOLUME_HANDLE_DP * density).toInt(),
+        )
+    }
+
+    @Test
+    fun `the bar on the player page hides the volume, and its dial is the popup's size`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        scene.window.closeNowPlayingForChecks()
+        settleWindow()
+        val density = bar.resources.displayMetrics.density
+        assertEquals("the volume line is away with the cover", View.GONE, bar.extrasRow.visibility)
+        assertEquals(
+            "the groove is the popup's 6 dp",
+            (Playbar.VOLUME_GROOVE_DP * density).toInt(), bar.volumeDial.grooveHeightPx,
+        )
+        assertEquals(
+            "and the handle the popup's 28 dp",
+            (Playbar.VOLUME_HANDLE_DP * density).toInt(), bar.volumeDial.handlePx,
+        )
+    }
+
+    @Test
+    fun `a swipe down on the sheet, from the play button, puts it away`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        bar.laidAcrossScreen()
+        assertTrue("the sheet is open before the swipe", scene.window.isNowPlayingForChecks())
+        val (x, y) = bar.playButton.centreIn(bar)
+        val fall = 40f * bar.resources.displayMetrics.density
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, x, y + fall, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y + fall, 0))
+        settleWindow()
+        assertFalse("a swipe down did not put the sheet away", scene.window.isNowPlayingForChecks())
+        assertSame("and the bar is back on the player page", scene.window.playerPage, bar.parent)
+    }
+
+    @Test
+    fun `a swipe up on the sheet is left where it landed - the sheet stays open`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        bar.laidAcrossScreen()
+        val (x, y) = bar.playButton.centreIn(bar)
+        val rise = 40f * bar.resources.displayMetrics.density
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, x, y - rise, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y - rise, 0))
+        settleWindow()
+        assertTrue("a swipe up is not the way a sheet closes", scene.window.isNowPlayingForChecks())
+    }
+
+    @Test
+    fun `a press on the play button is a press, and not a way into the sheet`() {
+        val scene = opened()
+        val bar = scene.bar()
+        bar.laidAcrossScreen()
+        var plays = 0
+        bar.onPlayPause = { plays++ }
+        val (x, y) = bar.playButton.centreIn(bar)
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y, 0))
+        settleWindow()
+        assertEquals("the play button pressed", 1, plays)
+        assertFalse("and a press on a button is not a swipe into the sheet", scene.window.isNowPlayingForChecks())
+    }
+
+    @Test
+    fun `a downward drag on the strip is a seek, and not a sheet`() {
+        val scene = opened()
+        val bar = scene.bar()
+        bar.laidAcrossScreen()
+        bar.progressRow.layout(0, 0, bar.width, 60)
+        bar.progress.layout(0, 0, bar.width - 120, 60)
+        bar.showProgress(0L, 10_000L)
+        var seeked: Long? = null
+        bar.onSeek = { played -> seeked = played }
+        val x = bar.width / 4f
+        val y = 30f
+        val shove = 40f * bar.resources.displayMetrics.density
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, x + shove, y + shove, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x + shove, y + shove, 0))
+        settleWindow()
+        assertTrue("the drag along the strip sought the track: $seeked of 10000",
+            seeked != null && seeked!! > 0 && seeked!! < 10_000L)
+        assertFalse("and the bar did not answer it with a sheet", scene.window.isNowPlayingForChecks())
+    }
+
+    /** The centre of a control, in the coordinate space of the bar it is standing in. */
+    private fun View.centreIn(bar: Playbar): Pair<Float, Float> {
+        var x = left + width / 2f
+        var y = top + height / 2f
+        var node: View = this
+        while (node !== bar && node.parent is View) {
+            val over = node.parent as View
+            x += over.left
+            y += over.top
+            node = over
+        }
+        return x to y
+    }
+
+    /** Whether a view is standing inside another, at any depth. */
+    private fun View.contains(target: View): Boolean {
+        if (this === target) return true
+        if (this !is android.view.ViewGroup) return false
+        for (child in children) if (child.contains(target)) return true
+        return false
+    }
+
+    /** The children of a row, named as far as the eye can tell them apart. */
+    private fun android.view.ViewGroup.names(): String =
+        children.joinToString(" ") { it.javaClass.simpleName.ifEmpty { "spacer" } }
 }
 
 /** Let the posted work run, which is the only way a Robolectric window is a window. */

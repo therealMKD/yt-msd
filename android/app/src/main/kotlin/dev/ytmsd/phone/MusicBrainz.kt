@@ -38,8 +38,13 @@ import org.json.JSONObject
 /** What the phone asks a cover for: the artist and the title it knows the recording by. */
 class CoverQuery(val artist: String, val title: String) {
 
-    /** A cover is found by two names. A recording named by one of them is a recording no cover can be found for. */
-    val isAskable: Boolean get() = artist.isNotBlank() && title.isNotBlank()
+    /**
+     * The title is the ask. A cover is best found by two names, and a good many of the files this phone plays
+     * carry a title and no artist - a downloader's name, an album ripped without one - and a phone that refused
+     * those files asked about a recording it has the words for and found none. MusicBrainz answers a
+     * `recording:` search on its own, so the name that is there is asked, and the name that is not is left out.
+     */
+    val isAskable: Boolean get() = title.isNotBlank()
 }
 
 /** Where album covers come from. A check names one that answers from a fixture it kept. */
@@ -104,9 +109,31 @@ object MusicBrainz {
     const val RECORDING_TRIES = 3
     const val RELEASE_TRIES = 3
 
-    /** The search's own words: the two names, quoted, on the two fields that carry them. */
-    fun queryFor(query: CoverQuery): String =
-        "artist:\"${query.artist.trim()}\" recording:\"${query.title.trim()}\""
+    /**
+     * The gap between one ask of MusicBrainz and the next, in milliseconds.
+     *
+     * The service's own published limit is one request a second, and it answers a caller over that limit with
+     * 503 - "you are at the limit, come back later". A cover is four asks at least and ten at most, so a chain
+     * asked as fast as a thread can ask it is a chain that spends its first second well and its second in 503s,
+     * which is a bar with no picture on a phone with a signal and a full database of covers behind the answer.
+     * The asks are spaced by the limit the service states.
+     */
+    const val PACING_MS = 1_100
+
+    /** The line this phone writes when a track names no recording it can ask a cover for. */
+    fun noNameLine(trackName: String): String = "no cover for $trackName - the file names no recording to ask about"
+
+    /**
+     * The search's own words: the names the file carries, quoted, on the fields that carry them.
+     *
+     * The artist clause is left out when the file carries no artist - `recording:"Yesterday"` on its own is a
+     * search MusicBrainz answers, and an empty `artist:""` is a clause that matches nothing and answers the
+     * search with nothing.
+     */
+    fun queryFor(query: CoverQuery): String = buildString {
+        if (query.artist.isNotBlank()) append("artist:\"${query.artist.trim()}\" ")
+        append("recording:\"${query.title.trim()}\"")
+    }
 
     fun searchUrlFor(query: CoverQuery): String =
         "$SEARCH_HOST/recording/?fmt=json&limit=$RECORDING_TRIES&query=" + encode(queryFor(query))
@@ -244,6 +271,10 @@ class MusicBrainzCoverSource(
     private val open: (url: String, userAgent: String) -> CoverAnswer? = { url, agent ->
         openOnTheWeb(url, agent, connectMs, readMs)
     },
+    /** The gap between one ask and the next. A check sets it to nothing; a phone keeps the service's limit. */
+    private val pacingMs: Int = MusicBrainz.PACING_MS,
+    /** The waiting itself, so a check can count the gaps without living through them. */
+    private val pause: (millis: Long) -> Unit = { millis -> Thread.sleep(millis) },
 ) : CoverSource {
 
     /**
@@ -257,8 +288,24 @@ class MusicBrainzCoverSource(
     /** Whether the last ask was answered with "ask again later". */
     private var rateLimited = false
 
+    /** How many asks of the web the cover now being looked up has made. The gap is between them. */
+    private var asks = 0
+
+    /**
+     * The service's own limit, kept between the asks of one cover.
+     *
+     * The first ask of a cover needs no gap before it; every ask after it is separated from the one before by
+     * [pacingMs], which is the one-second limit MusicBrainz states. A check that counts the gaps sets
+     * [pacingMs] to nothing and passes a [pause] of its own.
+     */
+    private fun pace() {
+        asks++
+        if (asks > 1 && pacingMs > 0) pause(pacingMs.toLong())
+    }
+
     override fun coverFor(query: CoverQuery): ByteArray? {
         rateLimited = false
+        asks = 0
         if (!query.isAskable) {
             outcomeForChecks = CoverOutcome.NOT_ASKABLE
             return null
@@ -309,6 +356,7 @@ class MusicBrainzCoverSource(
         var at = url
         var hop = 0
         while (hop++ <= MAX_HOPS) {
+            pace()
             val answer = open(at, userAgent) ?: return null
             if (answer.code in 300..399) {
                 val next = answer.location
@@ -332,6 +380,9 @@ class MusicBrainzCoverSource(
 
         /** The most redirects one answer is allowed to point through. */
         const val MAX_HOPS = 5
+
+        /** The gap this source keeps between its asks, as built by a phone that passes nothing. */
+        const val DEFAULT_PACING_MS = MusicBrainz.PACING_MS
 
         /**
          * The name this app calls the web's music services with, in the shape they ask to be named in: the app,
