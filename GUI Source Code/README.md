@@ -262,6 +262,43 @@ That function runs the following steps on the title, in order:
 All of that happens almost instantly, to give you the suggested title. If you use the `f` command, all of this gets re-run on the flipped title.
 
 # Local File Features
+Yt-msd has the ability to play, modify, and view local files. This all happens on the left sidebar:
+
+<img width="521" height="812" alt="image" src="https://github.com/user-attachments/assets/f00c153f-fd40-49b3-8323-d84595cd1a8d" />
+
+This is pretty self explanatory. At the very top, (Highlighted in green) is the path bar. You can paste a filepath here, or click on the right folder button to browse to a path. The left folder button lets you open this path in File Explorer.
+
+This field is also a dropdown menu that contains recently used paths, so you don't have to browse to them again.
+
+The main portion of the column is the actual file display. When in a folder, all folders and music files will be shown. No other filetypes will appear. At the very top, there is a row named `.. (Back)` (Highlighted in blue) that lets you go back one folder. 
+
+Just like windows, double clicking lets you either enter a folder, or play a track. 
+
+Yt-msd also supports retagging files, as well as a few other actions.
+
+<img width="328" height="143" alt="image" src="https://github.com/user-attachments/assets/229e2f24-4429-4faa-baf7-0c9d1ed18deb" />
+
+When you right click on something, you can see 4 options:
+- Play
+- Rename from metadata
+- Copy
+- Delete
+
+These options will also show up on a folder, with the rename from metadata option being greyed out. 
+
+Files and folders CAN be deleted using this menu, or with the shortcut `Del` while a file is selected. Folders can ONLY be deleted if they contain no subfolders or files inside of them.
+
+This window also supports standard Windows selection shortcuts, like holding Shift or Ctrl while selecting multiple things. Copying a file from the local file column will copy it to your clipboard, meaning you can copy a file from inside of yt-msd to then paste somewhere else in File Explorer.
+
+**Rename from metadata** allows the artist and title to be updated while keeping the desired `Artist - Title` format. Clicking this option on a file brings up the rename menu. 
+
+<img width="610" height="170" alt="image" src="https://github.com/user-attachments/assets/d9e9c778-45c2-42eb-96ba-79c21003f6c1" />
+
+This brings up two boxes, for artist and title, so that you can edit each one without worrying about putting the separator in. These boxes will remain separated by ` - ` so they conform to proper naming. Also, on by default, is a checkbox allowing the metadata for the files to be overwritten at the same time as the filename. It is recommended to leave this on, because music players will use the metadata, not the title.
+
+This renaming menu is not limited to one track, you can select as many as you want to rename them in one go:
+
+<img width="608" height="247" alt="image" src="https://github.com/user-attachments/assets/46fd5317-da7e-44a0-8ac3-8f8078f9121c" />
 
 # Yt-msd Sync Chains
 
