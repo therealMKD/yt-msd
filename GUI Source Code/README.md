@@ -137,6 +137,8 @@ What is correctly? Well, it's a file named "Artist - Title.mp3". Artist goes fir
 
 Therefore, instead of making you use a separate program to correctly name and tag files, I built an integrated renamer to quickly rename files to Artist - Title, and automatically tag them, as well as normalize them (make them all the same volume), and trim silence off. 
 
+If you want more detailed tags than just Artist and Title, then I would recommend using a 3rd party tagger. MusicBrainz Picard works extremely well, and even supports recognizing music with no title. In yt-msd's case, MusicBee, the intended music player to be used with the program, automatically fetches album art, so all that is really needed is the artist and title. Since a custom script can be run on download finish, you can even use that feature to auto-launch your tagger of choice.
+
 ## Basic Use
 
 To use it, simply check the box underneath the format dropdown:
