@@ -87,6 +87,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
 import dev.ytmsd.protocol.Protocol
 import java.io.File
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -231,6 +232,18 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      */
     internal lateinit var playbackNotifyBox: Switch
 
+    /**
+     * The Settings page's "Keep album art" switch.
+     *
+     * It is the phone's own answer about its own memory, like the two switches above it: the Archive's
+     * answers are kept on this phone, in the files of the phone's choosing, and a chain's card has nothing
+     * to say about them.
+     */
+    internal lateinit var albumArtBox: Switch
+
+    /** The Settings page's line about what the album art cache is holding (see [CoverCache.wordsForReadout]). */
+    internal lateinit var albumArtLine: TextView
+
     /** The phone's own leave to show a notification, asked for when the switch is turned on (see [askNotificationLeave]). */
     private val notificationLeave =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -253,6 +266,18 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
 
     private lateinit var playbar: Playbar
+
+    /**
+     * The layer the play bar is expanded into: the now-playing sheet, the topmost layer of the window.
+     *
+     * The bar is a member of the player page **or** a member of this sheet, never of both - it is the one
+     * bar the window has, and it changes its shape by changing its place (see [showNowPlaying]).
+     */
+    internal var nowPlayingSheet: FrameLayout? = null
+
+    /** Whether the play bar stands expanded on [nowPlayingSheet] (see [showNowPlaying]). */
+    private var nowPlaying = false
+
     private val ticker = Handler(Looper.getMainLooper())
     private val beatMs = 250L
     // The keyboard's state on the last insets pass. The search field's focus is taken away only when the
@@ -461,6 +486,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     // -- the window's own session, across the phone's rebuilds of the window --------------
 
     private fun pageKey(): String = when {
+        nowPlaying -> PAGE_NOW_PLAYING
         syncPage.visibility == View.VISIBLE -> PAGE_SYNC
         addChainPage.visibility == View.VISIBLE -> PAGE_ADD_CHAIN
         settingsPage.visibility == View.VISIBLE -> PAGE_SETTINGS
@@ -552,6 +578,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             PAGE_SETTINGS -> showSettingsPage()
             else -> showPlayerPage()
         }
+        // The sheet rides above the player page and above the rest, so it is put back last: a window that
+        // came back on the sheet has to be standing on the player page under it first, because the bar
+        // comes back into the page's bottom row and is moved up from there (see [showNowPlaying]).
+        if (restoredPageKey == PAGE_NOW_PLAYING) showNowPlaying()
         // The window came back standing on this tab, so it is not a tab change, and a tab change is the only
         // thing that clears the search field (see [showTab]). Standing this here is what keeps the words a
         // person typed through the rebuild: the flows paint the tab after this, and a window that had not
@@ -604,8 +634,50 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
                 ))
             }
+            // The now-playing sheet rides above every page, and nothing rides above it: the expanded bar
+            // covers the window with the recording that is playing, and it is the last thing the phone's
+            // back press takes off.
+            nowPlayingSheet = buildNowPlayingSheet()
+            addView(nowPlayingSheet!!)
         }
         return root
+    }
+
+    /**
+     * The now-playing sheet: the layer the play bar is expanded into.
+     *
+     * A layer of the window and not a fifth page. The expanded bar is the player in its big form, so the
+     * sheet rides over the player page without taking it away, and the phone's back press takes the sheet
+     * off and leaves a person standing on the list they came from. It is opaque: a picture laid over a list
+     * of files with nothing behind it is a picture with a list of files showing through it.
+     */
+    private fun buildNowPlayingSheet(): FrameLayout = FrameLayout(this).apply {
+        setBackgroundColor(windowBackgroundColour())
+        visibility = View.GONE
+        layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+        )
+    }
+
+    /**
+     * The colour the window's own theme paints its background with.
+     *
+     * The sheet has to be opaque - a picture laid over a list of files with nothing behind it is a picture
+     * with a list of files showing through it - and the colour it hides the pages with is the colour the
+     * pages already stand on. Read out of the theme and not written down here, so a dark window and a light
+     * window both get a sheet of their own colour.
+     */
+    private fun windowBackgroundColour(): Int {
+        val value = android.util.TypedValue()
+        if (!theme.resolveAttribute(android.R.attr.windowBackground, value, true)) return SHEET_FALLBACK
+        if (value.resourceId != 0) return runCatching { getColor(value.resourceId) }.getOrDefault(SHEET_FALLBACK)
+        return when (value.type) {
+            android.util.TypedValue.TYPE_INT_COLOR_ARGB8, android.util.TypedValue.TYPE_INT_COLOR_RGB8,
+            android.util.TypedValue.TYPE_INT_COLOR_ARGB4, android.util.TypedValue.TYPE_INT_COLOR_RGB4,
+            -> value.data
+
+            else -> SHEET_FALLBACK
+        }
     }
 
     /** The player's page: the chain's files, the one press that puts a file on the phone, and the bar. */
@@ -748,6 +820,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             // as a zero-wide line and is invisible - the field takes text and blinks, and nothing shows.
             // The field is given its own caret: a real, visible line in the page's foreground colour, with a
             // size of its own so it has something to draw. The framework takes the caret as a single
+
             // drawable and paints it as-is. (The setter is API 29 up; on older phones the theme's own caret
             // shows, so the fix is only applied where the invisible caret exists.)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -1385,6 +1458,31 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         }
         column.addView(playbackNotifyBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
 
+        // The phone's own memory for the pictures it has asked for. On is the pictures kept in files under
+        // the app's own folder, so a recording heard twice is a recording the phone does not ask the Archive
+        // about twice, and the byte readout under the switch is the phone's own answer to "what did this
+        // cost me". Off is the pictures looked up while the window is standing on the recording, kept in
+        // memory, and gone when the phone takes the window's memory away.
+        albumArtBox = ToggleSwitch(this).apply {
+            text = "Keep album art"
+            contentDescription = "Keep album art"
+            setChecked(model.albumArtCache.value)
+            setOnClickListener {
+                // The same rule as the switches above: the press asks for the other side, the watcher below
+                // puts the switch where the model ended up. Turning the cache off clears the pictures it
+                // kept, so the readout under this switch is the readout of the cache as it stands.
+                model.setAlbumArtCache(!model.albumArtCache.value)
+                showSettingsMessage()
+            }
+        }
+        column.addView(albumArtBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
+        albumArtLine = TextView(this).apply {
+            text = albumArtReadoutWords()
+            textSize = 12f
+            setTextColor(DesktopPalette.SECONDARY)
+        }
+        column.addView(albumArtLine)
+
         // The build number rides at the bottom-right of the window, out of the way of every setting. It is
         // the version of the window a person is reading - the number that tells two windows built minutes
         // apart - so it is small, grey, and the last thing on the page. The spacer above it carries the
@@ -1404,13 +1502,24 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         return column
     }
 
-    /** What the Settings page says about the phone's own four settings. */
+    /** What the Settings page says about the phone's own five settings. */
     private fun showSettingsMessage() {
         settingsStatusLine.text = "Sync " + ChainSettings.words(model.intervalMinutes.value) +
             ". Developer mode " + ChainSettings.developerWords(model.developerMode.value) +
             ". Shuffle across tabs " + ChainSettings.shuffleAcrossWords(model.shuffleAcrossTabs.value) +
-            ". Playback notification " + ChainSettings.playbackWords(model.playbackNotification.value) + "."
+            ". Playback notification " + ChainSettings.playbackWords(model.playbackNotification.value) +
+            ". Album art " + ChainSettings.albumArtWords(model.albumArtCache.value) + "."
+        albumArtLine.text = albumArtReadoutWords()
     }
+
+    /**
+     * The Settings page's line about what the album art cache is holding.
+     *
+     * Built from the two numbers the view model publishes, on the view model's own thread - the cache's own
+     * folder is read there and not here, so the window never stops on a disk to write a label.
+     */
+    private fun albumArtReadoutWords(): String =
+        CoverCache.albumArtCacheLine(model.albumArtCount.value, model.albumArtBytes.value)
 
     /**
      * The phone's own leave to show a notification, asked for once per window and only with the switch
@@ -1475,9 +1584,77 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         intervalBox.setText(model.intervalMinutes.value.toString())
         developerBox.setChecked(model.developerMode.value)
         shuffleTabsBox.setChecked(model.shuffleAcrossTabs.value)
+        albumArtBox.setChecked(model.albumArtCache.value)
+        albumArtLine.text = albumArtReadoutWords()
         showSettingsMessage()
         putKeyboardAway()
     }
+
+    // -- the now-playing sheet ------------------------------------------------------------
+
+    /**
+     * Put the bar's big form on the screen.
+     *
+     * The bar is moved out of the player page's bottom row and into the sheet, where it fills the window.
+     * The bar is asked for its big form by its own swipe, and by a window coming back on the sheet, and the
+     * window is the one place that knows where the bar lives - a second bar painted with the same playing
+     * is a bar that answers a person's presses twice.
+     */
+    private fun showNowPlaying() {
+        if (nowPlaying) return
+        nowPlaying = true
+        val sheet = nowPlayingSheet ?: return
+        (playbar.parent as? ViewGroup)?.removeView(playbar)
+        sheet.addView(
+            playbar,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        sheet.visibility = View.VISIBLE
+        playbar.visibility = View.VISIBLE
+        // The bar's own answer to the form it is asked for: the sheet is where it lives now, so the ask
+        // that comes back out of this is the ask the guard above takes.
+        playbar.expanded = true
+        putKeyboardAway()
+    }
+
+    /** Take the bar's big form off, and put the bar back at the bottom of the player page. */
+    private fun closeNowPlaying() {
+        if (!nowPlaying) return
+        nowPlaying = false
+        val sheet = nowPlayingSheet ?: return
+        sheet.visibility = View.GONE
+        (playbar.parent as? ViewGroup)?.removeView(playbar)
+        playerPage.addView(
+            playbar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        // The bar is laid out in its small form in the row it is back in, not in the sheet it left, and the
+        // row's own rules (see [applyPlaybarVisibility]) are the rules that say whether it is on screen.
+        playbar.expanded = false
+        applyPlaybarVisibility()
+    }
+
+    /** Is the play bar standing expanded on the now-playing sheet? */
+    internal fun isNowPlayingForChecks(): Boolean = nowPlaying
+
+    /** The sheet's answers, pressed the way the bar's swipe presses them. */
+    internal fun showNowPlayingForChecks() = showNowPlaying()
+
+    /** The Settings page, shown - a check seam for the album art setting. */
+    internal fun showSettingsForChecks() = showSettingsPage()
+
+    /** The sheet taken off, the way the bar's swipe down and the phone's back press take it. */
+    internal fun closeNowPlayingForChecks() = closeNowPlaying()
+
+    /** The one bar this window works on. */
+    internal fun playbarForChecks(): Playbar = playbar
+
+    /** Whether the bar is painting a picture. The window's own, for checks. */
+    internal fun checkPlaybarIsPaintingAcoverForChecks(): Boolean = playbar.albumCover.drawable != null
 
     // -- the phone's own back press ---------------------------------------------------------
 
@@ -1505,8 +1682,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     }
 
     /**
-     * The one step back, in the plan's order: Add Chain to Sync, Sync and Settings to the player, an open
-     * search closed, and the app left only when there is nothing left to close.
+     * The one step back, in the plan's order: the now-playing sheet off, Add Chain to Sync, Sync and
+     * Settings to the player, an open search closed, and the app left only when there is nothing left to
+     * close.
      *
      * The window's checks ask this of the window; the phone's own press arrives through [installBackPress].
      */
@@ -1514,6 +1692,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
     private fun goBack() {
         when {
+            nowPlaying -> closeNowPlaying()
             addChainPage.visibility == View.VISIBLE -> showSyncPage()
             settingsPage.visibility == View.VISIBLE -> showPlayerPage()
             syncPage.visibility == View.VISIBLE -> showPlayerPage()
@@ -1561,6 +1740,24 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
     /** Which side the Settings page's developer mode tick is standing on, which is not necessarily saved. */
     internal fun shownDeveloperMode(): Boolean = developerBox.isChecked
+
+    /** The Settings page's album art switch, as the person sees it. */
+    internal fun shownAlbumArt(): Boolean = albumArtBox.isChecked
+
+    /**
+     * Whether the Settings page is showing the album art switch, and the words beside it - both read
+     * off the widgets, and both equal to what the view model publishes.
+     *
+     * The line is the point of the check. The page is a page that paints the words the view model
+     * published, and never a page that goes to the disk to count a folder while a person reads.
+     */
+    internal fun checkAlbumArtSettingIsShownForChecks(): Boolean {
+        if (albumArtBox.isChecked != model.albumArtCache.value) return false
+        return albumArtLineWordsForChecks() == albumArtReadoutWords()
+    }
+
+    /** The Settings page's line about what the cache is holding, as the person sees it. */
+    internal fun albumArtLineWordsForChecks(): String = albumArtLine.text.toString()
 
     /** The number of chain cards the sync page is standing. */
     internal fun chainCardCountForTest(): Int = chainCards.childCount
@@ -1622,6 +1819,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         playbar.onShuffle = { pressShuffle() }
         playbar.onStopAfter = { pressStopAfter() }
         playbar.onSeek = { positionMs -> player.exo.seekTo(positionMs) }
+        // The bar's swipe asks for the form the window keeps it in. The bar asks; the window moves it,
+        // because the window is the one place that knows the bar is a member of the player page's bottom
+        // row and of the now-playing sheet, and never of both (see [Playbar.expanded]).
+        playbar.onExpand = { wanted -> if (wanted) showNowPlaying() else closeNowPlaying() }
         // The square comes back where the phone left it: "always" is the one state that outlives the
         // session, so a phone restarted on "always" stands the queue on "always" before the first paint,
         // and the square says so the moment the bar paints.
@@ -1787,6 +1988,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // The chain whose file just played becomes the most recently played, so its tab moves to the front
         // of the strip - the tab the person is looking at the moment they press play.
         model.playingChainOrNull()?.let { model.markChainPlayed(it.key) }
+        // The recording's picture, asked for the moment the recording is the recording the person is
+        // hearing: the file's own tags first, the Cover Art Archive when the file is identified and carries
+        // none, the cache behind both (see [SyncViewModel.requestCover]).
+        model.requestCover(model.fileFor(track))
         // The phone can be muted - its own audio policy ducks and mutes this stream under its own sound -
         // and a file played into a muted phone is a file played into nobody. The note is kept so the state
         // line carries it, because the player's own "Playing." arrives after it and would otherwise wipe
@@ -1988,6 +2193,12 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      * keyboard is down, as it has always been.
      */
     private fun applyPlaybarVisibility() {
+        // A bar that has been moved into the now-playing sheet is the whole screen the person is looking
+        // at. The rules below are the rules for a bar riding at the bottom of the player page.
+        if (nowPlaying) {
+            playbar.visibility = View.VISIBLE
+            return
+        }
         val search = PlayerTabs.isSearch(model.selectedTabKey.value)
         val show = !keyboardWasUp && !(search && youtubeCount == 0)
         playbar.visibility = if (show) View.VISIBLE else View.GONE
@@ -2235,6 +2446,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                 // A tab pinned with a long press moves in the strip, and the strip repaints the pins.
                 launch { model.pinnedTabs.collectLatest { showTab(model.selectedTabKey.value) } }
                 launch { model.tracks.collectLatest { showTracks(it) } }
+                // The picture of what is playing, painted on the bar as it is found. A file with no picture
+                // published at all is the bar with no picture, which is the bar saying so in words (see
+                // [Playbar.showCover]).
+                launch { model.cover.collectLatest { cover -> playbar.showCover(cover?.bytes) } }
                 // The search's answer is the rows and their count together, and they are set in lockstep in
                 // the view model; collecting the count and reading the rows off it renders them with the count
                 // already in hand, so the bar's visibility gate reads the number of rows it is being shown.
@@ -2302,6 +2517,26 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                         PhonePlayback.setNotificationWanted(applicationContext, shown)
                         if (shown) askNotificationLeave()
                     }
+                }
+                launch {
+                    // The album art switch follows the model, the same rule as the switches above. The cache's
+                    // own words are written by the watcher below, and the Settings page's summary line is
+                    // written by that page - opening it and pressing its ticks - and not from here, for the
+                    // reason the two watchers above give: this one runs the moment the window starts reading
+                    // the flows, and a window that painted the Settings page's answer at startup has written a
+                    // page the person is not looking at, and taken the one voice the four lines share.
+                    model.albumArtCache.collectLatest { shown ->
+                        albumArtBox.setChecked(shown)
+                    }
+                }
+                launch {
+                    // The cache's own words - what it is holding and what it spent on it. The two numbers
+                    // move together when a cover is kept and when the cache is cleared, so the line is
+                    // painted from the pair the model publishes, and never off the cache's own folder (see
+                    // [CoverCache.albumArtCacheLine]).
+                    combine(model.albumArtBytes, model.albumArtCount) { bytes, count ->
+                        CoverCache.albumArtCacheLine(count, bytes)
+                    }.collectLatest { words -> albumArtLine.text = words }
                 }
                 launch {
                     model.found.collectLatest { cards ->
@@ -2719,6 +2954,17 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         internal const val PAGE_SYNC = "sync"
         internal const val PAGE_ADD_CHAIN = "add-chain"
         internal const val PAGE_SETTINGS = "settings"
+
+        /**
+         * The play bar's big form, laid over the player page.
+         *
+         * It is a page in the one way the window's own session cares: a window rebuilt on the sheet comes
+         * back on the sheet, and the phone's back press takes the sheet off before it takes a page off.
+         */
+        internal const val PAGE_NOW_PLAYING = "now-playing"
+
+        /** The colour a sheet is given on the day the theme answers its background with something unreadable. */
+        private const val SHEET_FALLBACK: Int = 0xFF121212.toInt()
 
         private const val KEY_PAGE = "ytmsd.page"
         private const val KEY_PLAYING = "ytmsd.playing"

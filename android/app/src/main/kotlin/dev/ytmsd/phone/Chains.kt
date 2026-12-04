@@ -301,6 +301,28 @@ class ChainStore(context: Context) {
     }
 
     /**
+     * Whether this phone keeps the album covers it fetched.
+     *
+     * On is the answer of a phone that has never been asked, because a cover the phone has fetched for a track it
+     * has played is a cover the phone should have for that track the next time - in a car, in a basement, on a
+     * plane, with no signal to fetch it with. The keeping is not the fetching: a phone with this off still asks
+     * for a cover, it just forgets the answer, and a person who has never been asked has never said covers are
+     * not worth keeping.
+     *
+     * There is no size in this setting and no expiry to set. The pictures are kept at the Cover Art Archive's 250
+     * px size, tens of kilobytes each, and a person who wants a number to look at is given the number the covers
+     * are taking up, on the same line as this switch (see [CoverCache.bytesUsed]) - and not a ceiling chosen for
+     * them, which is a rule that makes covers not show.
+     */
+    fun albumArtCache(): Boolean =
+        prefs.getBoolean(KEY_ALBUM_ART_CACHE, ChainSettings.DEFAULT_ALBUM_ART_CACHE)
+
+    fun setAlbumArtCache(on: Boolean): Boolean {
+        prefs.edit().putBoolean(KEY_ALBUM_ART_CACHE, on).apply()
+        return on
+    }
+
+    /**
      * The order the person dragged the player's tabs into, as the tab keys in that order.
      *
      * The tabs are the chains, so their default order is the chain cards' order; a tab order is a thing the
@@ -483,6 +505,12 @@ class ChainStore(context: Context) {
         /** The phone's own play bar for this app, shown while the app is not the phone's screen. */
         const val KEY_PLAYBACK_NOTIFICATION = "playback_notification"
 
+        /**
+         * Whether this phone keeps the album covers it has fetched. One answer per phone, kept with the rest of
+         * the phone's answers, read rather than remembered.
+         */
+        const val KEY_ALBUM_ART_CACHE = "album_art_cache"
+
         /** The player's tab order, as the tab keys in the order the person dragged them into. */
         const val KEY_TAB_ORDER = "tab_order"
 
@@ -546,6 +574,13 @@ object ChainSettings {
      */
     const val DEFAULT_PLAYBACK_NOTIFICATION = true
 
+    /**
+     * The state a phone that has never been asked about keeping covers is in - on, because a cover fetched for a
+     * track this phone has played is a cover this phone should have next time, and a phone that has never been
+     * told covers are not worth keeping has never been told that.
+     */
+    const val DEFAULT_ALBUM_ART_CACHE = true
+
     /** The interval in the words the Settings page and the status line use. */
     fun words(minutes: Int): String =
         if (minutes <= 0) "only when pressed" else "every $minutes minute(s)"
@@ -558,4 +593,7 @@ object ChainSettings {
 
     /** The phone's play bar in the words the Settings page and the status line use. */
     fun playbackWords(on: Boolean): String = if (on) "shown" else "hidden"
+
+    /** The kept covers in the words the Settings page and the status line use. */
+    fun albumArtWords(on: Boolean): String = if (on) "kept" else "not kept"
 }

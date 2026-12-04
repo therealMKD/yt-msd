@@ -63,6 +63,23 @@ class GlyphButton(
             invalidate()
         }
 
+    /**
+     * How large the ink is drawn, as a fraction of the size the widget was built at.
+     *
+     * A bar's button is two sizes: the box, which the bar lays out in dp, and the glyph inside it, which this
+     * widget draws at the ink size it was constructed with. The now-playing form needs the same controls drawn
+     * larger, in boxes that are larger too (see [Playbar.expanded]) - and a widget that cannot be told how big
+     * to draw its ink is a widget whose enlarged box is a wide field around an unchanged glyph.
+     *
+     * 1f is the size the widget was built at. The collapsed bar never touches this, so its glyphs are the
+     * desktop's sizes with the phone's quarter added, exactly as they were.
+     */
+    var fraction: Float = 1f
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private var pressed = false
 
     init {
@@ -84,14 +101,17 @@ class GlyphButton(
     override fun onDraw(canvas: Canvas) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val box = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        // The field's corners are drawn at the same fraction as the ink, so a button drawn twice as large is a
+        // button drawn twice as large and not a button with a glyph enlarged inside its original field.
+        val corner = radiusPx * fraction
         if (active) {
             paint.color = fieldColour()
-            canvas.drawRoundRect(box, radiusPx.toFloat(), radiusPx.toFloat(), paint)
+            canvas.drawRoundRect(box, corner, corner, paint)
         } else if (pressed) {
             paint.color = DesktopPalette.HOVER
-            canvas.drawRoundRect(box, radiusPx.toFloat(), radiusPx.toFloat(), paint)
+            canvas.drawRoundRect(box, corner, corner, paint)
         }
-        val size = glyphSizePx.toFloat()
+        val size = glyphSizePx * fraction
         val left = (width - size) / 2f
         val top = (height - bottomPaddingPx - size) / 2f
         canvas.save()

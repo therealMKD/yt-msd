@@ -1,0 +1,461 @@
+// Open Source Software under the Apache License, Version 2.0
+// Part of the yt-msd phone client (dev.ytmsd.phone).
+//
+// The play bar, the now-playing sheet it lifts into, the cover painted on it, and the album art line in
+// Settings - on a real window.
+//
+// The bar is one view, standing on the player page, and it is the bar the person sees at the bottom of the
+// app and the bar they see filling the sheet when they swipe up into it. That rule - one bar, moved and not
+// copied - is the whole reason the sheet is a child of the player page, and it is a rule a test can only read
+// from a window: a bar built in code has no window to move from, the bar's cover square is a framework
+// ImageView whose bitmap the framework paints, and the Settings line is a TextView a flow writes. This suite
+// opens the app's own window and reads the widgets off it:
+//
+//   N1  one bar, standing on the player page, with no sheet showing;
+//   N2  opening the sheet *moves* that bar into it - the same view, no second bar, the player page gone;
+//   N3  closing the sheet moves it back, and the window's page with it;
+//   N4  the back button closes the sheet as the close button does;
+//   N5  a window rebuilt with the sheet saved opens on the sheet, with the bar in it;
+//   N6  a window rebuilt with nothing saved opens on the player page;
+//   N7  the bar paints the cover it is told to paint, and the square says what it is a cover of;
+//   N8  a cover with no picture in it is the recording's two words on a placeholder, not a blank square;
+//   N9  the Settings page shows the switch and the words beside it, and both are what the view model
+//       publishes - the page never counts a folder while a person reads;
+//  N10  keeping a cover moves the switch's words to the count and size that keeping published.
+//
+// No check here goes to the network and no check plays sound: the cover arrives through the view model's own
+// seam, and the player is a player that counts and makes nothing.
+package dev.ytmsd.phone
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ApplicationProvider
+import java.io.ByteArrayOutputStream
+import java.io.File
+import org.junit.After
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NowPlayingTest {
+
+    @Before
+    fun startOnAnIdlePhone() {
+        PhonePlayback.resetForChecks()
+    }
+
+    @After
+    fun putTheWindowsAway() {
+        MainActivity.modelFactoryForChecks = null
+        scenes.forEach { scene -> runCatching { scene.model.shutdown() } }
+        scenes.clear()
+    }
+
+    private val scenes = mutableListOf<Scene>()
+
+
+    @JvmField
+    @Rule
+    val files = TemporaryFolder()
+
+    /** The folder this check's audio files live in. */
+    private val dir get() = files.root
+
+    /** A window, the view-model it reads, and the covers it is told to ask the web for. */
+    private class Scene(
+        val controller: ActivityController<MainActivity>,
+        val model: SyncViewModel,
+    ) {
+        val window: MainActivity get() = controller.get()
+
+        /** The bar the window is showing, wherever it is standing. */
+        fun bar(): Playbar = window.playbarForChecks()
+
+        /** Every bar in the window, so a check can say there is one and not two. */
+        fun bars(): List<Playbar> = window.window.decorView.viewTree().filterIsInstance<Playbar>()
+
+        /** The square the picture goes on, its placeholder, and the label beside it. */
+        fun coverSquare(): ImageView = bar().albumCover
+        fun coverNote(): View = bar().coverMissing
+        
+    }
+
+    /** The window, open, on a view-model of its own: no sound, no network, covers from a stub. */
+    private fun opened(): Scene {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val model = SyncViewModel().apply {
+            extractorForChecks = CannedExtractor(context)
+            coverSourceForChecks = object : CoverSource {
+                override fun coverFor(query: CoverQuery): ByteArray? =
+                    byteArrayOf(1, 2, 3)
+            }
+        }
+        MainActivity.modelFactoryForChecks = object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return model as T
+            }
+        }
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup().also { it.visible() }
+        val scene = Scene(controller, model)
+        scenes += scene
+        settleWindow()
+        return scene
+    }
+
+    /**
+     * The window rebuilt the way the phone rebuilds it: the window writes the state it is asked for, the
+     * window is thrown away, and the state it wrote is the state the new window is handed.
+     *
+     * The check does not write the saved bundle by hand. The page a window stands on is the window's own
+     * writing ([MainActivity.onSaveInstanceState]), and a check that wrote that bundle itself would be a
+     * check that proved its own spelling of the key and not the app's.
+     */
+    private fun rebuild(scene: Scene): Scene {
+        scene.controller.recreate()
+        settleWindow()
+        return scene
+    }
+
+    /** The YouTube answers a window searches with, with no interpreter and no network. */
+    private class CannedExtractor(context: Context) : YouTubeExtractor(context) {
+        override fun search(query: String): List<YouTubeHit> = emptyList()
+
+        override fun resolve(videoId: String): StreamInfo =
+            StreamInfo("https://example.test/$videoId", emptyMap(), "progressive")
+    }
+
+
+    // -- N1 to N4: one bar, moved into the sheet and back out of it ----------------------
+
+    @Test
+    fun `one bar stands on the player page, and no sheet is showing`() {
+        val scene = opened()
+        assertEquals(MainActivity.PAGE_PLAYER, scene.window.pageKeyForChecks())
+        assertFalse("the window is not showing a sheet", scene.window.isNowPlayingForChecks())
+        assertEquals("one bar in the window", 1, scene.bars().size)
+        assertSame("the bar stands on the player page", scene.window.playerPage, scene.bar().parent)
+        assertTrue("the bar is on the player page", scene.window.playerPage.viewTree().contains(scene.bar()))
+    }
+
+    @Test
+    fun `opening the sheet moves that bar into it, and does not copy it`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertSame("the same bar, not a second one", bar, scene.bar())
+        assertEquals("still one bar in the window", 1, scene.bars().size)
+        assertTrue("the bar has moved into the sheet", scene.window.nowPlayingSheet!!.viewTree().contains(bar))
+        assertSame("the sheet holds the bar directly", scene.window.nowPlayingSheet, bar.parent)
+        assertEquals(MainActivity.PAGE_NOW_PLAYING, scene.window.pageKeyForChecks())
+        // The player page is not taken off: the sheet rides above it in the window's frame, and a page taken
+        // off under a sheet is a page that has to be rebuilt when the sheet goes, which is the way a bar
+        // ends up with two homes. What the sheet's form asks for is the bar, and the page keeps its place.
+        assertSame("the sheet rides on the player page", scene.window.playerPage.parent, scene.window.nowPlayingSheet!!.parent)
+        assertEquals("the player page is still there under the sheet", View.VISIBLE, scene.window.playerPage.visibility)
+    }
+
+    @Test
+    fun `closing the sheet moves the bar back, and the window's page with it`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        scene.window.closeNowPlayingForChecks()
+        settleWindow()
+        assertSame("the same bar all the way", bar, scene.bar())
+        assertEquals("still one bar in the window", 1, scene.bars().size)
+        assertTrue("the bar is back on the player page", scene.window.playerPage.viewTree().contains(bar))
+        assertFalse("no sheet showing", scene.window.isNowPlayingForChecks())
+        assertEquals(MainActivity.PAGE_PLAYER, scene.window.pageKeyForChecks())
+        assertEquals("the player page is showing again", View.VISIBLE, scene.window.playerPage.visibility)
+    }
+
+    @Test
+    fun `the back button closes the sheet, as the close button does`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        scene.window.pressBackForChecks()
+        settleWindow()
+        assertFalse("the sheet is closed", scene.window.isNowPlayingForChecks())
+        assertEquals(MainActivity.PAGE_PLAYER, scene.window.pageKeyForChecks())
+        assertTrue("the bar is back on the player page", scene.window.playerPage.viewTree().contains(bar))
+        assertEquals("still one bar in the window", 1, scene.bars().size)
+    }
+
+    // -- N5, N6: the page a rebuilt window opens on ---------------------------------------
+
+    @Test
+    fun `a window rebuilt with the sheet saved opens on the sheet, with the bar in it`() {
+        val scene = opened()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        rebuild(scene)
+        // The page a rebuilt window stands on is put back after the flows have painted the lists it is put
+        // back onto, so the sheet arrives a moment after the window is open.
+        assertTrue("the window opens on the sheet", awaitWindow { scene.window.isNowPlayingForChecks() })
+        assertEquals(MainActivity.PAGE_NOW_PLAYING, scene.window.pageKeyForChecks())
+        assertEquals("one bar", 1, scene.bars().size)
+        assertTrue("and that bar is in the sheet", scene.window.nowPlayingSheet!!.viewTree().contains(scene.bar()))
+    }
+
+    @Test
+    fun `a window rebuilt with nothing saved opens on the player page`() {
+        val scene = opened()
+        rebuild(scene)
+        assertTrue("the window opens on the player page", awaitWindow { scene.window.pageKeyForChecks() == MainActivity.PAGE_PLAYER })
+        assertFalse("and with no sheet showing", scene.window.isNowPlayingForChecks())
+        assertEquals("one bar in the window", 1, scene.bars().size)
+        assertSame("the bar stands on the player page", scene.window.playerPage, scene.bar().parent)
+    }
+
+    // -- N7, N8: the cover painted on the bar ---------------------------------------------
+
+    @Test
+    fun `the bar paints the cover the phone has for the track it is playing`() {
+        val scene = opened()
+        scene.bar().showCover(picture())
+        assertTrue("the square painted", awaitWindow { scene.coverSquare().drawable is BitmapDrawable })
+        assertTrue("the bar is painting a cover", scene.window.checkPlaybarIsPaintingAcoverForChecks())
+        val painted = scene.coverSquare().drawable
+        assertTrue("the square carries a bitmap", painted is BitmapDrawable)
+        assertEquals("the whole picture arrived", 2, (painted as BitmapDrawable).bitmap.width)
+        assertEquals("the whole picture arrived", 3, painted.bitmap.height)
+        assertEquals("no note under a picture", View.GONE, scene.coverNote().visibility)
+    }
+
+    @Test
+    fun `no picture is the bar's own note, and bytes that do not decode are the same note`() {
+        // The pane does not switch two widgets to say it has no picture: the note sits behind the image and
+        // shows when there is nothing on top of it. Bytes that a decoder will not take are no picture, and
+        // they leave the note showing rather than a square that painted half a picture.
+        val scene = opened()
+        scene.bar().showCover(picture())
+        assertTrue("the square painted first", awaitWindow { scene.coverSquare().drawable is BitmapDrawable })
+        assertEquals("and the note is out of the way", View.GONE, scene.coverNote().visibility)
+        scene.bar().showCover(null)
+        assertTrue("the note came back", awaitWindow { scene.coverNote().visibility == View.VISIBLE })
+        // The framework's own `setImageBitmap(null)` is a `BitmapDrawable` carrying no bitmap, so the square's
+        // answer to "is a picture on you" is the drawable's bitmap and not the drawable: a square with a
+        // drawable that has no picture in it is a square showing the note.
+        assertNull("and nothing is on the square", (scene.coverSquare().drawable as? BitmapDrawable)?.bitmap)
+        scene.bar().showCover(byteArrayOf(1, 2, 3))
+        assertTrue("bytes a decoder will not take leave the note showing", awaitWindow { scene.coverNote().visibility == View.VISIBLE })
+        assertNull("and paint nothing on the square", (scene.coverSquare().drawable as? BitmapDrawable)?.bitmap)
+    }
+
+    // -- N9, N10: the Settings page's switch and the words beside it ---------------------
+
+    @Test
+    fun `the settings page shows the switch and the words beside it, as the view model publishes them`() {
+        val scene = opened()
+        scene.window.showSettingsForChecks()
+        settleWindow()
+        assertTrue("the switch is on the page", scene.window.checkAlbumArtSettingIsShownForChecks())
+        assertEquals("a phone that has kept nothing says so", "No covers cached.", scene.window.albumArtLineWordsForChecks())
+        scene.model.setAlbumArtCache(false)
+        settleWindow()
+        assertFalse("the switch shows the state the view model published", scene.window.shownAlbumArt())
+        assertTrue(scene.window.checkAlbumArtSettingIsShownForChecks())
+        assertEquals("No covers cached.", scene.window.albumArtLineWordsForChecks())
+    }
+
+    @Test
+    fun `keeping a cover moves the words beside the switch to the count and size that keeping published`() {
+        val scene = opened()
+        scene.window.showSettingsForChecks()
+        settleWindow()
+        scene.model.requestCover(track("01 - Yesterday.mp3"))
+        assertTrue("the cover is kept", awaitWindow { scene.model.albumArtCount.value == 1 })
+        settleWindow()
+        assertEquals(
+            CoverCache.albumArtCacheLine(1, 3L),
+            scene.window.albumArtLineWordsForChecks(),
+        )
+        assertTrue("the switch and its words agree", scene.window.checkAlbumArtSettingIsShownForChecks())
+        scene.model.setAlbumArtCache(false)
+        settleWindow()
+        assertEquals("the kept covers went with the switch", "No covers cached.", scene.window.albumArtLineWordsForChecks())
+        assertTrue(scene.window.checkAlbumArtSettingIsShownForChecks())
+    }
+
+    /** A real picture, made here: a 2 x 3 PNG a decoder will take. */
+    private fun picture(): ByteArray {
+        val bitmap = Bitmap.createBitmap(2, 3, Bitmap.Config.ARGB_8888)
+        bitmap.setPixel(0, 0, Color.rgb(200, 30, 30))
+        val out = ByteArrayOutputStream()
+        assertTrue("the picture was made", bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+        return out.toByteArray()
+    }
+
+    /**
+     * A file to ask a cover for: an MP3 carrying the two tags a cover is kept under.
+     *
+     * A cover is kept under the artist and the title ([CoverCache.keyFor]), so the check that wants a cover
+     * kept has to hand the phone a file with an artist written in it, and the file that shows the phone's
+     * own rule about a name-only recording leaves the artist out. The tag is a real ID3v2.3 tag, read by
+     * the framework's own reader - the same read the bar's line and the notification are built from.
+     */
+    private fun track(name: String, artist: String? = DEFAULT_ARTIST, title: String? = null): File =
+        File(File(dir, "tracks").also { it.mkdirs() }, name).apply {
+            writeBytes(tagBytes(artist, title ?: nameOf(name)))
+        }
+
+    /** The title a file's own name carries, the way the phone reads it: the words after the track number. */
+    private fun nameOf(name: String): String =
+        name.substringBeforeLast('.').let { stem ->
+            val cut = stem.indexOf(" - ")
+            if (cut >= 0) stem.substring(cut + 3) else stem
+        }
+
+    /** An MP3 whose ID3v2.3 tag carries [artist] and [title], over the two bytes a file starts with. */
+    private fun tagBytes(artist: String?, title: String?): ByteArray {
+        val body = ByteArrayOutputStream()
+        fun frame(id: String, text: String) {
+            val data = byteArrayOf(3) + text.toByteArray() + byteArrayOf(0)
+            body.write(id.toByteArray())
+            body.write(
+                byteArrayOf(
+                    (data.size shr 24).toByte(), (data.size shr 16).toByte(),
+                    (data.size shr 8).toByte(), data.size.toByte(),
+                ),
+            )
+            body.write(byteArrayOf(0, 0))
+            body.write(data)
+        }
+        if (artist != null) frame("TPE1", artist)
+        if (title != null) frame("TIT2", title)
+        val bytes = body.toByteArray()
+        val head = byteArrayOf(
+            'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0,
+            ((bytes.size shr 21) and 0x7F).toByte(),
+            ((bytes.size shr 14) and 0x7F).toByte(),
+            ((bytes.size shr 7) and 0x7F).toByte(),
+            (bytes.size and 0x7F).toByte(),
+        )
+        return head + bytes + byteArrayOf(0xFF.toByte(), 0xFB.toByte())
+    }
+
+    // -- The swipe the plan asks for: the bar opens the sheet on an upward swipe, and the
+    // strip's own sideways drag stays a seek under it. The window is the one under test - the
+    // bar asks, the window moves it, and the strip is the view the finger lands on.
+
+    @Test
+    fun `an upward swipe on the strip opens the sheet, and the bar goes back the way it came`() {
+        val scene = opened()
+        val bar = scene.bar()
+        // The bar laid across a phone screen, with the strip painted inside it: a gesture has to land on
+        // the strip for the bar's own swipe guard to be the thing that answers it.
+        bar.laidAcrossScreen()
+        bar.progress.layout(0, 0, bar.width, 60)
+        assertFalse("the window is not showing a sheet before the swipe", scene.window.isNowPlayingForChecks())
+        val x = bar.width / 2f
+        val y = 30f
+        val rise = 40f * bar.resources.displayMetrics.density
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, x, y - rise, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y - rise, 0))
+        settleWindow()
+        assertTrue("an upward swipe on the strip did not open the sheet", scene.window.isNowPlayingForChecks())
+        assertEquals("the same bar, moved into the sheet", 1, scene.bars().size)
+        assertSame("the sheet holds the bar directly", scene.window.nowPlayingSheet, bar.parent)
+        // Closed the way the bar's swipe down closes it: the bar is back on the player page.
+        scene.window.closeNowPlayingForChecks()
+        settleWindow()
+        assertFalse("the sheet is closed", scene.window.isNowPlayingForChecks())
+        assertSame("the bar is back on the player page", scene.window.playerPage, bar.parent)
+    }
+
+    @Test
+    fun `a sideways drag on the strip seeks the track and asks for no sheet`() {
+        val scene = opened()
+        val bar = scene.bar()
+        bar.laidAcrossScreen()
+        bar.progress.layout(0, 0, bar.width, 60)
+        bar.showProgress(0L, 10_000L)
+        var seeked: Long? = null
+        bar.onSeek = { played -> seeked = played }
+        val x = bar.width / 2f
+        val y = 30f
+        val shove = 40f * bar.resources.displayMetrics.density
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, x + shove, y, 0))
+        bar.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x + shove, y, 0))
+        settleWindow()
+        assertTrue(
+            "a sideways drag on the strip did not seek the track: $seeked of 10000",
+            seeked != null && seeked!! > 0 && seeked!! < 10_000L,
+        )
+        assertFalse("and a sideways drag on the strip is not a swipe into the sheet", scene.window.isNowPlayingForChecks())
+    }
+}
+
+/** Let the posted work run, which is the only way a Robolectric window is a window. */
+private fun settleWindow() {
+    repeat(4) { shadowOf(Looper.getMainLooper()).runToEndOfTasks() }
+}
+
+/** The view model's worker is a real thread; the answers a check waits for arrive on it. */
+private fun awaitWindow(millis: Long = 5_000L, condition: () -> Boolean): Boolean {
+    val until = System.currentTimeMillis() + millis
+    while (System.currentTimeMillis() < until) {
+        settleWindow()
+        if (condition()) return true
+        Thread.sleep(25)
+    }
+    settleWindow()
+    return condition()
+}
+
+private fun View.viewTree(): List<View> = if (this is ViewGroup) allChildren() else listOf(this)
+private fun ViewGroup.allChildren(): List<View> = buildList {
+    add(this@allChildren)
+    for (index in 0 until childCount) addAll(getChildAt(index).viewTree())
+}
+
+/** The bar measured and laid out across a phone screen, so a gesture in it has somewhere to land. */
+private fun Playbar.laidAcrossScreen() {
+    val metrics = resources.displayMetrics
+    val width = metrics.widthPixels
+    val height = metrics.heightPixels
+    measure(
+        View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+    )
+    layout(0, 0, width, height)
+}
+
+/** The artist the files these checks write are tagged with: a cover is kept under an artist and a title. */
+private const val DEFAULT_ARTIST = "The Submit"
+

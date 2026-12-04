@@ -237,7 +237,8 @@ class SyncPageTest {
                 it.startsWith("Sync ") &&
                     it.contains("Developer mode Off.") &&
                     it.contains("Shuffle across tabs off.") &&
-                    it.endsWith("Playback notification shown.")
+                    it.contains("Playback notification shown.") &&
+                    it.endsWith("Album art kept.")
             })
         for (shape in listOf("Full copy", "128k copies", "96k copies")) {
             assertFalse("the $shape press is on the Settings page, where one press would set every chain " +

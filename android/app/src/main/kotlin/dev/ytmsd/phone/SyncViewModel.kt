@@ -10,6 +10,11 @@
 // name, a pause, a binding and a quality; a card's Force Sync is an order and a timer's pass is a
 // request; a chain's files live in one folder per chain; and nothing runs on the window's own thread,
 // which is what the desktop's `SyncClientWorker` is for and what the single-thread [work] below is for.
+//
+// The web is asked two more things, and both are asked on this same worker, one at a time, inside the
+// timeouts: the YouTube search's engine (a CPython process and not a socket, see [YouTubeExtractor]) and
+// the album cover of the file that just started playing (see [requestCover], [CoverCache] and
+// [MusicBrainzCoverSource]). Neither is ever asked on the window's thread.
 package dev.ytmsd.phone
 
 import android.content.Context
@@ -17,6 +22,7 @@ import android.util.Log
 import dev.ytmsd.protocol.Lan
 import dev.ytmsd.protocol.Protocol
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -224,6 +230,57 @@ class SyncViewModel : ViewModel() {
     private val _playbackNotification = MutableStateFlow(ChainSettings.DEFAULT_PLAYBACK_NOTIFICATION)
     val playbackNotification: StateFlow<Boolean> = _playbackNotification.asStateFlow()
 
+    /**
+     * Whether this phone keeps the album covers it fetched.
+     *
+     * The keeping is not the asking: a phone with this off asks for a cover the moment a file starts and
+     * forgets the answer when the screen moves on, and a phone with it on is a phone that has the cover of
+     * every track it has ever played - in a car, in a basement, with no signal to fetch it with. The window
+     * watches this flow the way it watches the rest of the phone's answers. See [ChainStore.albumArtCache]
+     * and [setAlbumArtCache].
+     */
+    private val _albumArtCache = MutableStateFlow(ChainSettings.DEFAULT_ALBUM_ART_CACHE)
+    val albumArtCache: StateFlow<Boolean> = _albumArtCache.asStateFlow()
+
+    /**
+     * The cover of the recording the bar is standing on.
+     *
+     * The bytes are the Cover Art Archive's 250 px picture exactly as it arrived, and the count is the bar's
+     * paint request - the same shape [streamRequest] is. A window rebuilt for a rotation repaints the cover
+     * it is handed and does not ask the web for it a second time; a bar told to paint the same cover twice
+     * paints the same picture.
+     */
+    private val _cover = MutableStateFlow<Cover?>(null)
+    val cover: StateFlow<Cover?> = _cover.asStateFlow()
+
+    /** The bytes the cover cache is holding, for the Settings page to write beside the switch. */
+    private val _albumArtBytes = MutableStateFlow(0L)
+    val albumArtBytes: StateFlow<Long> = _albumArtBytes.asStateFlow()
+
+    /** How many covers those bytes are. */
+    private val _albumArtCount = MutableStateFlow(0)
+    val albumArtCount: StateFlow<Int> = _albumArtCount.asStateFlow()
+
+    /** The covers this phone has fetched, under the artist and the title it fetched them for. */
+    private var coverCache: CoverCache? = null
+
+    /**
+     * The cover source a check injects, so the whole cover chain - the search, the releases, the picture -
+     * runs offline against an answer the check wrote down. Reaching the network to learn what a JSON shape
+     * means is not a check. Set it before [requestCover].
+     */
+    internal var coverSourceForChecks: CoverSource? = null
+
+    /**
+     * Every cover the bar was told to paint, in the order the bar was told.
+     *
+     * The flow is the bar's answer and cannot tell a check that a second request was answered at all: a cover
+     * read back out of the cache is the same cover the fetch published, and a bar painted twice with one
+     * picture is a bar painted once. The list is the asking's record - one entry per answer, out of the cache
+     * or out of the web - and a check that wants to know the phone answered a second time counts here.
+     */
+    internal val coverPublishesForChecks: MutableList<Cover> = CopyOnWriteArrayList()
+
     /** The tab the player page is showing. */
     private val _selectedTabKey = MutableStateFlow<String?>(null)
     val selectedTabKey: StateFlow<String?> = _selectedTabKey.asStateFlow()
@@ -355,6 +412,7 @@ class SyncViewModel : ViewModel() {
         store = ChainStore(context)
         sync = PhoneSync(context) { message -> setStatus(message) }
         tagCache = TagCache(sourceOf = { tagSourceForChecks ?: mediaTagSource })
+        coverCache = CoverCache(File(context.filesDir, CoverCache.FOLDER_NAME))
         _chains.value = store!!.all()
         _interval.value = store!!.intervalMinutes()
         _developer.value = store!!.developerMode()
@@ -362,6 +420,8 @@ class SyncViewModel : ViewModel() {
         _stopAfterAlways.value = store!!.stopAfterAlways()
         _shuffleAcrossTabs.value = store!!.shuffleAcrossTabs()
         _playbackNotification.value = store!!.playbackNotification()
+        _albumArtCache.value = store!!.albumArtCache()
+        publishAlbumArtReadout()
         // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
         // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
         // it when the chain is made.
@@ -589,6 +649,135 @@ class SyncViewModel : ViewModel() {
         _playbackNotification.value = wanted
         setStatus("Playback notification " + ChainSettings.playbackWords(wanted) + ".")
     }
+
+    /**
+     * Keep the album covers this phone fetched, or fetch them and forget them.
+     *
+     * Written down before it is announced, for the interval's reason: it is the phone's answer and not a
+     * session's, so a phone told to keep covers keeps them across a restart.
+     *
+     * It is the keeping, and not the asking. The asking belongs to the track that just started, and a switch
+     * that stopped asking would be a switch that took the picture off a bar in a room with a signal. The
+     * covers already kept go with the switch: a person who has said covers are not worth keeping does not
+     * want the ones this phone already kept, and the bytes they were taking up are the number the Settings
+     * page writes beside the switch (see [CoverCache.clear]).
+     */
+    fun setAlbumArtCache(on: Boolean) {
+        val store = store ?: return
+        val wanted = store.setAlbumArtCache(on)
+        _albumArtCache.value = wanted
+        if (!wanted) coverCache?.clear()
+        publishAlbumArtReadout()
+        setStatus("Album art " + ChainSettings.albumArtWords(wanted) + ".")
+    }
+
+    /** The cache's two numbers, put on the flows the Settings page writes beside the switch. */
+    private fun publishAlbumArtReadout() {
+        val cache = coverCache ?: return
+        _albumArtBytes.value = cache.bytesUsed()
+        _albumArtCount.value = cache.coverCount()
+    }
+
+    /** What the kept covers are, in the words the Settings page writes beside the switch. */
+    internal fun albumArtWordsForChecks(): String = coverCache?.wordsForReadout() ?: "No covers cached."
+
+    /**
+     * Put the cover of [track] on the bar, out of the cache when the cache has it and out of the web when
+     * the cache does not.
+     *
+     * The call is the desktop's pattern, the tag reading's exactly: the window hands over a path and the
+     * worker does the asking, so the bar's paint never waits on a web server. The thread is [work]'s own,
+     * so a bar that starts three tracks in three seconds has three asks in a queue and not three at once.
+     * A cover that arrives after the person moved on is a cover for a bar that has moved on too - the bar
+     * paints what it is told and the track it is standing on is the track it paints.
+     *
+     * The keeping is the phone's answer, the asking is not. A phone with the keeping off and a signal
+     * shows the cover of the track it is playing and forgets it; a phone with the keeping off and no
+     * signal shows nothing. A phone with the keeping on shows the cover it fetched for that track years
+     * ago, in a room with no signal, and pays nothing for it.
+     */
+    fun requestCover(track: File) {
+        val appContext = appContext ?: return
+        val keeping = _albumArtCache.value
+        work.execute {
+            val cache = coverCache ?: CoverCache(File(appContext.filesDir, CoverCache.FOLDER_NAME)).also {
+                coverCache = it
+            }
+            val names = coverNamesOf(track)
+            val artist = names.first
+            val title = names.second
+            if (title.isBlank()) return@execute
+            val known = cache.coverFor(artist, title, track.name)
+            if (known != null) {
+                publishAlbumArtReadout()
+                publishCover(known)
+                return@execute
+            }
+            // The asking. It is one MusicBrainz search, the releases of the recording it answers with, the
+            // first release of them that has a cover, and that cover's front thumbnail - four asks of the
+            // web, all of them inside the timeouts MusicBrainz asks an app to keep to.
+            val source = coverSourceForChecks ?: MusicBrainzCoverSource(MusicBrainz.USER_AGENT)
+            val query = CoverQuery(artist, title)
+            val found = try {
+                source.coverFor(query)
+            } catch (exc: Exception) {
+                Log.w(MusicBrainz.TAG, "cover fetch of ${track.name} failed: ${exc.message}")
+                null
+            }
+            Log.i(MusicBrainz.TAG, MusicBrainz.logLine(query, found != null))
+            if (found == null) {
+                publishCover(Cover(artist = artist, title = title))
+                return@execute
+            }
+            val kept = if (keeping) cache.putCover(artist, title, found, track.name) else null
+            if (kept != null) publishAlbumArtReadout()
+            publishCover(kept ?: Cover(found, artist, title))
+        }
+    }
+
+    /**
+     * The cover the bar paints next, named by what it is the cover of.
+     *
+     * The pair of words goes with the bytes so the bar's own words - the cover pane's label and the a11y
+     * announcement - name the recording the picture is of and not the file it came from.
+     */
+    private fun publishCover(cover: Cover?) {
+        val artistWords = artistWords(cover?.artist.orEmpty())
+        val titleWords = nameWords(cover?.title.orEmpty())
+        val published = cover?.withWords(artistWords, titleWords)
+            ?: Cover(artist = artistWords, title = titleWords)
+        _cover.value = published
+        coverPublishesForChecks.add(published)
+    }
+
+    /**
+     * The artist and the title a cover is looked up for: the recording's tags when the file carries them,
+     * and the name a downloader wrote when it does not.
+     *
+     * A tag is a lookup, so the read is the same one the bar's line and the playback notification read -
+     * one tag read per track a phone plays, whichever way the cover's answer goes (see [TagCache]).
+     *
+     * A name is what a downloader left when it wrote no tags, and it is a shape a downloader keeps to.
+     * `01 - Yesterday.mp3` is the title with the track number in front of it, so a name is cut at the first
+     * ` - ` it carries and the part after it is what is asked about. An empty name asks about nothing,
+     * and the bar says so.
+     */
+    private fun coverNamesOf(track: File): Pair<String, String> {
+        val tags = tagsIn(track)
+        val artist = tags.artist.trim()
+        val title = tags.title.trim().ifEmpty {
+            val stem = track.name.substringBeforeLast('.')
+            val cut = stem.indexOf(" - ")
+            if (cut >= 0) stem.substring(cut + 3) else stem
+        }
+        return artist to title
+    }
+
+    /** A recording's artist, in the words the bar writes, when it has no artist to write. */
+    private fun artistWords(artist: String) = artist.ifBlank { "Unknown artist" }
+
+    /** A recording's title, in the words the bar writes, when it has no title to write. */
+    private fun nameWords(title: String) = title.ifBlank { "Unknown title" }
 
     /**
      * Every chain tab's files as one shuffle pool, in the order the tabs are in.
