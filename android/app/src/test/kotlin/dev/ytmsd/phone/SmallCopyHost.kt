@@ -54,6 +54,23 @@ class SmallCopyHost(
      * answers a two-kilobyte file in no time at all has no such time in it.
      */
     private val sendDelayMs: Long = 0L,
+
+    /**
+     * Does this host answer a `profile` with that profile?
+     *
+     * Turned off, it answers every `PULL_FILE` with the file as it lies in the hosted folder and echoes no
+     * shape - which is what a PC with no ffmpeg answers, and what every install predating the small copies
+     * answers. [ChainSync]'s stop at the first such answer is a check about a folder, so the host that gives
+     * that answer has to have a folder of files to answer with, which the recording does not.
+     */
+    private val transcodes: Boolean = true,
+
+    /**
+     * What this host names the protocol it speaks, on its answer to `AUTH`. Null is nothing at all, which is
+     * what a yt-msd from before the protocol was ever named on the wire answers - a host that cannot be
+     * asked for a small copy at all, and says so without meaning to.
+     */
+    private val protocolVersion: String? = Protocol.VERSION.toString(),
 ) {
 
     private val server = ServerSocket().apply {
@@ -125,7 +142,9 @@ class SmallCopyHost(
                 Protocol.CMD_AUTH -> channel.send(buildJsonObject {
                     put("status", Protocol.STATUS_OK)
                     put("chain_name", chainName)
-                    put(Protocol.VERSION_KEY, Protocol.VERSION.toString())
+                    // A host that names no protocol version of itself says so by not saying it: the key is
+                    // absent, which is what the phone reads as "this PC is older than the small copies".
+                    protocolVersion?.let { put(Protocol.VERSION_KEY, it) }
                 })
                 Protocol.CMD_GET_INDEX -> channel.send(indexAnswer())
                 Protocol.CMD_PING -> channel.send(buildJsonObject { put("status", Protocol.STATUS_PONG) })
@@ -150,7 +169,12 @@ class SmallCopyHost(
     private fun pull(channel: FrameChannel, frame: JsonObject) {
         asked.add(frame)
         val name = FrameRead.text(frame, "filename")
-        val profile = Protocol.normalizePullProfile(FrameRead.text(frame, Protocol.PULL_PROFILE_KEY))
+        // A host that cannot convert hears the ask and answers it with its own file, as a PC with no ffmpeg
+        // answers it and as every install predating the small copies answers it: the ask is still there to be
+        // read in [asked] - what is missing is the shape in the answer.
+        val profile = if (transcodes) {
+            Protocol.normalizePullProfile(FrameRead.text(frame, Protocol.PULL_PROFILE_KEY))
+        } else ""
         val source = File(library, name)
         if (!source.isFile) {
             channel.send(buildJsonObject {

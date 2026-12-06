@@ -65,6 +65,20 @@ data class SyncOutcome(
     val fullCopies: List<String> = emptyList(),
 
     /**
+     * Did this sync stop itself, because a chain that keeps small copies was answered with the full file?
+     *
+     * The first answer of that kind is a fact about the PC and not about the file: the host either has no
+     * ffmpeg, or is old enough to have no `profile` on `PULL_FILE`, and either way every file after it is
+     * the same answer. So the phone stops at the first one instead of pulling a person's whole library over
+     * a radio to delete it at the door - which is what one chain did for as long as nobody read the sentence
+     * at the end of it: 126 files, 1.05 GB, every one of them thrown away, and then "Nothing was kept."
+     *
+     * A sync that stopped this way is not `ok`, which is what keeps the chain's record from writing down a
+     * shape its folder does not hold and from calling the chain synced.
+     */
+    val stoppedForShape: Boolean = false,
+
+    /**
      * The shape the chain's folder is in when the sync ends, which the phone writes on its chain record.
      *
      * The names no longer say the shape - a full copy and a 96k copy of the same recording are both
@@ -102,6 +116,21 @@ class ChainSync(
     private val folder: File,
     val quality: String = Protocol.PULL_PROFILE_RAW,
     val storedQuality: String? = null,
+    /**
+     * Can the host on the other end of this connection be asked for a small copy at all?
+     *
+     * A host says so itself, without being asked: the answer to `AUTH` names the protocol it speaks, and a
+     * host that names none is a yt-msd from before that field existed - and so from before a phone could
+     * name a shape on a `PULL_FILE`. Such a host answers every ask for a small copy with the file as it lies
+     * in its hosted folder, which is the one answer a small-copy chain cannot keep.
+     *
+     * It is passed in rather than discovered here because it is a fact about a connection and not about a
+     * folder, and because the answer is already in hand before a sync asks anything of a PC. A chain that
+     * keeps small copies on such a host is told at the top of the sync, in [SyncOutcome.words], with nothing
+     * pulled and nothing deleted - which is the same news as [SyncOutcome.stoppedForShape], learned from the
+     * door instead of learned from one file of a person's library per sync.
+     */
+    private val hostSpeaksShapes: Boolean = true,
 ) {
 
     /**
@@ -180,6 +209,18 @@ class ChainSync(
         progress: (String) -> Unit = {},
         onLanded: (HostFile) -> Unit = {},
     ): SyncOutcome {
+        if (quality.isNotEmpty() && !hostSpeaksShapes) {
+            // The chain keeps small copies and the host cannot be asked for one - a fact the phone learned
+            // from the host's own answer to `AUTH`, before it asked anything. Every file the host offers is
+            // the same answer, and every one of them is a file the phone would delete at the door, so the
+            // folder is left on the PC, the radio is left alone, and the person is told the two things they
+            // can change. Nothing here is a failure of the wire, so nothing is deleted and the chain's
+            // record keeps the shape its folder is really holding.
+            return SyncOutcome(
+                ok = false, pulled = 0, deleted = 0, kept = 0,
+                words = noSmallCopyHostWords(quality),
+            )
+        }
         val plan = plan(host)
         folder.mkdirs()
         plan.rename.forEach { (file, plain) ->
@@ -191,6 +232,7 @@ class ChainSync(
         var pulled = 0
         val failed = mutableListOf<String>()
         val fullCopies = mutableListOf<String>()
+        var stoppedForShape = false
         var index = 0
         while (index < plan.pull.size) {
             val file = plan.pull[index]
@@ -222,8 +264,16 @@ class ChainSync(
                         // copy lands on top of the very file the row says is the small one. The name is
                         // kept for the card's sentence, which is the only thing on the phone that can say
                         // why the recording the person sees on the PC is not on the phone.
+                        //
+                        // And the sync stops here. The answer is a fact about the PC and not about this
+                        // file, so every file after it is the same answer, and a phone that asked for a
+                        // small copy because it cannot hold a big one has just spent a radio pulling one
+                        // file it could not keep. It stops, says so in one sentence, and leaves the rest of
+                        // the folder on the PC where the person can see it.
                         target.delete()
                         fullCopies += file.name
+                        stoppedForShape = true
+                        break
                     } else {
                         pulled++
                         onLanded(file)
@@ -240,26 +290,45 @@ class ChainSync(
             index++
         }
         var deleted = 0
-        if (failed.isEmpty()) {
+        // The two guards on a deletion, in the phone's own words at the top of this file: a host that lists
+        // nothing deletes nothing, and a sync that could not bring the files the host offers deletes nothing.
+        // A sync that stopped because the host cannot make the shape the chain keeps is that second guard -
+        // the files are on the PC and not on the phone, and a phone that deleted its way to an empty folder
+        // after asking for one file would have done the person's disc for it.
+        if (failed.isEmpty() && !stoppedForShape) {
             plan.delete.forEach { file ->
                 progress("Removing " + file.name)
                 if (file.delete()) deleted++
             }
         }
         return SyncOutcome(
-            ok = failed.isEmpty(),
+            ok = failed.isEmpty() && !stoppedForShape,
             pulled = pulled,
             deleted = deleted,
             kept = plan.keep.size,
             failed = failed,
-            words = words(pulled, deleted, plan.keep.size, failed, fullCopies),
+            words = words(pulled, deleted, plan.keep.size, failed, fullCopies, stoppedForShape),
             fullCopies = fullCopies,
+            stoppedForShape = stoppedForShape,
             storedQuality = quality,
         )
     }
 
     /** What to say about a sync, in the desktop's own words for the same facts. */
-    private fun words(pulled: Int, deleted: Int, kept: Int, failed: List<String>, fullCopies: List<String>): String {
+    private fun words(
+        pulled: Int,
+        deleted: Int,
+        kept: Int,
+        failed: List<String>,
+        fullCopies: List<String>,
+        stoppedForShape: Boolean,
+    ): String {
+        // A sync that stopped itself has one thing to say, and it is the thing the person can act on. The
+        // files it did not bring are not named: nobody asked for them and nothing about them happened.
+        if (stoppedForShape) {
+            return shapeStopWords(fullCopies.size, quality) + if (failed.isEmpty()) "" else
+                "  " + failed.size + " file(s) did not arrive either."
+        }
         val done = when {
             failed.isNotEmpty() ->
                 "Sync stopped - " + failed.size + " file(s) did not arrive: " +
@@ -295,6 +364,36 @@ class ChainSync(
                 "full files on this chain, set this chain to the full copy."
 
         /**
+         * The sentence a small-copy chain says when it stopped itself after one full copy arrived.
+         *
+         * [fullCopyWords] is what a phone said when it had already spent the radio: a whole library pulled,
+         * a whole library thrown away, and one sentence at the end of it. This is the same fact learned from
+         * one file, so the sentence is the fact, the reason the phone stopped, and the same two fixes - and
+         * it says what the phone did with the files it has not asked for, which is nothing.
+         */
+        fun shapeStopWords(count: Int, quality: String = Protocol.PULL_PROFILE_128K): String =
+            "$count file(s) came as full copies, not as " + qualityWords(quality) + ", and the phone did " +
+                "not keep them, so the sync stopped there instead of pulling the rest of the folder to throw " +
+                "it away. Update yt-msd on the PC, and make sure it can find ffmpeg - a host with neither " +
+                "sends the file as it lies in the hosted folder. To keep the full files on this chain, set " +
+                "this chain to the full copy."
+
+        /**
+         * The sentence said before a pull, to a small-copy chain whose host cannot answer one.
+         *
+         * A host names the protocol it speaks in its answer to `AUTH`, and one that names nothing is a host
+         * from before that field existed - and so from before a phone could name a shape on a `PULL_FILE` at
+         * all. That is known from the door of the exchange, with no bytes moved, and it is known a folder at
+         * a time: 126 files a person can see on the PC, none of which the phone could keep. Saying it before
+         * the first pull saves the radio, the PC's ffmpeg-less quiet, and the person's belief in the app.
+         */
+        fun noSmallCopyHostWords(quality: String = Protocol.PULL_PROFILE_128K): String =
+            "Nothing was pulled. This host answers without naming a protocol version, which is a yt-msd " +
+                "from before a phone could ask for a small copy, so it would send the file as it lies in the " +
+                "hosted folder and this chain keeps " + qualityWords(quality) + " - the phone would throw " +
+                "every file away. Update yt-msd on the PC, or set this chain to the full copy."
+
+        /**
          * The name the phone files the host's [hostName] under, at any shape.
          *
          * The host's own name, with the folder path a hosted subfolder gives it taken off the front, and
@@ -316,8 +415,20 @@ class ChainSync(
          */
         val QUALITIES = listOf(Protocol.PULL_PROFILE_RAW, Protocol.PULL_PROFILE_128K, Protocol.PULL_PROFILE_96K)
 
-        /** The shape a chain starts with. */
-        const val QUALITY_DEFAULT = Protocol.PULL_PROFILE_RAW
+        /**
+         * The shape a chain starts with: the smallest copy the wire names.
+         *
+         * It was the full copy, which is the shape a phone held before a host could make a small one and the
+         * shape every host answers a request it does not understand with. A phone is the machine that runs
+         * short of room - the whole reason the shapes exist - so a chain a person makes without looking at
+         * the dropdown is a chain that asked for the smallest copy and gets it. The dropdown on the Add Chain
+         * page is left in the order the wire names the shapes, so the full copy is still the first line a
+         * person can choose; it is only no longer the line the page is standing on.
+         *
+         * A host that cannot make a small copy does not make this a trap: the phone learns that from the
+         * host's own answer to `AUTH` and says so before it pulls anything (see [hostSpeaksShapes]).
+         */
+        const val QUALITY_DEFAULT = Protocol.PULL_PROFILE_96K
 
         /**
          * The shapes a chain's folder is a copy of, in the words the phone's card shows.

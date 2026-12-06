@@ -227,28 +227,86 @@ class PhoneStyleTest {
         settle()
         val card = cardOf(activity)
         val edge = dp(activity, Rounded.CAPTION_PAD_DP)
+        val side = dp(activity, Rounded.CAPTION_SIDE_PAD_DP)
         val height = dp(activity, Rounded.PRESS_HEIGHT_DP)
         assertEquals("the app's space above and below a caption is not a tenth off the 10 dp it measured",
             5f, Rounded.CAPTION_PAD_DP, 0.01f)
+        // The same person, at the Sync page: Force Sync, Pause Sync and Bind Wi-Fi read as letters with
+        // almost nothing on either side of them, because the space beside a caption was whatever the
+        // framework's own button style happened to carry. It is named now, at 20 dp, and it is checked here
+        // the way the space above and below a caption is - on the presses the person was looking at.
+        assertEquals("the app's space beside a caption is not the room the person asked for",
+            20f, Rounded.CAPTION_SIDE_PAD_DP, 0.01f)
         listOf(
             activity.syncButton to "the header's Sync",
-            activity.addChainButton to "the header's Add Chain",
             activity.ytSearchButton to "the YouTube page's Search",
-            buttonIn(card, "Force Sync") to "a chain card's Force Sync",
-            buttonIn(card, "Pause Sync") to "a chain card's Pause Sync",
-            buttonIn(card, "Bind Wi-Fi") to "a chain card's Bind Wi-Fi",
             buttonIn(activity.addChainPage, "Scan") to "the Add Chain page's Scan",
             buttonIn(activity.addChainPage, "Connect") to "the Add Chain page's Connect",
             buttonIn(activity.settingsPage, "Save") to "the Settings page's Save",
         ).forEach { (press, named) ->
             assertEquals("$named does not carry the app's space above its words", edge, press.paddingTop)
             assertEquals("$named does not carry the app's space below its words", edge, press.paddingBottom)
+            assertEquals("$named does not carry the app's space before its words", side, press.paddingLeft)
+            assertEquals("$named does not carry the app's space after its words", side, press.paddingRight)
             assertEquals("$named is not drawn at the app's press height", height, press.minHeight)
             assertFalse("$named still carries the font's own leading above and below its words",
                 press.includeFontPadding)
             // The box is drawn on it as it was - the ask was the space, and not the box.
             assertTrue("$named is not drawn in a box", press.background is StateListDrawable)
         }
+
+        // The same person, at the Sync page a moment later: the presses there - the page's own Cancel Sync and
+        // Add Chain, and a card's Force Sync, Pause Sync and Bind Wi-Fi - are a quarter smaller than the app's
+        // own press, and every number a press is drawn from takes that quarter: its height, the space above and
+        // below its words, the space beside them, and the words themselves. The box and its corners are the
+        // app's, because the ask was the size of the press and not the shape of it.
+        val syncScale = Rounded.SYNC_PRESS_SCALE
+        val syncEdge = dp(activity, Rounded.SYNC_CAPTION_PAD_DP)
+        val syncSide = dp(activity, Rounded.SYNC_CAPTION_SIDE_PAD_DP)
+        val syncHeight = dp(activity, Rounded.SYNC_PRESS_HEIGHT_DP)
+        assertEquals("the Sync page's presses are not a quarter off the app's own",
+            0.75f, syncScale, 0.01f)
+        assertEquals("a Sync page press is not drawn at the height the quarter gives",
+            27f, Rounded.SYNC_PRESS_HEIGHT_DP, 0.01f)
+        assertEquals("a Sync page press does not carry the quarter of the space above and below its words",
+            3.75f, Rounded.SYNC_CAPTION_PAD_DP, 0.01f)
+        assertEquals("a Sync page press does not carry the quarter of the space beside its words",
+            15f, Rounded.SYNC_CAPTION_SIDE_PAD_DP, 0.01f)
+        assertEquals("a Sync page press's caption is not the quarter of the app's caption",
+            12f, Rounded.SYNC_TEXT_SP, 0.01f)
+        assertTrue("a Sync page press is not smaller than the app's press it is a quarter off",
+            syncHeight < height && syncEdge <= edge && syncSide < side)
+        // A caption's size is read back in pixels, so the quarter is checked against the app's own caption on
+        // this window rather than against the number written down - which is also the only way the check says
+        // "a quarter smaller" on a phone whose density is not the emulator's.
+        val appText = buttonIn(activity.settingsPage, "Save").textSize
+        listOf(
+            activity.cancelButton to "the Sync page's Cancel Sync",
+            activity.addChainButton to "the Sync page's Add Chain",
+            buttonIn(card, "Force Sync") to "a chain card's Force Sync",
+            buttonIn(card, "Pause Sync") to "a chain card's Pause Sync",
+            buttonIn(card, "Bind Wi-Fi") to "a chain card's Bind Wi-Fi",
+        ).forEach { (press, named) ->
+            assertEquals("$named does not carry the Sync page's space above its words", syncEdge, press.paddingTop)
+            assertEquals("$named does not carry the Sync page's space below its words",
+                syncEdge, press.paddingBottom)
+            assertEquals("$named does not carry the Sync page's space before its words",
+                syncSide, press.paddingLeft)
+            assertEquals("$named does not carry the Sync page's space after its words",
+                syncSide, press.paddingRight)
+            assertEquals("$named is not drawn at the Sync page's press height", syncHeight, press.minHeight)
+            assertEquals("$named's caption is not the quarter of the app's caption",
+                appText * syncScale, press.textSize, 0.01f)
+            assertFalse("$named still carries the font's own leading above and below its words",
+                press.includeFontPadding)
+            assertTrue("$named is not drawn in a box", press.background is StateListDrawable)
+        }
+        // The card's ✕ is a press and carries no box, but it is drawn at the same size as its card's other
+        // presses, so a card's presses are one size and not two.
+        assertEquals("the chain card's cross is not drawn at its card's press height",
+            syncHeight, buttonIn(card, "\u2715").minHeight)
+        assertEquals("the chain card's cross's caption is not drawn at its card's size",
+            appText * syncScale, buttonIn(card, "\u2715").textSize, 0.01f)
         // The gear, the glass and the clear X are presses with a glyph and no caption. They keep the room
         // they are measured in, and the 0 padding they were drawn with.
         listOf(

@@ -61,7 +61,14 @@ class ChainSyncTest {
     private val transcodings = mutableListOf<Transcoding>()
 
     /** A host that makes small copies, the phone connected to it, its list, and the chain's folder. */
-    private inner class Transcoding(tag: String, library: Map<String, Int>) {
+    private inner class Transcoding(
+        tag: String,
+        library: Map<String, Int>,
+        /** Passed to the host: a host that cannot convert answers a shape with its own file. */
+        transcodes: Boolean = true,
+        /** Passed to the host: null names no protocol version at all - a yt-msd before the small copies. */
+        protocolVersion: String? = Protocol.VERSION.toString(),
+    ) {
         val folder = File(root, "$tag chain").apply { mkdirs() }
         val host: SmallCopyHost
         val phone: WireClient
@@ -72,7 +79,8 @@ class ChainSyncTest {
             library.forEach { (name, bytes) ->
                 File(hosted, name).writeBytes(ByteArray(bytes) { index -> (index % 251).toByte() })
             }
-            host = SmallCopyHost(hosted).also { it.start() }
+            host = SmallCopyHost(hosted, transcodes = transcodes, protocolVersion = protocolVersion)
+                .also { it.start() }
             phone = WireClient("127.0.0.1", host.port, "7301", clientIp = "10.0.0.5")
             phone.connect()
             phone.authenticate()
@@ -237,7 +245,10 @@ class ChainSyncTest {
         val files = hostedFiles()
         val outcome = ChainSync(folder, Protocol.PULL_PROFILE_128K).run(phone, files)
 
-        assertTrue("the host refused its own file: " + outcome.words, outcome.ok)
+        assertFalse("a sync that pulled a full copy to throw it away called itself finished: " +
+            outcome.words, outcome.ok)
+        assertTrue("a sync that stopped for the shape did not say it stopped for the shape",
+            outcome.stoppedForShape)
         assertTrue("a chain keeping 128k copies that was answered with the host's files was not told it " +
             "was answered with full copies: " + outcome.words, outcome.fullCopies.isNotEmpty())
         assertEquals("the full copies named are not the files the host offered",
@@ -253,7 +264,8 @@ class ChainSyncTest {
         val outcome = ChainSync(folder, Protocol.PULL_PROFILE_128K).run(phone, files)
         val landed = folder.listFiles().orEmpty().map { it.name }
 
-        assertTrue("the sync said the host refused its own file: " + outcome.words, outcome.ok)
+        assertFalse("a sync that pulled a full copy to throw it away called itself finished: " +
+            outcome.words, outcome.ok)
         assertTrue("a chain keeping 128k copies left a file in its folder when it was answered with the " +
             "host's file - the phone's folder holds the recording twice, which is the one thing a small" +
             "-copy chain is for: " + landed, landed.isEmpty())
@@ -265,6 +277,71 @@ class ChainSyncTest {
         assertTrue("the sentence a person sees does not say the copies were not kept: " + outcome.words,
             outcome.words.contains("did not keep them"))
         assertFalse("a sync that kept nothing says the chain is in sync", outcome.fullyInSync)
+    }
+
+    @Test
+    fun `a chain keeping a small copy stops at the first full copy instead of pulling the folder`() {
+        // A PC that cannot make the shape the chain keeps cannot make it for any file, so the first answer
+        // of that kind is the whole news. Before this check the phone pulled the folder anyway: one chain's
+        // 126 files and 1.05 GB came over the radio, were deleted at the door one at a time, and the person
+        // was told "Nothing was kept." at the end of it.
+        val scene = Transcoding(
+            "stops-early",
+            mapOf("a.mp3" to 9_000, "b.mp3" to 9_000, "c.mp3" to 9_000),
+            transcodes = false,
+        )
+        val outcome = ChainSync(scene.folder, Protocol.PULL_PROFILE_96K).run(scene.phone, scene.files)
+
+        assertEquals("the phone kept asking a host that cannot make the shape it keeps: " +
+            scene.host.asked.map { FrameRead.text(it, "filename") }, 1, scene.host.asked.size)
+        assertEquals("the phone did not ask the host for the shape this chain keeps",
+            Protocol.PULL_PROFILE_96K, FrameRead.text(scene.host.asked.first(), Protocol.PULL_PROFILE_KEY))
+        assertTrue("the phone kept a file it asked to stop having: " + scene.landed(), scene.landed().isEmpty())
+        assertEquals("one file came as a full copy and was not counted as one", 1, outcome.fullCopies.size)
+        assertEquals("the phone called a file it threw away a file it pulled", 0, outcome.pulled)
+        assertEquals("a sync that stopped itself deleted files", 0, outcome.deleted)
+        assertTrue("a sync that stopped for the shape did not say it stopped for the shape",
+            outcome.stoppedForShape)
+        assertFalse("a sync that stopped for the shape called itself finished: " + outcome.words, outcome.ok)
+        assertTrue("the sentence does not say the copies were not kept: " + outcome.words,
+            outcome.words.contains("full copies") && outcome.words.contains("did not keep them"))
+        assertTrue("the sentence does not say the phone stopped instead of pulling the folder: " +
+            outcome.words, outcome.words.contains("the sync stopped there"))
+        assertTrue("the sentence does not name the two fixes: " + outcome.words,
+            outcome.words.contains("Update yt-msd on the PC") &&
+                outcome.words.contains("set this chain to the full copy"))
+    }
+
+    @Test
+    fun `a chain keeping a small copy asks nothing of a host that named no protocol version`() {
+        // `AUTH` is where a host says which protocol it speaks, and a host that says nothing is a yt-msd
+        // from before a phone could name a shape on a `PULL_FILE`. That is known with no bytes moved, so a
+        // small-copy chain on such a host is answered at the top of the sync rather than one file at a time.
+        val scene = Transcoding(
+            "no-shapes-host",
+            mapOf("a.mp3" to 9_000, "b.mp3" to 9_000),
+            transcodes = false,
+            protocolVersion = null,
+        )
+        val outcome = ChainSync(scene.folder, Protocol.PULL_PROFILE_96K, hostSpeaksShapes = false)
+            .run(scene.phone, scene.files)
+
+        assertTrue("the phone pulled from a host that cannot answer a shape: " +
+            scene.host.asked.map { FrameRead.text(it, "filename") }, scene.host.asked.isEmpty())
+        assertTrue("the phone made a folder for a sync it never started: " + scene.landed(),
+            scene.landed().isEmpty())
+        assertEquals(0, outcome.pulled)
+        assertEquals(0, outcome.deleted)
+        assertTrue("the sync of a host that cannot make the shape called itself finished: " + outcome.words,
+            !outcome.ok)
+        assertTrue("the sentence does not say nothing was pulled: " + outcome.words,
+            outcome.words.contains("Nothing was pulled"))
+        assertTrue("the sentence does not say what is wrong with the PC: " + outcome.words,
+            outcome.words.contains("before a phone could ask for a small copy"))
+        assertTrue("the sentence does not name the two fixes: " + outcome.words,
+            outcome.words.contains("Update yt-msd on the PC") &&
+                outcome.words.contains("set this chain to the full copy") &&
+                outcome.words.contains("96k copies"))
     }
 
 
@@ -308,7 +385,9 @@ class ChainSyncTest {
             listOf(Protocol.PULL_PROFILE_RAW, Protocol.PULL_PROFILE_128K, Protocol.PULL_PROFILE_96K),
             ChainSync.QUALITIES,
         )
-        assertEquals("Full copy", ChainSync.qualityWords(ChainSync.QUALITY_DEFAULT))
+        // The shape a chain starts with is the smallest one the wire names: a phone is the machine in this
+        // pair that runs out of room, and it used to start every chain on the shape that fills it.
+        assertEquals("96k copies", ChainSync.qualityWords(ChainSync.QUALITY_DEFAULT))
         assertEquals("128k copies", ChainSync.qualityWords(Protocol.PULL_PROFILE_128K))
         assertEquals("96k copies", ChainSync.qualityWords(Protocol.PULL_PROFILE_96K))
         assertEquals("a name that is not a shape is kept as a shape the wire has: 192k",

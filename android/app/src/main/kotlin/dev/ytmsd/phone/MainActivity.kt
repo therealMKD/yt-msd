@@ -1055,8 +1055,12 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // Cancel Sync sits to the left of Add Chain, in the header the person is looking at when the cards
         // are on the screen: it is the press for the sync that is running under their eyes, and the page
         // it belongs to is the page that shows what it stopped.
-        cancelButton = topButton("Cancel Sync", "Cancel Sync") { model.cancelRunningSyncs() }
-        addChainButton = topButton("Add Chain", "Add Chain") { showAddChainPage() }
+        //
+        // Both are drawn at the page's own size - a quarter off the app's press - so the header's presses and
+        // the presses on the cards below them are the same size, and a screen of chains is read without the
+        // header's two words taking the room three of a card's would.
+        cancelButton = topButton("Cancel Sync", "Cancel Sync", small = true) { model.cancelRunningSyncs() }
+        addChainButton = topButton("Add Chain", "Add Chain", small = true) { showAddChainPage() }
         header.addView(cancelButton)
         header.addView(addChainButton)
         Rounded.spaced(header)
@@ -1137,7 +1141,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val delete = fileButton("\u2715") { confirmDelete(chain) }
+        val delete = fileButton("\u2715", small = true) { confirmDelete(chain) }
         delete.contentDescription = "Delete chain " + chain.name
         // The cross is a press and not a box: the person asked for its background gone, and a card's name with
         // a cross after it reads as a name with a way of deleting it, and not as two boxes. The press keeps
@@ -1154,12 +1158,18 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         })
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actions.addView(fileButton("Force Sync") { model.forceSync(chain) })
+        // The card's three presses are drawn at the page's own size - [Rounded.SYNC_PRESS_SCALE] off the
+        // app's press, caption and box together - so the row is read as three words and not as one wide press
+        // that has to be scrolled to be finished. The ✕ above them is drawn the same size, so a card's presses
+        // are one size.
+        actions.addView(fileButton("Force Sync", small = true) { model.forceSync(chain) })
         actions.addView(fileButton(
             if (chain.isPausedAt(System.currentTimeMillis())) "Resume Sync" else "Pause Sync",
-            { if (chain.isPausedAt(System.currentTimeMillis())) model.resumeSync(chain) else promptPause(chain) },
-        ))
-        actions.addView(fileButton(chain.wifiSsid.ifEmpty { "Bind Wi-Fi" }) { promptWifi(chain) })
+            small = true,
+        ) {
+            if (chain.isPausedAt(System.currentTimeMillis())) model.resumeSync(chain) else promptPause(chain)
+        })
+        actions.addView(fileButton(chain.wifiSsid.ifEmpty { "Bind Wi-Fi" }, small = true) { promptWifi(chain) })
         // Three presses in one row, laid edge to edge: the row gives them the app's 6 dp between them so the
         // row does not read as one wide press.
         Rounded.spaced(actions)
@@ -1261,7 +1271,14 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     // -- Add Chain ------------------------------------------------------------------------
 
     /**
-     * The Add Chain page: a name, a code, a Scan, an address, Connect.
+     * The Add Chain page: a name, a code with its Scan beside it, the copy size the chain will keep, an
+     * address, Connect, and last the machines a scan answered.
+     *
+     * The four things a chain is made from are in the order they are filled in, and the scan's list is the
+     * one thing on the page that grows: it is the weighted child at the bottom, so a scan that found nothing
+     * takes nothing from the boxes and a scan that found six machines takes nothing from them either. The
+     * address used to sit below that list, which put the box a person types into at the far end of a page of
+     * machines they were not typing into.
      *
      * No port box, as the desktop's Add-Chain dialog has none in the case that matters: a chain found by
      * a scan arrives with the port it answered on, and a chain typed by hand is a chain on the port a
@@ -1342,23 +1359,11 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
 
-        foundList = ListView(this)
-        foundAdapter = readableRows(android.R.layout.simple_list_item_1)
-        foundList.adapter = foundAdapter
-        // A chain found by a scan is the address, the code, the name and the port - all four, from the
-        // host's own answer. Pressing it puts them in the boxes, which is what the desktop's dialog does
-        // with the row a person picks, and leaves the person able to change the name this phone will call
-        // the chain by before pressing Connect.
-        foundList.setOnItemClickListener { _, _, position, _ ->
-            val found = foundChains.getOrNull(position)?.chain ?: return@setOnItemClickListener
-            chainNameBox.setText(found.name)
-            codeBox.setText(found.code)
-            hostIpBox.setText(found.ip)
-            pickedPort = found.port
-            putKeyboardAway()
-        }
-        column.addView(foundList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-
+        // The address the chain will be opened on, straight under the shape the chain is being made with -
+        // so the page reads top to bottom in the order a chain is filled in: the name this phone calls it by,
+        // the code that opens it, the copy size its files are kept in, and the address it lives on. It used to
+        // sit at the bottom of the page, under the scan's results, where a person who wanted to type an address
+        // had to find it past a list of machines they were not typing.
         hostIpBox = EditText(this).apply {
             hint = "Host IP"
             inputType = InputType.TYPE_CLASS_TEXT
@@ -1386,6 +1391,27 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
+
+        // What a scan found, in the space that is left over: the page's boxes are what a chain is made from,
+        // and the list is what fills them in when a person would rather press a machine than type it. It is
+        // last and it is the weighted child, so a scan that found nothing costs the page nothing and a scan
+        // that found six machines costs the boxes nothing.
+        foundList = ListView(this)
+        foundAdapter = readableRows(android.R.layout.simple_list_item_1)
+        foundList.adapter = foundAdapter
+        // A chain found by a scan is the address, the code, the name and the port - all four, from the
+        // host's own answer. Pressing it puts them in the boxes, which is what the desktop's dialog does
+        // with the row a person picks, and leaves the person able to change the name this phone will call
+        // the chain by before pressing Connect.
+        foundList.setOnItemClickListener { _, _, position, _ ->
+            val found = foundChains.getOrNull(position)?.chain ?: return@setOnItemClickListener
+            chainNameBox.setText(found.name)
+            codeBox.setText(found.code)
+            hostIpBox.setText(found.ip)
+            pickedPort = found.port
+            putKeyboardAway()
+        }
+        column.addView(foundList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         // Column elements: the space is given between each of them, so the page does not read as one block.
         Rounded.spaced(column)
         return column
@@ -2402,11 +2428,17 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             }
         }
 
-    /** A press the thumb can reach: the framework's button, with the size a thumb hits at. */
-    private fun fileButton(label: String, action: () -> Unit): Button = Button(this).apply {
+    /**
+     * A press the thumb can reach: the framework's button, with the size a thumb hits at.
+     *
+     * [small] draws it at the Sync page's size - [Rounded.roundSync], and a caption at [Rounded.SYNC_TEXT_SP]
+     * - which is the app's own press a quarter smaller, and nothing else about it. The pages that ask for it
+     * are the Sync page's: a card's presses and the page's own Cancel Sync and Add Chain.
+     */
+    private fun fileButton(label: String, small: Boolean = false, action: () -> Unit): Button = Button(this).apply {
         text = label
-        textSize = 16f
-        Rounded.round(this)
+        textSize = if (small) Rounded.SYNC_TEXT_SP else Rounded.TEXT_SP
+        if (small) Rounded.roundSync(this) else Rounded.round(this)
         setOnClickListener { action() }
     }
 
@@ -2417,13 +2449,17 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      *
      * The tooltip is the desktop's hover text. A phone has no hover, so it arrives on a long press, which
      * is the one gesture a phone has that asks a control what it is without pressing it.
+     *
+     * [small] is [fileButton]'s: the Sync page's header presses are drawn at the same quarter-smaller size as
+     * the cards under them, so the page's presses are one size and not two.
      */
-    private fun topButton(label: String, tooltip: String, action: () -> Unit): Button = Button(this).apply {
+    private fun topButton(label: String, tooltip: String, small: Boolean = false, action: () -> Unit):
+        Button = Button(this).apply {
         text = label
         contentDescription = tooltip
         tooltipText = tooltip
-        textSize = 16f
-        Rounded.round(this)
+        textSize = if (small) Rounded.SYNC_TEXT_SP else Rounded.TEXT_SP
+        if (small) Rounded.roundSync(this) else Rounded.round(this)
         setOnClickListener { action() }
     }
 

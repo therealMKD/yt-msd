@@ -71,13 +71,29 @@ class SyncViewModelTest {
 
     /** Stand one chain on the phone the way the Connect press stands one, and hand back its card. */
     private fun Scene.connect(name: String = "Front Room"): PhoneChain {
-        model.addChain(name, "127.0.0.1", session.chain, host.port)
+        model.addChain(name, "127.0.0.1", session.chain, host.port, recordedShape)
         assertTrue("no card appeared: " + model.status.value, await { model.chains.value.isNotEmpty() })
         // The sync that press runs has to have finished before the card is read, because the card is what a
         // sync writes: the host's own name for the chain, and the time the sync finished.
         assertTrue("the first sync never finished: " + model.status.value,
             await { model.chains.value.first().lastSynced > 0L })
         return model.chains.value.first()
+    }
+
+    /**
+     * The shape these checks' chains keep, which is not the shape a phone makes a chain keep now.
+     *
+     * The host every check here stands in front of is a recording of a Python session: it answers a
+     * `PULL_FILE` with the file as it lies in its library and names no profile, which is exactly the answer a
+     * chain keeping a small copy stops at (see the shape stop in [ChainSync]). A check that wants a synced
+     * folder off this host therefore asks for the full copy by name, and a check that wants the small copies
+     * says so and stands the host that makes them - `SmallCopyHost`.
+     */
+    private val recordedShape: String get() = Protocol.PULL_PROFILE_RAW
+
+    /** A second chain on the cards, made the way [Scene.connect] makes the first one. */
+    private fun SyncViewModel.addRecordedChain(name: String, code: String, port: Int) {
+        addChain(name, "127.0.0.1", code, port, recordedShape)
     }
 
     /** Wait for a view-model to say what it is going to say - it works on a thread of its own. */
@@ -746,27 +762,30 @@ class SyncViewModelTest {
 
 
     @Test
-    fun `a chain made with a shape keeps that shape, and one made without it keeps the full copy`() {
+    fun `a chain made with a shape keeps that shape, and one made without it keeps the 96k copy`() {
         val scene = hosted("ytmsd-phone-add-quality")
         try {
             scene.connect()
             // The Add Chain page asks the shape at the moment the chain is made, and the chain's card
-            // shows it from then on. A chain named without an answer keeps the full copy - the shape every
-            // host answers, and the shape every phone held before a host could make a small one.
-            scene.model.addChain("Small", "127.0.0.1", "5678", scene.host.port, Protocol.PULL_PROFILE_96K)
-            scene.model.addChain("Big", "127.0.0.1", "6789", scene.host.port)
+            // shows it from then on. A chain named without an answer keeps the smallest copy the wire names:
+            // the phone is the machine in this pair that runs out of room, and it used to start every chain
+            // on the shape that fills it. A person who wants the full files picks the full copy, which is
+            // still the first line the page offers.
+            scene.model.addChain("Big", "127.0.0.1", "5678", scene.host.port, Protocol.PULL_PROFILE_RAW)
+            scene.model.addChain("Quiet", "127.0.0.1", "6789", scene.host.port)
 
             val chains = scene.model.chains.value
-            val small = chains.first { it.name == "Small" }
+            val big = chains.first { it.name == "Big" }
             assertEquals("the chain made with a shape is not keeping it",
-                Protocol.PULL_PROFILE_96K, small.quality)
-            assertEquals("the chain made without one is not the full copy",
-                Protocol.PULL_PROFILE_RAW, chains.first { it.name == "Big" }.quality)
-            assertTrue("the card does not say the shape this chain keeps: " + scene.model.cardRows(small),
-                scene.model.cardRows(small).contains("96k copies + Mirror"))
-            assertTrue("the full-copy chain's card does not say the full copy: " +
-                scene.model.cardRows(chains.first { it.name == "Big" }),
-                scene.model.cardRows(chains.first { it.name == "Big" }).contains("Full copy + Mirror"))
+                Protocol.PULL_PROFILE_RAW, big.quality)
+            val quiet = chains.first { it.name == "Quiet" }
+            assertEquals("the chain made without one is not the smallest copy the wire names",
+                Protocol.PULL_PROFILE_96K, quiet.quality)
+            assertTrue("the full-copy chain's card does not say the full copy: " + scene.model.cardRows(big),
+                scene.model.cardRows(big).contains("Full copy + Mirror"))
+            assertTrue("the chain made without a shape does not say the copy it was made with: " +
+                scene.model.cardRows(quiet),
+                scene.model.cardRows(quiet).contains("96k copies + Mirror"))
 
 
         } finally {
@@ -787,7 +806,7 @@ class SyncViewModelTest {
             assertTrue("the search tab is not marked as the search tab",
                 scene.model.tabs.value.last().isSearch)
 
-            scene.model.addChain("Kitchen", "127.0.0.1", "5678", scene.host.port)
+            scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
             assertTrue("the second chain did not get its own tab: " + scene.model.tabs.value.map { it.label },
                 await { scene.model.tabs.value.map { it.label } ==
                     listOf("Kitchen", "YouTube search", "Front Room") })
@@ -806,7 +825,7 @@ class SyncViewModelTest {
         val scene = hosted("ytmsd-phone-tabs")
         try {
             val front = scene.connect("Front Room")
-            scene.model.addChain("Kitchen", "127.0.0.1", "5678", scene.host.port)
+            scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
             assertTrue("the second chain's first sync never finished: " + scene.model.status.value,
                 await { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > 0L })
             val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
@@ -884,7 +903,7 @@ class SyncViewModelTest {
         val scene = slowlyHosted("ytmsd-phone-live-rows", 700L, names)
         val seen = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
         try {
-            scene.model.addChain("Front Room", "127.0.0.1", "7301", scene.host.port)
+            scene.model.addRecordedChain("Front Room", "7301", scene.host.port)
             assertTrue("no card appeared: " + scene.model.status.value,
                 await(30_000) { scene.model.chains.value.isNotEmpty() })
             assertTrue("the first sync never finished: " + scene.model.status.value,
@@ -946,7 +965,7 @@ class SyncViewModelTest {
         val scene = hosted("ytmsd-phone-cancel")
         try {
             val front = scene.connect("Front Room")
-            scene.model.addChain("Kitchen", "127.0.0.1", "5678", scene.host.port)
+            scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
             assertTrue("Kitchen's first sync never finished: " + scene.model.status.value,
                 await(30_000) { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > 0L })
             val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
@@ -991,10 +1010,25 @@ class SyncViewModelTest {
 
             val after = scene.model.chains.value.first { it.key == front.key }
             assertEquals(Protocol.PULL_PROFILE_96K, after.quality)
-            assertEquals("a chain switched to 96k wrote down the shape it is not holding",
-                Protocol.PULL_PROFILE_96K, after.storedQuality)
-            assertTrue("the 96k chain kept the full copies its PC answered it with: " +
-                scene.model.filesOnPhone().map { it.name }, scene.model.filesOnPhone().isEmpty())
+            // A sync that stopped because its host cannot make the shape it asked for is not a sync that
+            // finished, so it does not write that shape down. The record goes on naming the shape the folder
+            // is really holding, which is what tells the next cycle - and the person reading the card - that
+            // this chain has work waiting for it. A record that wrote "96k copies" over a folder of full
+            // copies was a record that said the chain was fine, and the chain was not.
+            assertEquals("a chain whose host cannot make its shape wrote down a shape it is not holding",
+                Protocol.PULL_PROFILE_RAW, after.storedQuality)
+            assertEquals("a sync that stopped for the shape still marked the chain synced",
+                front.lastSynced, after.lastSynced)
+            val kept = scene.model.filesOnPhone().map { it.name }
+            assertTrue("the 96k chain kept the full copy its PC answered it with: " + kept,
+                kept.none { it == "one.mp3" })
+            // A sync that stopped for its shape brought nothing, so it removes nothing - the phone's own
+            // guard, the one that says a sync that failed to bring a file the host offers deletes nothing.
+            // The file this host stopped offering stays where the person can still play it until a sync that
+            // works comes along; the full copy the host did answer with is the one file that does not stay,
+            // because that is the shape this chain asked to stop holding.
+            assertTrue("a sync that stopped for its shape deleted a file it never replaced: " + kept,
+                kept.contains("two.mp3"))
         } finally {
             scene.close()
         }
@@ -1037,7 +1071,7 @@ class SyncViewModelTest {
         val scene = hosted("tab-recency")
         try {
             scene.connect("Front Room")
-            scene.model.addChain("Kitchen", "127.0.0.1", "9999", scene.host.port)
+            scene.model.addRecordedChain("Kitchen", "9999", scene.host.port)
             assertTrue("the second chain never appeared: " + scene.model.status.value.text,
                 await { scene.model.chains.value.size >= 2 })
             val front = scene.model.chains.value.first { it.name == "Front Room" }.key

@@ -59,24 +59,40 @@ object Lan {
      * Port order is not a detail: a host takes the first free port upward from [Protocol.SYNC_PORT_START],
      * so almost every host answers on 63350, and asking that port across the whole network first is what puts
      * a host on a screen in the first second rather than the last. [onReply] gets each answer as it arrives.
+     *
+     * [stopAfter] is what ends a search early. It is asked of the answers once the first port's sweep is
+     * over - the whole network asked on the one port almost every host takes - and when any answer passes,
+     * the ports after it are not probed at all. Without it a search spends its whole budget every time: 254
+     * addresses x 21 ports is 5,334 probes, and on a network where the PC answered the first ask, the 5,080
+     * probes left are a person watching "Scanning ..." for fourteen seconds to be told nothing they did not
+     * already know. A caller that wants every host on a network passes nothing and gets what it always got.
      */
     fun scanForHosts(targets: List<String>, ports: List<Int>, syncCode: String = "",
                      maxWorkers: Int = Protocol.SCAN_MAX_CONCURRENCY,
                      budgetMs: Long = Protocol.SCAN_BUDGET_MS,
-                     onReply: ((HostAnswer) -> Unit)? = null): List<HostAnswer> {
+                     onReply: ((HostAnswer) -> Unit)? = null,
+                     stopAfter: ((HostAnswer) -> Boolean)? = null): List<HostAnswer> {
         val bounded = targets.take(Protocol.SCAN_MAX_TARGETS)
         val pairs = ports.sorted().flatMap { port -> bounded.map { it to port } }
         val found = mutableListOf<HostAnswer>()
         if (pairs.isEmpty()) return found
         val pool = Executors.newFixedThreadPool(maxOf(1, minOf(maxWorkers, pairs.size)))
         val started = System.nanoTime()
+        // How many probes the first port's sweep is. The pairs are laid out port-major, so this many of them
+        // is the whole network asked once, on the port a host takes unless something else had already taken
+        // it - the one question worth asking before the other twenty are asked at all.
+        val firstSweep = minOf(bounded.size, pairs.size)
+        var stoppedEarly = false
         try {
             val futures = pairs.map { (target, port) ->
                 pool.submit(Callable { probeHost(target, port, syncCode) to (target to port) })
             }
-            futures.forEach { future ->
+            futures.forEachIndexed { index, future ->
+                // The answers after the sweep that ended the search are not waited for, and the probes still
+                // running are cancelled below rather than left to finish on a pool this scan is leaving.
+                if (stoppedEarly) return@forEachIndexed
                 val remaining = budgetMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                if (remaining <= 0) return@forEach
+                if (remaining <= 0) return@forEachIndexed
                 val (answer, pair) = try {
                     future.get(remaining, TimeUnit.MILLISECONDS)
                 } catch (_: Exception) {
@@ -87,6 +103,10 @@ object Lan {
                     found.add(record)
                     onReply?.invoke(record)
                 }
+                // The first port has been asked across the whole network, and one of the answers is the
+                // chain being looked for. The other twenty ports exist for a host whose 63350 was taken by
+                // something else, which is not the machine a person pressed Scan to find.
+                if (stopAfter != null && index + 1 == firstSweep && found.any(stopAfter)) stoppedEarly = true
             }
             futures.forEach { it.cancel(true) }
         } finally {

@@ -108,9 +108,21 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
      * the desktop's scan spends - and a phone cannot send a broadcast, so this is a list of addresses
      * rather than the network itself. A scan that finds nothing is the common answer on a network with a
      * firewall, a VPN, a guest network or an AP-isolation hotspot, and the words say what to check.
+     *
+     * The search ends the moment the network has answered with a chain, rather than when it has asked every
+     * address on every port it is allowed to ask: 254 addresses across the 21 ports a host can be on is 5,334
+     * probes, and a phone that spends all of them has been scanning for its whole fourteen-second budget after
+     * the second it found the PC. [Lan.scanForHosts] holds the rule, and what still gets asked is every address
+     * on the port a host takes by default - which is the sweep that finds a PC in the first place.
      */
     fun scan(targets: List<String>, ports: List<Int>, code: String): Pair<List<FoundChain>, String> {
-        val answers = Lan.scanForHosts(targets, ports, syncCode = code)
+        val answers = Lan.scanForHosts(targets, ports, syncCode = code, stopAfter = { answer ->
+            // A `HELLO` that names a chain is the answer this page is waiting for. One that answers with no
+            // chain is not: a PC hosting only private chains, or none at all, says so in the same frame, and a
+            // search that stopped at the first of those would never ask the second machine on the network -
+            // which is the one the person is looking for, on the port above, because something else had 63350.
+            FrameRead.array(answer.reply, "chains").isNotEmpty()
+        })
         val found = answers.flatMap { answer ->
             FrameRead.array(answer.reply, "chains").mapNotNull { entry ->
                 val chain = entry as? JsonObject ?: return@mapNotNull null
@@ -276,7 +288,14 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         val wire = client
             ?: return SyncOutcome(ok = false, pulled = 0, deleted = 0, kept = 0, words = "the phone has no chain open to ask")
         onProgress("Reading " + (chain.name.ifEmpty { chain.code }) + " - " + host.size + " file(s) on the host")
-        return ChainSync(folderFor(chain), chain.quality, chain.storedQuality).run(wire, host, onProgress, onLanded)
+        return ChainSync(
+            folderFor(chain), chain.quality, chain.storedQuality,
+            // A host that answered `AUTH` with no protocol version is a yt-msd from before that field
+            // existed, and therefore from before a phone could name a shape on a `PULL_FILE` at all: it
+            // answers every such ask with the file as it lies in its hosted folder. The sync is told so it
+            // can say so before the first byte of a person's library is pulled for the bin.
+            hostSpeaksShapes = openedVersion != null,
+        ).run(wire, host, onProgress, onLanded)
     }
 
     /**

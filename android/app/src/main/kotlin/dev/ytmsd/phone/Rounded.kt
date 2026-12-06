@@ -101,6 +101,59 @@ object Rounded {
      */
     const val GAP_DP = 6f
 
+    /**
+     * The space beside a press's caption, in dp.
+     *
+     * [round] used to keep whatever the framework's `Widget.Material.Button` puts beside a caption, and the
+     * person read the sync page's presses - Force Sync, Pause Sync, Bind Wi-Fi, Add Chain, Cancel Sync - as
+     * letters with almost nothing on either side of them. It is now named here: 20 dp, which is the width of
+     * a thumb's edge, and which keeps a card's three presses on one screen (measured at 16 sp: Force Sync,
+     * Pause Sync and Bind Wi-Fi with 20 dp beside each and [GAP_DP] between them come to about 400 dp,
+     * inside a Pixel 6a's 411 dp, so the row still reads as one row and does not have to be scrolled to be
+     * read - which is the row this was asked for).
+     *
+     * A press that is a glyph and no word takes its own [android.view.View.setPadding] off - the gear, the
+     * magnifying glass - and a glyph has no letters to crowd, so nothing here is asked of it.
+     */
+    const val CAPTION_SIDE_PAD_DP = 20f
+
+    /**
+     * The presses on the Sync page, as a fraction of the presses everywhere else.
+     *
+     * A chain's card carries three presses in one row that has to be read at a glance - Force Sync, Pause
+     * Sync, Bind Wi-Fi - and the page above them carries two more, Cancel Sync and Add Chain. The person who
+     * uses the phone asked for that page's presses to be a quarter smaller, so a card's row is one row read
+     * without hunting across it and the screen holds more than two chains.
+     *
+     * It is one number, and everything a small press is drawn from is that number times the app's own: the
+     * caption [SYNC_TEXT_SP], the height [SYNC_PRESS_HEIGHT_DP], the space above and below the words
+     * [SYNC_CAPTION_PAD_DP], and the space beside them [SYNC_CAPTION_SIDE_PAD_DP]. Nothing else in the app
+     * takes it - the player's bar, the tabs, the Settings page's Save and the Add Chain page's Scan and
+     * Connect are still drawn at the size they have always been drawn.
+     */
+    const val SYNC_PRESS_SCALE = 0.75f
+
+    /** A Sync page press's caption, in sp: [TEXT_SP] at [SYNC_PRESS_SCALE]. */
+    const val SYNC_TEXT_SP = 12f
+
+    /** The height a Sync page press is drawn at, in dp: [PRESS_HEIGHT_DP] at [SYNC_PRESS_SCALE]. */
+    const val SYNC_PRESS_HEIGHT_DP = 27f
+
+    /** The space above and below a Sync page press's caption, in dp: [CAPTION_PAD_DP] at [SYNC_PRESS_SCALE]. */
+    const val SYNC_CAPTION_PAD_DP = 3.75f
+
+    /**
+     * The space beside a Sync page press's caption, in dp: [CAPTION_SIDE_PAD_DP] at [SYNC_PRESS_SCALE].
+     *
+     * The room beside the words goes down with everything else, and a card's row of three presses is the reason
+     * it can: at [SYNC_TEXT_SP] with 15 dp beside each caption and two [GAP_DP] between the presses, the row
+     * that used to run to the edge of the screen is a row a phone reads without scrolling it.
+     */
+    const val SYNC_CAPTION_SIDE_PAD_DP = 15f
+
+    /** The caption size every press with a word is drawn at, in sp - the pages' own size, named here. */
+    const val TEXT_SP = 16f
+
     /** A border, in dp, the box a focused press wears. */
     private const val BORDER_DP = 1f
 
@@ -209,12 +262,26 @@ object Rounded {
      * The press with a caption, in the app's shape: the box, the space its caption is drawn in, and the
      * height the box is drawn at.
      */
-    fun round(button: Button) {
+    fun round(button: Button) = at(button, PRESS_HEIGHT_DP, CAPTION_PAD_DP, CAPTION_SIDE_PAD_DP)
+
+    /**
+     * The press with a caption on the Sync page: the same box, the same corners and the same shape, drawn at
+     * [SYNC_PRESS_SCALE] - the height, the space in it, and the space beside the words all a quarter smaller.
+     *
+     * The caption's own size is the page's to set, and the page sets it to [SYNC_TEXT_SP]; a box drawn this
+     * small around a caption left at [TEXT_SP] would be a box with the words hanging off its sides, which is
+     * the one way this pair of functions can be used wrongly.
+     */
+    fun roundSync(button: Button) = at(button, SYNC_PRESS_HEIGHT_DP, SYNC_CAPTION_PAD_DP, SYNC_CAPTION_SIDE_PAD_DP)
+
+    /** The one box-drawing both of the above are: the press, its height, and its padding, all in dp. */
+    private fun at(button: Button, heightDp: Float, edgeDp: Float, sideDp: Float) {
         button.background = boxes(button.context)
-        button.minHeight = px(button.context, PRESS_HEIGHT_DP)
+        button.minHeight = px(button.context, heightDp)
         button.includeFontPadding = false
-        val edge = px(button.context, CAPTION_PAD_DP)
-        button.setPadding(button.paddingLeft, edge, button.paddingRight, edge)
+        val edge = px(button.context, edgeDp)
+        val side = px(button.context, sideDp)
+        button.setPadding(side, edge, side, edge)
     }
 
     /**

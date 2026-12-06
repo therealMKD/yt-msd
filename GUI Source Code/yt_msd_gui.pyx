@@ -2533,7 +2533,8 @@ class MainApp(BootstrapMixin,
         # Timers first: the 16 ms player tick is the likeliest thing to still
         # reach the window after this point.
         for timer_name in ('player_timer', 'wifi_monitor_timer', 'drive_monitor_timer',
-                           'local_rescan_timer', 'sync_timer', 'tray_click_timer'):
+                           'local_rescan_timer', 'sync_timer', 'tray_click_timer',
+                           'phone_copy_sweep_timer'):
             timer = getattr(self, timer_name, None)
             if timer is not None:
                 try:
@@ -2570,6 +2571,18 @@ class MainApp(BootstrapMixin,
                     service.stop()
                 except Exception:
                     pass
+
+        # The small copies this machine's host made for phones, once nothing is serving them. They are
+        # derived audio - every file is a conversion of a file that is in a hosted folder, and making
+        # one again is a ffmpeg run and not a loss - and a folder of them reaches a gigabyte inside a
+        # month of phone syncing. So it goes here, on this thread, and not on a worker: the interpreter
+        # exits a moment after this function returns and takes its daemon threads with it, so a clear
+        # left to a thread is a clear that leaves its files where they are. `bootstrap.py` holds the
+        # rule, the same clear run on the way in, and the sweep that runs while this window is open.
+        try:
+            self._clear_phone_copies_for_exit()
+        except Exception:
+            pass
 
         # The folder watchers are stopped off the UI thread. Each observer is
         # bounded - remove_chain() joins it with a 0.3 s timeout - but a chain

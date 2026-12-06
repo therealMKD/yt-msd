@@ -150,8 +150,11 @@ class SyncPageTest {
         val shape = shapeControl(activity.syncPage, "Copy size for Front Room")
         assertTrue("the card's shape control does not offer the shapes a chain's files are kept in: " +
             shapeChoices(shape), shapeChoices(shape).containsAll(listOf("Full copy", "128k copies", "96k copies")))
+        // A chain made without touching the shape starts on the smallest copy the wire names, so a card whose
+        // person never chose is a card that asked for 96k. The order the control offers is still the wire's,
+        // with the full copy first as a line to choose.
         assertEquals("the card's shape control does not say the shape its chain is keeping",
-            "Full copy", shapeChosen(shape))
+            "96k copies", shapeChosen(shape))
 
         // The Settings press is on the player's header, where a person who is not looking at a chain list
         // can reach it. It is the desktop's gear - a drawn cog with the word in its `contentDescription`,
@@ -186,9 +189,26 @@ class SyncPageTest {
         assertTrue("the Add Chain shape control does not offer the shapes: " + shapeChoices(shape),
             shapeChoices(shape).containsAll(listOf("Full copy", "128k copies", "96k copies")))
         assertEquals("the Add Chain shape control does not say the shape the page is standing on",
-            "Full copy", shapeChosen(shape))
+            "96k copies", shapeChosen(shape))
         box(activity.addChainPage, "Sync code")
         box(activity.addChainPage, "Host IP")
+        // The page's order is the order a chain is made in: its name, its code and the Scan beside it, the
+        // copy size it will keep, the address, and the press that makes it - and only then the list of machines
+        // a scan answered, which fills those boxes in rather than standing between them. The address used to be
+        // the page's next-to-last member, under a list of machines, and the press below it.
+        val page = activity.addChainPage
+        assertTrue("the Host IP box is not a member of the page it is on",
+            page.indexOfChild(activity.hostIpBox) >= 0)
+        assertTrue("the Host IP box is not above the list a scan answers: " +
+                page.tree().map { it.javaClass.simpleName },
+            page.indexOfChild(activity.hostIpBox) < page.indexOfChild(activity.foundList))
+        val connectIndex = (0 until page.childCount).firstOrNull { index ->
+            (page.getChildAt(index) as? Button)?.text?.toString() == "Connect"
+        } ?: -1
+        assertTrue("the Connect press is not under the address box it reads: " +
+                page.tree().map { it.javaClass.simpleName }, connectIndex > page.indexOfChild(activity.hostIpBox))
+        assertTrue("the list a scan answers is not the page's last member",
+            page.indexOfChild(activity.foundList) == page.childCount - 1)
         assertTrue(activity.addChainPage.tree().filterIsInstance<EditText>()
             .none { it.hint.toString().equals("Port", ignoreCase = true) })
         // The page says which shape the chain is being made with, and the shape control is the press that
@@ -258,29 +278,31 @@ class SyncPageTest {
     fun `the shape pressed on a card is that chain's shape, and the chain not pressed keeps its own`() {
         val activity = opened()
         settle()
-        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        // The newest chain is made on the shape a chain starts with now - the smallest copy the wire names -
+        // and the one under it is put on the full copy by hand, so the two cards are two shapes and one press
+        // moves one of them. Two chains are two PCs' folders, and the phone is free to keep one of them at
+        // 128k and the other at the full copy - which is the whole reason the shapes are not in Settings.
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234", Protocol.PULL_PROFILE_RAW)
         activity.addChainForTest("Kitchen", "192.168.1.30", "4321")
         activity.syncButton.performClick()
         settle()
 
         // The newest chain's card is the first card, so the first shape control on the page is that card's.
-        // Two chains are two PCs' folders, and the phone is free to keep one of them at 96k and the other
-        // at the full copy - which is the whole reason the shapes are not in Settings.
         pressShape(shapeControl(activity.syncPage, "Copy size for " + activity.model.chains.value.first().name),
-            "96k copies")
+            "128k copies")
         settle()
         val chains = activity.model.chains.value
         assertEquals("the card that was pressed did not take the shape it was pressed to",
-            Protocol.PULL_PROFILE_96K, chains.first().quality)
+            Protocol.PULL_PROFILE_128K, chains.first().quality)
         assertEquals("the chain that was not pressed moved off the shape it was keeping",
             Protocol.PULL_PROFILE_RAW, chains.last().quality)
         assertTrue("the card does not say the shape it is on: " +
             shapeChosen(shapeControl(activity.syncPage, "Copy size for " + chains.first().name)),
-            shapeChosen(shapeControl(activity.syncPage, "Copy size for " + chains.first().name)) == "96k copies")
+            shapeChosen(shapeControl(activity.syncPage, "Copy size for " + chains.first().name)) == "128k copies")
         assertTrue("the card does not say the shape it is on: " +
             activity.syncPage.tree().filterIsInstance<TextView>().map { it.text.toString() },
             activity.syncPage.tree().filterIsInstance<TextView>()
-                .any { it.text.toString().contains("96k copies + Mirror") })
+                .any { it.text.toString().contains("128k copies + Mirror") })
     }
 
 
