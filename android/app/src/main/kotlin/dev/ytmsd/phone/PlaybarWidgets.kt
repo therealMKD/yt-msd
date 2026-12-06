@@ -85,6 +85,14 @@ class GlyphButton(
             invalidate()
         }
 
+    /**
+     * The size the glyph is drawn at, in pixels: the ink this widget was built with, at the [fraction] it is
+     * asked to draw it. The field the button paints fills its box, so the room a control leaves between its
+     * glyph and the edge of that field - how tightly the field sits on the glyph, which is what a person reads
+     * as the size of the button - is only knowable from here.
+     */
+    fun inkPx(): Float = glyphSizePx * fraction
+
     private var pressed = false
 
     init {
@@ -116,7 +124,7 @@ class GlyphButton(
             paint.color = DesktopPalette.HOVER
             canvas.drawRoundRect(box, corner, corner, paint)
         }
-        val size = glyphSizePx * fraction
+        val size = inkPx()
         val left = (width - size) / 2f
         val top = (height - bottomPaddingPx - size) / 2f
         canvas.save()

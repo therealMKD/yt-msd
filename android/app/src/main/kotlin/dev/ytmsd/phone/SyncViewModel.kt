@@ -738,8 +738,20 @@ class SyncViewModel : ViewModel() {
      * the cover of the track it is playing and forgets it; a phone with the keeping off and no signal shows
      * nothing. A phone with the keeping on shows the cover it fetched for that track years ago, in a room
      * with no signal, and pays nothing for it.
+     *
+     * The bar is emptied first, here, on the window's own thread. The picture of the recording a person has
+     * moved off is a wrong picture on the recording they have moved to, and it stays on the bar for exactly as
+     * long as the new recording's cover takes to be found - a read of the phone's own files when the cover was
+     * kept, a walk up three services when it was not. A moment of the note is honest. A moment of somebody
+     * else's album is a lie about what is playing.
      */
-    fun requestCover(track: File) = coverAsk(track, publish = true)
+    fun requestCover(track: File) {
+        // The number of this recording is taken, the bar is cleared, and only then is the ask queued - so
+        // there is no instant in which the bar still wears the recording that just stopped.
+        val token = coverToken.incrementAndGet()
+        _cover.value = null
+        coverAsk(track, publish = true, token = token)
+    }
 
     /**
      * The next recording's cover, asked now and kept, and never painted.
@@ -753,13 +765,19 @@ class SyncViewModel : ViewModel() {
      * recording it was fetched for is still a recording this phone may well play - and an answer that only
      * the bar's standing could make use of would be an answer thrown away for nothing.
      */
-    fun prefetchCover(track: File) = coverAsk(track, publish = false)
+    fun prefetchCover(track: File) = coverAsk(track, publish = false, token = coverToken.get())
 
-    /** The ask both of the two above are: [publish] says whether the bar is told what came back. */
-    private fun coverAsk(track: File, publish: Boolean) {
+    /**
+     * The ask both of the two above are: [publish] says whether the bar is told what came back, and [token] is
+     * the number of the recording the ask was made for.
+     *
+     * The number is taken by the caller and not here, because the ask that wants the bar is the one that moves
+     * the bar's number forward - and an ask that only warms the cache is not allowed to move the bar's number
+     * out from under the recording the bar is standing on.
+     */
+    private fun coverAsk(track: File, publish: Boolean, token: Long) {
         val appContext = appContext ?: return
         val keeping = _albumArtCache.value
-        val token = if (publish) coverToken.incrementAndGet() else coverToken.get()
         coverWork.execute {
             val cache = coverCache ?: CoverCache(File(appContext.filesDir, CoverCache.FOLDER_NAME)).also {
                 coverCache = it

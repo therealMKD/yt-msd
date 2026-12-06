@@ -29,6 +29,9 @@
 package dev.ytmsd.phone
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -46,8 +49,11 @@ import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.view.WindowManager
@@ -278,6 +284,25 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** Whether the play bar stands expanded on [nowPlayingSheet] (see [showNowPlaying]). */
     private var nowPlaying = false
 
+    /**
+     * The sheet's own travel, whichever way it is going: the one thing the next ask for the sheet cancels.
+     *
+     * The window asks the sheet to come or go and does not wait for it - a sheet that is halfway down the
+     * window when a person presses the bar's blank air is turned around from where it stands, and a window that
+     * stops has no travel left to run.
+     */
+    private var sheetTravel: ValueAnimator? = null
+
+    /**
+     * The last travel the window asked the sheet's layer to make: from where the layer stood, to where it is
+     * going, in pixels. For checks.
+     *
+     * A harness that runs with its animations switched off cannot catch the layer halfway down the window, and
+     * should not be made to look like it can. What it can ask is what travel the window asked for, which is the
+     * part of a slide that belongs to the app and not to the clock.
+     */
+    internal var lastSheetTravelForChecks: Pair<Float, Float>? = null
+
     private val ticker = Handler(Looper.getMainLooper())
     private val beatMs = 250L
     // The keyboard's state on the last insets pass. The search field's focus is taken away only when the
@@ -450,6 +475,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // The ticker goes with the window in every case: it writes this window's bar, and a window that is
         // going away - to be built again, or for good - has no bar left to write.
         ticker.removeCallbacksAndMessages(null)
+        // A window that is off the screen has no sheet left to slide. The travel is ended where it is, which
+        // puts the layer below the edge and the bar back in its row - the ask a stopped window would otherwise
+        // leave running behind it, and writing a bar nobody is looking at.
+        sheetTravel?.cancel()
         // Nothing is asked of the sound here, and this is the whole of the reason the sound now goes on when
         // the shade comes down, the phone is locked, or another app is opened. The window has stopped; the
         // playing has not, because the playing belongs to the process (see [PhonePlayback]) and the phone's
@@ -471,6 +500,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         volumeWatch?.close()
         volumeWatch = null
         ticker.removeCallbacksAndMessages(null)
+        sheetTravel?.cancel()
         // The window's answer to the playing's questions goes back too. A rebuild hands it to the window
         // being built a moment later; a leaving for good hands it to nothing, and the playing that goes with
         // it goes by way of [SyncViewModel.releasePlayer] on the line below.
@@ -654,12 +684,32 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      * off and leaves a person standing on the list they came from. It is opaque: a picture laid over a list
      * of files with nothing behind it is a picture with a list of files showing through it.
      */
-    private fun buildNowPlayingSheet(): FrameLayout = FrameLayout(this).apply {
+    private fun buildNowPlayingSheet(): FrameLayout = NowPlayingSheet(this).apply {
         setBackgroundColor(windowBackgroundColour())
         visibility = View.GONE
         layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
         )
+    }
+
+    /**
+     * The layer the expanded bar rides on, which takes no press while it is sliding away.
+     *
+     * A sheet that travels is a sheet whose controls stay under a thumb while it travels: the bar goes back to
+     * the row it lives in only once the sheet has left, because the sheet is that form of the bar and not a
+     * picture of it. A second thumb that lands in that moment is a thumb on a play button the person has just
+     * thrown away - so the layer answers the gesture itself, and no control of the sliding sheet gets it. The
+     * page under it is kept off the press too, which is the honest answer for a moment a fifth of a second long.
+     */
+    private class NowPlayingSheet(context: Context) : FrameLayout(context) {
+        /** Whether the layer is on its way out, and so takes the whole window's presses for itself. */
+        var slidingAway = false
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
+            slidingAway || super.onInterceptTouchEvent(event)
+
+        override fun onTouchEvent(event: MotionEvent): Boolean =
+            slidingAway || super.onTouchEvent(event)
     }
 
     /**
@@ -1607,6 +1657,13 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         if (nowPlaying) return
         nowPlaying = true
         val sheet = nowPlayingSheet ?: return
+        // A sheet that is on its way out is turned around where it stands: a person who calls it back before it
+        // has gone gets it back from where it is, and not from below the edge of the screen. A sheet that has
+        // gone is stood below that edge before it is shown at all, so the first frame it is in is a frame with
+        // nothing of it on the screen - and the travel below brings it up from there.
+        sheetTravel?.cancel()
+        (sheet as? NowPlayingSheet)?.slidingAway = false
+        if (sheet.visibility != View.VISIBLE) sheet.translationY = belowTheEdge(sheet)
         (playbar.parent as? ViewGroup)?.removeView(playbar)
         sheet.addView(
             playbar,
@@ -1624,13 +1681,42 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // the answer now.
         paintNowPlayingReadouts()
         putKeyboardAway()
+        travelSheet(sheet, 0f, null)
     }
 
-    /** Take the bar's big form off, and put the bar back at the bottom of the player page. */
+    /**
+     * Take the bar's big form off, and put the bar back at the bottom of the player page.
+     *
+     * The sheet travels down the window and the bar comes back only once it has left. The order is the whole of
+     * the animation: the sheet *is* the bar's big form, so what a person has thrown is what has to be seen
+     * going, and the bar that arrives in the row under it arrives where the eye already is. The asking is over
+     * the moment this is asked - the window is no longer on the sheet (see [isNowPlayingForChecks]) while the
+     * layer is still finishing - which is what lets a back press, another swipe and the sheet's own opening all
+     * be answered while a slide is running.
+     */
     private fun closeNowPlaying() {
         if (!nowPlaying) return
         nowPlaying = false
         val sheet = nowPlayingSheet ?: return
+        sheetTravel?.cancel()
+        (sheet as? NowPlayingSheet)?.slidingAway = true
+        val away = belowTheEdge(sheet)
+        if (sheet.translationY >= away) { putTheBarBack(sheet); return }
+        travelSheet(sheet, away) { putTheBarBack(sheet) }
+    }
+
+    /**
+     * Put the bar back at the bottom of the player page, and take the sheet off.
+     *
+     * Guarded, because the slide that ends here can be cut short: a person who throws the sheet down and
+     * presses the bar's blank air before it has gone has asked for the sheet back, and the ask that was going to
+     * put the bar back must now put nothing back.
+     */
+    private fun putTheBarBack(sheet: FrameLayout) {
+        if (nowPlaying || nowPlayingSheet !== sheet) return
+        sheetTravel = null
+        (sheet as? NowPlayingSheet)?.slidingAway = false
+        sheet.translationY = 0f
         sheet.visibility = View.GONE
         (playbar.parent as? ViewGroup)?.removeView(playbar)
         playerPage.addView(
@@ -1643,6 +1729,45 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // row's own rules (see [applyPlaybarVisibility]) are the rules that say whether it is on screen.
         playbar.expanded = false
         applyPlaybarVisibility()
+    }
+
+    /**
+     * How far below the edge of the window the sheet has to stand to be out of the way of everything: its own
+     * height, which is the height of the window it fills. A layer that has never been laid out is asked for a
+     * distance it does not have, and the window's own height is answered for it; a window that has been built
+     * but not measured has no distance to give, and the sheet is drawn standing where it belongs.
+     */
+    private fun belowTheEdge(sheet: View): Float =
+        if (sheet.height > 0) sheet.height.toFloat() else sheet.rootView.height.toFloat().coerceAtLeast(0f)
+
+    /**
+     * Move the sheet's layer between where it stands and [to] over [SHEET_TRAVEL_MS], and run [done] once it
+     * gets there. The caller has cancelled the travel this one replaces.
+     *
+     * The sheet is a layer of the window and not a window of its own, so travelling is its translation down the
+     * window: 0 with it standing where it belongs, and its own height with it below the edge of the screen. The
+     * two directions differ only in how they are interpolated, and they differ in that because it is what a
+     * person expects of them - a sheet that comes up is arriving, and is let down into its place; a sheet that
+     * has been thrown is already moving off, and is given speed on the way out. A [ValueAnimator] the window
+     * drives is how [Toggle] moves its switch, and this is the same kind of thing.
+     */
+    private fun travelSheet(sheet: View, to: Float, done: (() -> Unit)?) {
+        if (sheet.translationY == to) { done?.invoke(); return }
+        lastSheetTravelForChecks = sheet.translationY to to
+        val travel = ValueAnimator.ofFloat(sheet.translationY, to).apply {
+            duration = SHEET_TRAVEL_MS
+            interpolator = if (to == 0f) DecelerateInterpolator() else AccelerateInterpolator()
+            addUpdateListener { sheet.translationY = it.animatedValue as Float }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) { done?.invoke() }
+            })
+        }
+        // The travel is written down before it is started, because a phone with its animations switched off
+        // finishes an animator inside `start()` itself: the ask that puts the bar back then runs while the
+        // window still holds the travel before it, and a window that keeps a travel it has already finished is
+        // a window that cancels nothing the next time it is asked for the sheet.
+        sheetTravel = travel
+        travel.start()
     }
 
     /**
@@ -3040,6 +3165,16 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
         /** The colour a sheet is given on the day the theme answers its background with something unreadable. */
         private const val SHEET_FALLBACK: Int = 0xFF121212.toInt()
+
+        /**
+         * How long the now-playing sheet takes to travel across the window, whichever way it is going.
+         *
+         * A fifth of a second: long enough for a thumb to follow where the sheet went, and short enough that the
+         * list under it is there again before a person has decided to look for it. One length for both ways, so
+         * a sheet that came up in that time leaves in it too. It is the window's own length for the checks to
+         * ask the clock for, so a check waits for the travel the app really asked for and not for a guess.
+         */
+        internal const val SHEET_TRAVEL_MS = 240L
 
         private const val KEY_PAGE = "ytmsd.page"
         private const val KEY_PLAYING = "ytmsd.playing"

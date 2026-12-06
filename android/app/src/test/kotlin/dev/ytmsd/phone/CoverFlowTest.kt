@@ -392,6 +392,31 @@ class CoverFlowTest {
         assertEquals("Three", model.coverPublishesForChecks.last().title)
     }
 
+    @Test
+    fun `the bar is emptied the moment the phone moves to another recording`() {
+        // A cover that takes a moment to find must not spend that moment wearing the album of the recording
+        // that just stopped. The asking waits on however long the web takes; the clearing does not wait on it.
+        val inTheWebsHands = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        web.picture = { query ->
+            if (query.title == "Two") {
+                inTheWebsHands.countDown()
+                letThrough.await(10, TimeUnit.SECONDS)
+            }
+            PICTURE
+        }
+        model.requestCover(track("02 - Two.mp3", title = "Two"))
+        assertTrue("the first recording's ask is in the web's hands", inTheWebsHands.await(10, TimeUnit.SECONDS))
+        // The phone moves on. Whatever the first ask is doing, the bar is told it has no picture at once.
+        model.requestCover(track("03 - Three.mp3", title = "Three"))
+        assertNull("the bar was emptied as the phone moved, and not when an answer came", published())
+        letThrough.countDown()
+        awaits("the recording the phone moved to is painted when its own answer arrives", true) {
+            published()?.bytes?.isNotEmpty() == true
+        }
+        assertEquals("and the recording it moved away from never painted the bar", "Three", published()?.title)
+    }
+
     /** Wait for the view model's own thread to bring [of] to [expected]. */
 
     private fun <T> awaits(what: String, expected: T, of: () -> T): T {

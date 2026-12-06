@@ -45,6 +45,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.core.view.children
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -207,6 +208,7 @@ class NowPlayingTest {
         settleWindow()
         scene.window.closeNowPlayingForChecks()
         settleWindow()
+        letSheetTravel()
         assertSame("the same bar all the way", bar, scene.bar())
         assertEquals("still one bar in the window", 1, scene.bars().size)
         assertTrue("the bar is back on the player page", scene.window.playerPage.viewTree().contains(bar))
@@ -223,10 +225,66 @@ class NowPlayingTest {
         settleWindow()
         scene.window.pressBackForChecks()
         settleWindow()
+        letSheetTravel()
         assertFalse("the sheet is closed", scene.window.isNowPlayingForChecks())
         assertEquals(MainActivity.PAGE_PLAYER, scene.window.pageKeyForChecks())
         assertTrue("the bar is back on the player page", scene.window.playerPage.viewTree().contains(bar))
         assertEquals("still one bar in the window", 1, scene.bars().size)
+    }
+
+    @Test
+    fun `the sheet is asked down the window when it is put away, and up it when it is called back`() {
+        // A sheet that is put away travels: the window asks the layer to cross the window, and the bar it
+        // carries goes back to the player page only once it has got there - the ask is over at once, so the back
+        // press, another swipe and the way back in are all answered while the layer is still moving. This
+        // harness runs with its animations switched off, so the distance the window asked for is what a check can
+        // hold it to; a sheet that was never asked to travel at all is a sheet that vanishes, which is the thing
+        // the person complained of. The look of it is the phone's to judge.
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        val sheet = scene.window.nowPlayingSheet!!
+        sheet.laidAcrossTheWindow()
+        scene.window.closeNowPlayingForChecks()
+        settleWindow()
+        assertEquals(
+            "the sheet was asked down the whole height of the window it fills",
+            0f to sheet.height.toFloat(), scene.window.lastSheetTravelForChecks,
+        )
+        assertEquals("and it is away once that travel is done", View.GONE, sheet.visibility)
+        assertSame("and the bar it carries is back on the player page", scene.window.playerPage, bar.parent)
+        assertEquals("the layer stands at the bottom again, where a sheet comes back from",
+            0f, sheet.translationY, 0f,
+        )
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertEquals(
+            "and called back, it was asked up the same distance it was asked down",
+            sheet.height.toFloat() to 0f, scene.window.lastSheetTravelForChecks,
+        )
+        assertEquals("standing on the sheet again", View.VISIBLE, sheet.visibility)
+        assertSame("the same bar, in the sheet", sheet, bar.parent)
+        assertEquals("still one bar in the window", 1, scene.bars().size)
+    }
+
+    @Test
+    fun `a swipe down asks the sheet to travel down the window, and not to vanish off it`() {
+        // The way the sheet is really put away: a swipe. The ask the person makes is answered with a travel the
+        // length of the window, and not with a layer that is simply not there any more.
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        bar.laidAcrossScreen()
+        val sheet = scene.window.nowPlayingSheet!!
+        sheet.laidAcrossTheWindow()
+        swipeDownOnSheet(scene, bar.readoutHeader.centreIn(bar))
+        assertFalse("the swipe put the sheet away", scene.window.isNowPlayingForChecks())
+        assertEquals(
+            "and the sheet was asked down the window, which is what a person sees going",
+            0f to sheet.height.toFloat(), scene.window.lastSheetTravelForChecks,
+        )
     }
 
     // -- N5, N6: the page a rebuilt window opens on ---------------------------------------
@@ -430,6 +488,7 @@ class NowPlayingTest {
         // Closed the way the sheet's swipe down closes it: the bar is back on the player page.
         scene.window.closeNowPlayingForChecks()
         settleWindow()
+        letSheetTravel()
         assertFalse("the sheet is closed", scene.window.isNowPlayingForChecks())
         assertSame("the bar is back on the player page", scene.window.playerPage, bar.parent)
     }
@@ -587,10 +646,13 @@ class NowPlayingTest {
         val line = bar.extrasRow
         val dial = bar.volumeDial
         val density = bar.resources.displayMetrics.density
+        // The line reads left to right as the person asked for it: the volume leads - the number, and the dial
+        // that takes the rest of the width - and the queue's two modes follow it at the line's right end.
         assertTrue(
-            "the dial sits after the shuffle and stop boxes: ${line.names()}",
-            line.indexOfChild(bar.shuffleButton) < line.indexOfChild(bar.stopAfterButton) &&
-                line.indexOfChild(bar.stopAfterButton) < line.indexOfChild(dial),
+            "the volume leads the line and the two modes come after it: ${line.names()}",
+            line.indexOfChild(bar.volumePercent) < line.indexOfChild(dial) &&
+                line.indexOfChild(dial) < line.indexOfChild(bar.shuffleButton) &&
+                line.indexOfChild(bar.shuffleButton) < line.indexOfChild(bar.stopAfterButton),
         )
         // The two weighted spacers that used to flank the dial are gone, and this is the check that keeps them
         // gone. A weight is a share of the width left over, and on this row what was left over was already
@@ -611,9 +673,13 @@ class NowPlayingTest {
             "the groove is a finger's 8 dp - thinner than the row it was drawn in before",
             (Playbar.NOW_PLAYING_VOLUME_GROOVE_DP * density).toInt(), dial.grooveHeightPx,
         )
+        assertEquals(
+            "and the blob is the 17 dp it is drawn at - half the 34 dp it was, on a groove that did not move",
+            (Playbar.NOW_PLAYING_VOLUME_HANDLE_DP * density).toInt(), dial.handlePx,
+        )
         assertTrue(
-            "and the handle is smaller than the row, so the groove shows either side of it: $dial",
-            dial.handlePx < ink.height,
+            "and it is small enough for the groove to show either side of it: $dial",
+            dial.handlePx * 2 < ink.height,
         )
         // The two modes the person asked for are still there at the sizes the sheet draws them, unpushed by
         // the dial that now takes the rest of the line.
@@ -628,6 +694,54 @@ class NowPlayingTest {
     }
 
     @Test
+    fun `the sheet's two modes keep the touch floor, with half the field they used to carry and the glyphs they had`() {
+        // The person asked for the shuffle and the square to be smaller, and for the glyphs to stay the size they
+        // are. What was too big was the box each control is laid out in: the field a mode paints when it is in a
+        // state fills that box, so the 18 dp of nothing on each side of the shuffle's glyph and the 15 dp on each
+        // side of the square's are what read as the size of the button. Half of that field is left - and it is
+        // left down to the phone's 44 dp floor, because a mode a thumb misses is a mode made smaller for no
+        // reason. The ink is untouched by the whole business.
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        bar.laidAcrossScreen()
+        val density = bar.resources.displayMetrics.density
+        // The boxes these two controls were laid out in before the person asked for smaller ones of them.
+        val was = listOf(
+            Triple("the shuffle", bar.shuffleButton, 66f),
+            Triple("the square", bar.stopAfterButton, 60f),
+        )
+        for ((name, button, wasBoxDp) in was) {
+            val drawn = button.inkPx()
+            val room = (button.width - drawn) / 2f
+            val wasRoom = (wasBoxDp * density - drawn) / 2f
+            assertEquals(
+                "$name keeps the phone's 44 dp floor, so a thumb still lands on it",
+                (Playbar.MIN_TOUCH_DP * density).toInt(), button.width,
+            )
+            assertTrue(
+                "$name's field is its glyph with half the padding it used to carry: $room of $wasRoom",
+                room <= wasRoom * 0.5f + 1f,
+            )
+            assertTrue(
+                "and $name still wears a field around its glyph, and is not a bare glyph: $room",
+                room > 0f,
+            )
+        }
+        // The glyphs are drawn at the size they were: the sheet's modes take the bar's ink half again, and this
+        // is untouched by the boxes coming in - a tighter field, the same glyph inside it.
+        assertEquals(
+            "the shuffle's glyph is drawn at the sheet's own fraction of its ink",
+            Playbar.NOW_PLAYING_MODE_FRACTION, bar.shuffleButton.fraction, 0f,
+        )
+        assertEquals(
+            "and so is the square's",
+            Playbar.NOW_PLAYING_MODE_FRACTION, bar.stopAfterButton.fraction, 0f,
+        )
+    }
+
+    @Test
     fun `the bar on the player page hides the volume, and its dial is the popup's size`() {
         val scene = opened()
         val bar = scene.bar()
@@ -635,6 +749,7 @@ class NowPlayingTest {
         settleWindow()
         scene.window.closeNowPlayingForChecks()
         settleWindow()
+        letSheetTravel()
         val density = bar.resources.displayMetrics.density
         assertEquals("the volume line is away with the cover", View.GONE, bar.extrasRow.visibility)
         assertEquals(
@@ -663,6 +778,126 @@ class NowPlayingTest {
         settleWindow()
         assertFalse("a swipe down did not put the sheet away", scene.window.isNowPlayingForChecks())
         assertSame("and the bar is back on the player page", scene.window.playerPage, bar.parent)
+    }
+
+    /**
+     * A swipe down handed to the sheet, and not to the bar - the way a finger hands it.
+     *
+     * The bar measures a swipe, but the phone only goes on sending a gesture to views that took the press which
+     * started it, and a check that hands the gesture straight to the bar never asks that question - it reports
+     * a swipe that works in a place the person holding the phone never gets one. So the first thing this asks
+     * is whether the sheet's own views took the press, because a press nobody takes is a swipe the sheet is
+     * never told about, however far the finger goes afterwards.
+     *
+     * [fallDp] is how far the finger goes and [arcDp] how far off the line it started on it gets there by: a
+     * thumb that crosses a whole sheet in one go crosses it in a swing, and the far swipe and the short one are
+     * two different gestures even though they are both the sheet put away.
+     */
+    private fun swipeDownOnSheet(
+        scene: Scene,
+        where: Pair<Float, Float>,
+        fallDp: Float = 60f,
+        arcDp: Float = 0f,
+    ) {
+        val sheet = scene.window.nowPlayingSheet!!
+        val density = scene.bar().resources.displayMetrics.density
+        val fall = fallDp * density
+        val landed = where.first + arcDp * density to where.second + fall
+        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, where.first, where.second, 0)
+        val took = sheet.dispatchTouchEvent(down)
+        down.recycle()
+        assertTrue(
+            "the sheet's own views took the press that began the swipe, so the phone sends it the rest",
+            took,
+        )
+        val move = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, landed.first, landed.second, 0)
+        val moved = sheet.dispatchTouchEvent(move)
+        move.recycle()
+        assertTrue(
+            "the bar kept the swipe after handing out its own cancel - a swipe it put down here is never answered",
+            moved,
+        )
+        val up = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, landed.first, landed.second, 0)
+        sheet.dispatchTouchEvent(up)
+        up.recycle()
+        settleWindow()
+    }
+
+    @Test
+    fun `a swipe down on the sheet, from the picture, puts it away`() {
+        // The place a person actually swipes from, and the place that never worked. Nothing over the picture is
+        // a control - the pane, the note, and the square itself all refuse a press - so nothing took the press
+        // that begins a gesture, the phone sent the rest of the swipe to nobody, and the sheet sat there open.
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        bar.laidAcrossScreen()
+        assertTrue("the sheet is open before the swipe", scene.window.isNowPlayingForChecks())
+        val (x, y) = bar.coverPane.centreIn(bar)
+        assertTrue("and the picture is a pane a swipe can start in: $x, $y", y > 0f)
+        swipeDownOnSheet(scene, x to y)
+        assertFalse(
+            "a swipe down from the picture did not put the sheet away",
+            scene.window.isNowPlayingForChecks(),
+        )
+        assertSame("and the bar is back on the player page", scene.window.playerPage, bar.parent)
+    }
+
+    @Test
+    fun `a swipe down the whole sheet, from the picture, puts it away however far the thumb swung`() {
+        // The same press, taken the way an arm takes it. A person who means to put the sheet away from the
+        // picture falls the height of the picture, and a thumb that falls that far falls it in a swing: it is a
+        // good width off the line it started on long before it reaches the controls. Measured against the room a
+        // short swipe is forgiven, that swing was a drag along something and not a swipe, so the sheet stayed
+        // open under the person's arm and closed only for the short swipe made just above the controls, where
+        // there is no room to swing. The room a swipe is forgiven is its own fall.
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        bar.laidAcrossScreen()
+        assertTrue("the sheet is open before the swipe", scene.window.isNowPlayingForChecks())
+        val (x, y) = bar.coverPane.centreIn(bar)
+        swipeDownOnSheet(scene, x to y, fallDp = 160f, arcDp = 60f)
+        assertFalse(
+            "a long swipe down from the picture did not put the sheet away",
+            scene.window.isNowPlayingForChecks(),
+        )
+        assertSame("and the bar is back on the player page", scene.window.playerPage, bar.parent)
+    }
+
+    @Test
+    fun `a swipe down on the sheet, from the two readout lines, puts it away`() {
+        // The very top of the sheet, above the picture: two lines of words, and the air beside them.
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        bar.laidAcrossScreen()
+        assertTrue("the sheet is open before the swipe", scene.window.isNowPlayingForChecks())
+        swipeDownOnSheet(scene, bar.readoutHeader.centreIn(bar))
+        assertFalse(
+            "a swipe down from the readout lines did not put the sheet away",
+            scene.window.isNowPlayingForChecks(),
+        )
+    }
+
+    @Test
+    fun `a bar that is not the sheet takes no press in its own air`() {
+        // The other half of the rule, and the half that keeps the player page working. A bar riding under the
+        // list of files is opened by a press in its air and not by a swipe, and the drags under a thumb there -
+        // the strip's seek, the dial's volume - belong to the strip and the dial. So the bar only takes a press
+        // for itself once it is the sheet, and this asks the bar's own answer, because that answer is what
+        // decides whether the phone keeps sending a gesture to the views under the finger at all.
+        val scene = opened()
+        val bar = scene.bar()
+        bar.laidAcrossScreen()
+        val (x, y) = bar.readoutRow.centreIn(bar)
+        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0)
+        val took = bar.onTouchEvent(down)
+        down.recycle()
+        assertFalse("a press in the collapsed bar's air is not the bar's to take", took)
     }
 
     @Test
@@ -768,6 +1003,7 @@ class NowPlayingTest {
         )
         scene.window.closeNowPlayingForChecks()
         settleWindow()
+        letSheetTravel()
         assertEquals("and away again with the sheet", View.GONE, bar.readoutHeader.visibility)
     }
 
@@ -863,6 +1099,31 @@ class NowPlayingTest {
 /** Let the posted work run, which is the only way a Robolectric window is a window. */
 private fun settleWindow() {
     repeat(4) { shadowOf(Looper.getMainLooper()).runToEndOfTasks() }
+}
+
+/**
+ * Let the sheet's travel run out. The window puts the layer away, and the bar back in its row, only once the
+ * layer has reached the end of the window; so a check that wants the sheet gone asks the clock for the travel
+ * the window itself asked for ([MainActivity.SHEET_TRAVEL_MS]), and not for a guess at it - and is still right
+ * on the day the harness learns to run its animations, when that travel takes the length it asks for.
+ */
+private fun letSheetTravel() {
+    var left = (MainActivity.SHEET_TRAVEL_MS * 1.3f).toLong()
+    while (left > 0) {
+        shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS)
+        settleWindow()
+        left -= 60
+    }
+}
+
+/** The sheet measured and laid out across a phone screen: a layer with no height has nowhere to travel to. */
+private fun View.laidAcrossTheWindow() {
+    val metrics = resources.displayMetrics
+    measure(
+        View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.EXACTLY),
+    )
+    layout(0, 0, metrics.widthPixels, metrics.heightPixels)
 }
 
 /** The view model's worker is a real thread; the answers a check waits for arrive on it. */

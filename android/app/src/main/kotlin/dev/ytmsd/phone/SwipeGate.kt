@@ -15,9 +15,12 @@
 //  - [SwipeGate.RISE_NEEDED_DP]: a swipe is a decision, and 24 dp is a decision a thumb makes deliberately.
 //    The 8 dp measures the app uses elsewhere (the tap pair, a drag's threshold) are the sizes a press's jitter
 //    is measured against, and a rule that opened the big view at 8 dp would open it on every press.
-//  - [SwipeGate.SIDE_LIMIT_DP]: a swipe goes up. A drag along the progress strip goes sideways, and a seek
-//    that opened the big view would take the strip out from under the finger seeking on it. So a gesture that
-//    has wandered more than 32 dp off the line it started on is a drag, and it is not intercepted at all.
+//  - [SwipeGate.SIDE_LIMIT_DP]: a swipe goes up or down. A drag along the progress strip goes sideways, and a
+//    seek that opened the big view would take the strip out from under the finger seeking on it. So a gesture
+//    that has gone further off the line it started on than it has fallen is a drag, and it is not intercepted
+//    at all. The line is forgiven [SwipeGate.SIDE_LIMIT_DP] of wander for nothing, because a press lands
+//    crooked and a short swipe is all slop; past that the forgiveness is the fall itself, because a thumb that
+//    crosses a window travels in an arc and not on a ruler.
 //  - [SwipeGate.SLOP_DP]: a press lands and does not travel. A gesture that moved less than the phone's own
 //    touch-slop on both axes is a press, and the answer is that nothing was swiped.
 package dev.ytmsd.phone
@@ -76,7 +79,7 @@ class SwipeGate(val riseNeededPx: Int, val sideLimitPx: Int, val slopPx: Int) {
         if (!holding) return false
         if (isTap(x, y)) return false
         if (straight(downY - y) < riseNeededPx) return false
-        if (straight(x - downX) > sideLimitPx) return false
+        if (wanderedOff(x, y)) return false
         return wanted == null || wanted == wayOf(y)
     }
 
@@ -92,13 +95,31 @@ class SwipeGate(val riseNeededPx: Int, val sideLimitPx: Int, val slopPx: Int) {
         holding = false
         if (isTap(x, y)) return Swipe.NONE
         if (straight(downY - y) < riseNeededPx) return Swipe.NONE
-        if (straight(x - downX) > sideLimitPx) return Swipe.NONE
+        if (wanderedOff(x, y)) return Swipe.NONE
         return if (downY - y > 0f) Swipe.UP else Swipe.DOWN
     }
 
     /** A press's jitter, on both axes at once. */
     fun isTap(x: Float, y: Float): Boolean =
         straight(downY - y) <= slopPx && straight(x - downX) <= slopPx
+
+    /**
+     * Whether the finger has gone too far off the line it started on for this to be a swipe.
+     *
+     * [sideLimitPx] is the room a gesture is forgiven for nothing: a press lands crooked, a thumb arrives at an
+     * angle, and a short swipe is mostly slop. Past that forgiveness the room is the fall itself - a swipe goes
+     * the way a swipe goes, and only a gesture that has gone further sideways than it has gone down is a drag
+     * along something.
+     *
+     * A fixed allowance and no more is what a long swipe died of. A person who put the sheet away from the
+     * picture fell a window's height, and a thumb that falls a window's height falls it in an arc, so it was
+     * always further off its line than a short swipe is allowed to be: the far swipe was a drag to the rule,
+     * and the sheet stayed open under an arm. A short swipe - the one made in the air just above the controls,
+     * where there is no room to fall far - was inside the allowance, which is why the sheet closed from there
+     * and nowhere above it.
+     */
+    private fun wanderedOff(x: Float, y: Float): Boolean =
+        straight(x - downX) > maxOf(sideLimitPx.toFloat(), straight(downY - y))
 
     private fun straight(value: Float): Float = if (value < 0f) -value else value
 
@@ -107,7 +128,11 @@ class SwipeGate(val riseNeededPx: Int, val sideLimitPx: Int, val slopPx: Int) {
         /** How far up a swipe has to go. A decision, and not a press's jitter. */
         const val RISE_NEEDED_DP = 24
 
-        /** How far off the line it started on a swipe may wander. Past this it is a drag. */
+        /**
+         * The room a gesture is forgiven for wandering off the line it started on, whatever it does: a press
+         * lands crooked and a short swipe is all slop. A longer swipe is forgiven its own fall on top of this,
+         * because a thumb crosses a window in an arc - see [wanderedOff].
+         */
         const val SIDE_LIMIT_DP = 32
 
         /** The travel that is a press landing and not a finger moving. */

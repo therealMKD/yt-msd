@@ -154,6 +154,13 @@ class Playbar(context: Context) : LinearLayout(context) {
     private val swipeGate = SwipeGate.forMetrics(resources.displayMetrics)
     private var swiping = false
 
+    /**
+     * Whether the bar is the one asking for a cancel right now, in [handTheGestureToOurselves]. The cancel a
+     * bar sends is answered by the bar itself when it holds the press - the phone hands a `ViewGroup` its own
+     * cancel back through `onTouchEvent` - and only a cancel from the phone is the person putting a swipe down.
+     */
+    private var handingTheGesture = false
+
     /** The percent written in the open popup, painted with the dial and the number on the bar. */
     private var volumePopupCaption: TextView? = null
 
@@ -630,9 +637,12 @@ class Playbar(context: Context) : LinearLayout(context) {
      *
      * The sheet's sizes are the phone's and not the desktop's. The transport is twice the bar's boxes and twice
      * its ink: the sheet is the control a person works at arm's length, in a car, with the phone on a mount, and
-     * 52 dp is a box for a thumb aimed at a button beside a list. The queue's two states are half again, because
-     * they are set once and pressed rarely, and a square as large as the play button reads as the loudest thing on
-     * the page. The numbers' line and the strip under it go 15 dp lower together: the air the enlarged row needs
+     * 52 dp is a box for a thumb aimed at a button beside a list. The queue's two states are drawn half again
+     * as large as the bar's, but their boxes stay at the phone's 44 dp touch floor: they are set once and
+     * pressed rarely, and the field a mode wears when it is in a state is what a person reads as the size of the
+     * button, so the wide field of nothing they used to be laid out in read as the loudest thing on the page.
+     * The numbers' line and the
+     * strip under it go 15 dp lower together: the air the enlarged row needs
      * beneath it before the strip's band begins, so a thumb reaching for the play button is not on the strip it
      * would seek with.
      */
@@ -723,30 +733,31 @@ class Playbar(context: Context) : LinearLayout(context) {
         }
         addView(progressRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(stripBoxDp)))
         if (big) {
-            // The queue's two states, the volume's number, and the volume's slider, on a line of their own, down
-            // the middle of the window. The popup is the bar's way of reaching a dial on a panel 411 dp wide; the
-            // sheet has the room, so it shows the desktop's own line - the modes, the number, and the dial beside
-            // them, the slider taking the whole width that is left.
+            // The volume - the number, and the dial beside it - and then the queue's two modes, at the right
+            // end of the line. The order is the one the person asked for: the control a thumb actually drags is
+            // the one that leads the line, and the two modes that are set once and forgotten sit at the end of
+            // it, where they used to be the volume.
             ink(shuffleButton, NOW_PLAYING_MODE_FRACTION)
             ink(stopAfterButton, NOW_PLAYING_MODE_FRACTION)
             extrasRow.removeAllViews()
-            extrasRow.addView(shuffleButton, rowSlot(NOW_PLAYING_SHUFFLE_DP))
-            extrasRow.addView(stopAfterButton, rowSlot(NOW_PLAYING_STOP_DP, 12))
             volumePercent.textSize = 20f
             extrasRow.addView(volumePercent, LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, dp(NOW_PLAYING_VOLUME_DP),
-            ).apply { leftMargin = dp(16) })
-            // The dial takes every pixel of width the modes and the number leave it, and none of this row's own
+            ))
+            // The dial takes every pixel of width the number and the modes leave it, and none of this row's own
             // weight. It used to be flanked by two weighted spacers, and a weight is a share of what is left
             // over: after the shuffle, the square and the number there was little left, three shares of it, and
             // the dial came out some 60 dp wide. A slider 60 dp wide drawn with a 48 dp handle has 15 dp of
             // groove behind a disc - which is not a slider a person reads as a slider, and is what they were
-            // looking at. So the row is the modes' row, unchanged and un-pushed: what they do not take is the
-            // dial's, all of it, drawn on a handle and a groove small enough to leave a length of groove showing.
+            // looking at. So the row is the volume's row, unchanged and un-pushed: what the number and the modes
+            // do not take is the dial's, all of it, drawn on a handle and a groove small enough to leave a
+            // length of groove showing.
             volumeDial.grooveHeightPx = dp(NOW_PLAYING_VOLUME_GROOVE_DP)
             volumeDial.handlePx = dp(NOW_PLAYING_VOLUME_HANDLE_DP)
             extrasRow.addView(volumeDial, LinearLayout.LayoutParams(0, dp(NOW_PLAYING_VOLUME_DP), 1f)
-                .apply { leftMargin = dp(12); rightMargin = dp(2) })
+                .apply { leftMargin = dp(12); rightMargin = dp(16) })
+            extrasRow.addView(shuffleButton, rowSlot(NOW_PLAYING_SHUFFLE_DP, 16))
+            extrasRow.addView(stopAfterButton, rowSlot(NOW_PLAYING_STOP_DP, 12))
             extrasRow.visibility = View.VISIBLE
             volumeDial.invalidate()
         } else {
@@ -850,9 +861,9 @@ class Playbar(context: Context) : LinearLayout(context) {
      *
      * A bar takes a gesture away from its own buttons only once it knows the gesture is a swipe, because a bar
      * that intercepts early is a bar whose play button never presses. The rule is [SwipeGate]'s, and it is asked
-     * while the finger is still down: the first move that has fallen past the threshold, and stayed within the side
-     * limit, is the moment the bar takes the rest of the gesture, and the button under the finger gets the cancel
-     * a take hands it and does not press.
+     * while the finger is still down: the first move that has fallen past the threshold, and gone the way a
+     * swipe goes rather than the way a drag along something goes, is the moment the bar takes the rest of the
+     * gesture, and the button under the finger gets the cancel a take hands it and does not press.
      *
      * The take is asked in [dispatchTouchEvent] and not in [onInterceptTouchEvent], and that is the phone's rule
      * and not a preference: a parent's `onInterceptTouchEvent` is not asked about a gesture a child has already
@@ -899,18 +910,47 @@ class Playbar(context: Context) : LinearLayout(context) {
      * Tell the control under the finger that the gesture is the bar's now, the way a parent that intercepts
      * tells it - with a cancel. A swipe that began on the play button is a swipe and not a press on the play
      * button, and a swipe that began on a slider is a swipe and not a volume.
+     *
+     * The bar is asked to answer its own cancel. A `ViewGroup` that holds a press itself - which is what a bar
+     * that took a press out of its own air does - is handed back whatever it sends itself, through its own
+     * [onTouchEvent], and a bar that read that cancel as the phone putting the gesture down would clear the
+     * swipe it had only just measured and answer the person with nothing. So the cancel the bar asks for is
+     * announced in [handingTheGesture] while it travels.
      */
     private fun handTheGestureToOurselves(event: MotionEvent) {
         val cancel = MotionEvent.obtain(
             event.downTime, event.eventTime, MotionEvent.ACTION_CANCEL, event.x, event.y, event.metaState,
         )
-        super.dispatchTouchEvent(cancel)
+        handingTheGesture = true
+        try {
+            super.dispatchTouchEvent(cancel)
+        } finally {
+            handingTheGesture = false
+        }
         cancel.recycle()
     }
 
-    /** The gesture the bar took: one answer when the finger lets go, and the bar asks for the form it is not in. */
+    /**
+     * The sheet takes a press in its own air, because a press nobody takes is a gesture the phone sends to
+     * nobody - and a gesture the sheet never sees is a swipe it can never answer.
+     *
+     * The swipe is measured in [dispatchTouchEvent], which the bar is asked about whoever the gesture is
+     * heading to; but the phone only keeps handing a gesture to a window whose views took the press that
+     * started it. Every control on this bar is clickable and takes its own press, so a swipe that began on the
+     * play button was always measured and always worked - while a swipe that began on the picture, or on the
+     * two readout lines above it, belongs to no control at all, nothing consumed the press, and the finger's
+     * whole journey after it was delivered to nobody. The sheet closes from anywhere on it now.
+     *
+     * This is the sheet's air and no other's. A bar riding at the bottom of the player page takes nothing:
+     * there, a press in the air is the press that asks for the sheet, and the strip's drag and the dial's drag
+     * both live under a thumb. And a control that wants a press still has it, because the bar is offered the
+     * press only after every child under the finger has refused it.
+     */
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!swiping) return super.onTouchEvent(event)
+        if (!swiping) {
+            if (expanded && event.actionMasked == MotionEvent.ACTION_DOWN) return true
+            return super.onTouchEvent(event)
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_UP -> {
                 val way = swipeGate.onUp(event.x, event.y)
@@ -921,7 +961,7 @@ class Playbar(context: Context) : LinearLayout(context) {
                     Swipe.NONE -> {}
                 }
             }
-            MotionEvent.ACTION_CANCEL -> swiping = false
+            MotionEvent.ACTION_CANCEL -> if (!handingTheGesture) swiping = false
         }
         return true
     }
@@ -995,15 +1035,24 @@ class Playbar(context: Context) : LinearLayout(context) {
         const val ROW_OVERHANG_DP = 4
 
         /**
-         * The now-playing sheet's control boxes: the transport twice the bar's and the queue's two modes half
-         * again. The sheet is the bar's controls enlarged for the arm's length a phone on a mount is worked at,
-         * and each of these is a bar number doubled or half again. The volume's row is not among them: it is
-         * the touch floor and no higher (see [NOW_PLAYING_VOLUME_DP]).
+         * The now-playing sheet's control boxes: the transport twice the bar's, and the queue's two modes held
+         * at the phone's touch floor. The sheet is the bar's controls enlarged for the arm's length a phone on a
+         * mount is worked at, and the transport's boxes are doubled along with its ink. The modes' boxes are
+         * not: the field a mode wears when it is in a state fills its box, so a box grown around a glyph reads
+         * as a control grown past what it is - and these two are set once and pressed rarely.
          */
         const val NOW_PLAYING_PLAY_DP = 104
         const val NOW_PLAYING_PREV_DP = 90
-        const val NOW_PLAYING_SHUFFLE_DP = 66
-        const val NOW_PLAYING_STOP_DP = 60
+
+        /**
+         * The two modes' boxes: the phone's 44 dp touch floor, in the sheet as in the bar, with the sheet's
+         * larger glyph drawn inside it. They were laid out at 66 dp and 60 dp, which is 18 dp and 15 dp of
+         * nothing on each side of the 30 dp glyph the sheet draws them at - and that field of nothing is what
+         * read as the size of the button. At the floor the field is 7 dp on each side, which is about half of
+         * both of them and the smallest box a thumb lands on reliably. The glyphs are the sizes they were.
+         */
+        const val NOW_PLAYING_SHUFFLE_DP = MIN_TOUCH_DP
+        const val NOW_PLAYING_STOP_DP = MIN_TOUCH_DP
 
         /**
          * The height the volume's number and dial are laid out at in the sheet - the 44 dp touch floor, and not
@@ -1022,7 +1071,14 @@ class Playbar(context: Context) : LinearLayout(context) {
          * and a 28 dp handle on a 220 dp groove.
          */
         const val NOW_PLAYING_VOLUME_GROOVE_DP = 8
-        const val NOW_PLAYING_VOLUME_HANDLE_DP = 34
+
+        /**
+         * The blob on the sheet's volume bar: half the 34 dp it was, and nothing else about the bar changed. The
+         * groove is the same 8 dp and the row is the same touch floor, so the blob sits on a groove that now
+         * shows further either side of it - [BarSlider] insets the groove by half the handle, so a smaller blob
+         * is a longer groove for nothing.
+         */
+        const val NOW_PLAYING_VOLUME_HANDLE_DP = 17
         const val VOLUME_GROOVE_DP = 6
         const val VOLUME_HANDLE_DP = 28
 
