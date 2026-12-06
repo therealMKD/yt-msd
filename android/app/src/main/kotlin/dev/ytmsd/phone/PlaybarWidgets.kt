@@ -1,17 +1,21 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.phone).
 //
-// The two widgets the play bar is built from, each a reading of a desktop rule.
+// The widgets the play bar is built from, each a reading of a desktop rule - or, for the last of them, of a
+// phone's need.
 //
-//   [GlyphButton] - `QPushButton#playerBtn` / `#playerPlayBtn` / `#stopAfterBtn`: `background-color:
-//                   transparent`, no `border:` line at all, `border-radius: 6px` (8 on the play button),
-//                   `padding: 0`, the glyph in `fg`, and a field of the accent only when the control is in a
-//                   state (`[active="true"]`, `[stop_after_state="once"|"always"]`). An ordinary Android
-//                   `Button` cannot do this - its Material background is a painted field in every state -
-//                   which is the outline this bar does not have.
-//   [BarSlider]   - `QSlider`'s groove, sub-page and handle (`height: 4px`, `16px` round handle, the fill in
-//                   the accent) plus the click-to-seek `ClickableSlider` puts on the progress bar: a press
-//                   puts the value where the pointer landed, before any drag.
+//   [GlyphButton]     - `QPushButton#playerBtn` / `#playerPlayBtn` / `#stopAfterBtn`: `background-color:
+//                       transparent`, no `border:` line at all, `border-radius: 6px` (8 on the play button),
+//                       `padding: 0`, the glyph in `fg`, and a field of the accent only when the control is in a
+//                       state (`[active="true"]`, `[stop_after_state="once"|"always"]`). An ordinary Android
+//                       `Button` cannot do this - its Material background is a painted field in every state -
+//                       which is the outline this bar does not have.
+//   [BarSlider]       - `QSlider`'s groove, sub-page and handle (`height: 4px`, `16px` round handle, the fill in
+//                       the accent) plus the click-to-seek `ClickableSlider` puts on the progress bar: a press
+//                       puts the value where the pointer landed, before any drag.
+//   [SquareImageView] - the desktop's `QLabel#albumCover`, which is a square: `setPixmap` of a square cover into
+//                       a square label. The phone's sheet gives a picture whatever room the window has left, and
+//                       the room left is a tall one - so this widget is the one that keeps the picture square.
 package dev.ytmsd.phone
 
 import android.annotation.SuppressLint
@@ -21,6 +25,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
+import android.widget.ImageView
 
 /** A play-bar button: a glyph, no outline, a colour when it is in a state. */
 @SuppressLint("ViewConstructor")
@@ -224,3 +229,34 @@ class BarSlider(
         return true
     }
 }
+
+/**
+ * An `ImageView` that is a square: of the two edges it is offered it takes the shorter, and uses it for both.
+ *
+ * An album cover is a square, and the desktop draws it as one - `QLabel#albumCover` is a square label with a
+ * square pixmap in it. The phone's now-playing sheet cannot promise a square to a picture: the sheet gives the
+ * cover pane whatever height the window has left after the readouts, the controls and the strip have been paid,
+ * and on a phone standing up that is a tall rectangle - some 411 dp wide and some 700 dp tall.
+ *
+ * An ordinary `ImageView` filling that rectangle with `CENTER_CROP` scales the square up until it covers the
+ * tall box, and the box's own edges then take the left and right of the cover away: a person sees the middle
+ * third of the artwork blown up to the height of the window, which is what they called zooming. So the view
+ * keeps itself square, the pane puts it in the middle of the room it is given, and every pixel of the artwork
+ * is on the screen - the whole cover, at the largest square the window can pay for.
+ */
+class SquareImageView(context: Context) : ImageView(context) {
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val offered = minOf(
+            MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec),
+        )
+        if (offered <= 0) {
+            // Nothing was offered: nothing to square, and a view with no side draws nothing either way.
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+        val side = MeasureSpec.makeMeasureSpec(offered, MeasureSpec.EXACTLY)
+        super.onMeasure(side, side)
+    }
+}
+

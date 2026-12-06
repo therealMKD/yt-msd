@@ -18,6 +18,7 @@
 //   N5  a window rebuilt with the sheet saved opens on the sheet, with the bar in it;
 //   N6  a window rebuilt with nothing saved opens on the player page;
 //   N7  the bar paints the cover it is told to paint, and the square says what it is a cover of;
+//  N7b  the cover is the largest square the sheet can pay for, whole and not cropped;
 //   N8  a cover with no picture in it is the recording's two words on a placeholder, not a blank square;
 //   N9  the Settings page shows the switch and the words beside it, and both are what the view model
 //       publishes - the page never counts a folder while a person reads;
@@ -71,6 +72,10 @@ import org.robolectric.annotation.GraphicsMode
  * own checks in RotationTest.
  */
 private const val PHONE_WINDOW = "w411dp-h891dp-port"
+
+/** A phone laid sideways - the window that cannot pay for a line of the bar's, and the window a person sees
+ *  the now-playing sheet in too. */
+private const val LAND_WINDOW = "w891dp-h411dp-land"
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -251,6 +256,34 @@ class NowPlayingTest {
     }
 
     // -- N7, N8: the cover painted on the bar ---------------------------------------------
+
+    @Test
+    fun `the cover is the largest square the sheet can pay for, and not a crop of it`() {
+        // A cover is a square, and the sheet cannot promise one: the picture takes whatever height the window
+        // has left after the readouts, the controls and the strip, and standing up that is a tall rectangle.
+        // Scaled to fill that rectangle the square loses its sides and blows up to the height of the window -
+        // which is the "zoomed in to fit vertically" a person sees and calls a bad fit. So the cover view
+        // measures itself square out of whatever box the pane offers, and the pane is what the sheet fills.
+        val scene = opened()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        val pane = scene.bar().coverPane
+        val square = scene.coverSquare()
+        val exactly = View.MeasureSpec::makeMeasureSpec
+        // A phone standing up: 411 dp of width, and far more height than width.
+        pane.measure(exactly(1000, View.MeasureSpec.EXACTLY), exactly(1800, View.MeasureSpec.EXACTLY))
+        assertEquals("the cover keeps its own width", 1000, square.measuredWidth)
+        assertEquals("and takes no more height than its width", 1000, square.measuredHeight)
+        // The same sheet on a phone lying sideways: the width is not the short edge, so the height is.
+        pane.measure(exactly(1800, View.MeasureSpec.EXACTLY), exactly(600, View.MeasureSpec.EXACTLY))
+        assertEquals("a short sheet squares on its height", 600, square.measuredWidth)
+        assertEquals("and gives the rest of its width back", 600, square.measuredHeight)
+        assertEquals(
+            "the whole picture is drawn, so nothing is cut off to make the box",
+            ImageView.ScaleType.FIT_CENTER,
+            square.scaleType,
+        )
+    }
 
     @Test
     fun `the bar paints the cover the phone has for the track it is playing`() {
@@ -501,20 +534,23 @@ class NowPlayingTest {
     }
 
     @Test
-    fun `the sheet's rows are the cover, the controls, the modes and volume, the readout, and the strip`() {
+    fun `the sheet's rows are the readouts, the cover, the controls, the modes and volume, the readout, and the strip`() {
         val scene = opened()
         val bar = scene.bar()
         scene.window.showNowPlayingForChecks()
         settleWindow()
         // The order is the bar's own column: the sheet is the frame the bar is standing in, and the bar's rows
-        // are inside it. A check that asked the sheet about the bar's rows would read four -1s and call them
+        // are inside it. A check that asked the sheet about the bar's rows would read six -1s and call them
         // an order.
-        val at = listOf(bar.coverPane, bar.controlsAndReadout, bar.extrasRow, bar.readoutRow, bar.progressRow)
-            .map { bar.indexOfChild(it) }
-        assertTrue("the cover pane is above the controls: $at", at[0] < at[1])
-        assertTrue("the modes and volume come under the controls: $at", at[1] < at[2])
-        assertTrue("the duration numbers come under those: $at", at[2] < at[3])
-        assertTrue("and the strip comes last, under the numbers it is named by: $at", at[3] < at[4])
+        val at = listOf(
+            bar.readoutHeader, bar.coverPane, bar.controlsAndReadout, bar.extrasRow, bar.readoutRow,
+            bar.progressRow,
+        ).map { bar.indexOfChild(it) }
+        assertTrue("the two readout lines are the very top of the sheet: $at", at[0] < at[1])
+        assertTrue("the cover pane is under them and above the controls: $at", at[1] < at[2])
+        assertTrue("the modes and volume come under the controls: $at", at[2] < at[3])
+        assertTrue("the duration numbers come under those: $at", at[3] < at[4])
+        assertTrue("and the strip comes last, under the numbers it is named by: $at", at[4] < at[5])
     }
 
     @Test
@@ -543,7 +579,7 @@ class NowPlayingTest {
     }
 
     @Test
-    fun `the sheet's volume line is centred, and its dial is as big as the row it rides in`() {
+    fun `the sheet's volume dial takes the whole width the modes leave it, and is drawn smaller than its row`() {
         val scene = opened()
         val bar = scene.bar()
         scene.window.showNowPlayingForChecks()
@@ -556,25 +592,38 @@ class NowPlayingTest {
             line.indexOfChild(bar.shuffleButton) < line.indexOfChild(bar.stopAfterButton) &&
                 line.indexOfChild(bar.stopAfterButton) < line.indexOfChild(dial),
         )
-        val ends = listOf(line.getChildAt(0), line.getChildAt(line.childCount - 1))
-        assertTrue(
-            "the line is centred: a spacer takes the empty width on each side of it",
-            ends.all { it.javaClass == View::class.java &&
-                (it.layoutParams as android.widget.LinearLayout.LayoutParams).weight == 1f },
-        )
+        // The two weighted spacers that used to flank the dial are gone, and this is the check that keeps them
+        // gone. A weight is a share of the width left over, and on this row what was left over was already
+        // small: three shares of it went to the dial, which came out some 60 dp wide - and a slider 60 dp wide
+        // drawn with a 48 dp handle has 15 dp of groove showing behind a disc. That is the blob this replaces.
+        val weighted = line.children.count {
+            (it.layoutParams as android.widget.LinearLayout.LayoutParams).weight > 0f
+        }
+        assertEquals("the dial is the only weighted member of the line", 1, weighted)
         val ink = dial.layoutParams as android.widget.LinearLayout.LayoutParams
         assertEquals("the dial takes the width the line has left to it", 0, ink.width)
+        assertEquals("and takes all of it", 1f, ink.weight, 0f)
         assertEquals(
-            "and it is a row a thumb works on, not the desktop's 34 px line",
+            "the row it rides in is the touch floor, and no taller for the sake of a bigger handle",
             (Playbar.NOW_PLAYING_VOLUME_DP * density).toInt(), ink.height,
         )
         assertEquals(
-            "the groove is a finger's 10 dp, not the desktop's 4 px",
+            "the groove is a finger's 8 dp - thinner than the row it was drawn in before",
             (Playbar.NOW_PLAYING_VOLUME_GROOVE_DP * density).toInt(), dial.grooveHeightPx,
         )
         assertTrue(
-            "and so is the handle it carries - a disc a thumb can find",
-            dial.handlePx > (Playbar.VOLUME_HANDLE_DP * density).toInt(),
+            "and the handle is smaller than the row, so the groove shows either side of it: $dial",
+            dial.handlePx < ink.height,
+        )
+        // The two modes the person asked for are still there at the sizes the sheet draws them, unpushed by
+        // the dial that now takes the rest of the line.
+        assertEquals(
+            "the shuffle keeps its sheet box",
+            (Playbar.NOW_PLAYING_SHUFFLE_DP * density).toInt(), bar.shuffleButton.layoutParams.width,
+        )
+        assertEquals(
+            "and so does the square",
+            (Playbar.NOW_PLAYING_STOP_DP * density).toInt(), bar.stopAfterButton.layoutParams.width,
         )
     }
 
@@ -667,6 +716,121 @@ class NowPlayingTest {
         assertTrue("the drag along the strip sought the track: $seeked of 10000",
             seeked != null && seeked!! > 0 && seeked!! < 10_000L)
         assertFalse("and the bar did not answer it with a sheet", scene.window.isNowPlayingForChecks())
+    }
+
+    // -- The sheet's two readout lines: what is playing, and what comes after it. The words are the list's
+    // own - the same rule that writes the left end of every row - and the second of them has no answer to
+    // give while the shuffle is on, which is the thing the line says instead of a guess.
+
+    /**
+     * A chain with these files on the phone, its tab on the screen, and the session drawing out of it.
+     *
+     * The files are blank: nothing here wants a tag read, and the point of the blank file is the point of the
+     * check - the sheet names a recording by the rule the rows name it by, which for a file with no tags is
+     * its own `Artist - Title` name with the extension off.
+     */
+    private fun chainOnThePhone(scene: Scene, vararg names: String) {
+        scene.window.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settleWindow()
+        val chain = scene.model.chains.value.first { it.name == "Front Room" }
+        val folder = scene.model.folderFor(chain).also { it.mkdirs() }
+        names.forEach { File(folder, it).writeBytes(ByteArray(1_024)) }
+        scene.window.pressTabForTest("Front Room")
+        settleWindow()
+    }
+
+    /** The two readout lines, as the person on the sheet reads them. */
+    private fun readouts(bar: Playbar): Pair<String, String> =
+        bar.nowPlayingLine.text.toString() to bar.upNextLine.text.toString()
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the sheet names the recording it stands on and the track after it, at the very top`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3", "Tommy heavenly6 - Pray.mp3")
+        scene.window.pressRowForTest(0)
+        settleWindow()
+        val bar = scene.bar()
+        assertEquals("the two lines are away while the bar is the bar, and the list of files is naming itself",
+            View.GONE, bar.readoutHeader.visibility)
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        // The two lines are the top of the sheet's own column: above the picture, which takes whatever height
+        // the sheet has left, and above the controls, which is where the thumb is.
+        assertEquals("the readout block is the first thing in the sheet's column",
+            0, bar.indexOfChild(bar.readoutHeader))
+        assertEquals("and it is on the screen", View.VISIBLE, bar.readoutHeader.visibility)
+        assertSame("the two lines travel in that block", bar.readoutHeader, bar.nowPlayingLine.parent)
+        assertSame("both of them", bar.readoutHeader, bar.upNextLine.parent)
+        assertEquals(
+            "Now playing: Adele - Someone Like You" to "Up next: Tommy heavenly6 - Pray",
+            readouts(bar),
+        )
+        scene.window.closeNowPlayingForChecks()
+        settleWindow()
+        assertEquals("and away again with the sheet", View.GONE, bar.readoutHeader.visibility)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the up next line says the shuffle is on, because a shuffle has not picked its next track yet`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3", "Tommy heavenly6 - Pray.mp3")
+        scene.window.pressRowForTest(0)
+        settleWindow()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertEquals("Up next: Tommy heavenly6 - Pray", readouts(bar).second)
+        // The press of the sheet's own shuffle button. A shuffle's next is one of the tracks not played yet,
+        // chosen at the moment this one ends, so the sheet that named a track a second ago cannot name one now
+        // - and says the reason instead.
+        bar.shuffleButton.performClick()
+        settleWindow()
+        assertEquals("the sheet went on naming a track this shuffle had not picked",
+            PlaybackWords.upNextShuffle, readouts(bar).second)
+        assertEquals("and still named the track it is standing on",
+            "Now playing: Adele - Someone Like You", readouts(bar).first)
+        bar.shuffleButton.performClick()
+        settleWindow()
+        assertEquals("the line named the next track again the moment the shuffle was turned off",
+            "Up next: Tommy heavenly6 - Pray", readouts(bar).second)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the sheet says it is playing nothing while it is playing nothing`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3")
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertEquals(PlaybackWords.nowPlayingNothing, readouts(bar).first)
+        assertEquals("the one file the phone is holding is the one that would play",
+            "Up next: Adele - Someone Like You", readouts(bar).second)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = LAND_WINDOW)
+    fun `a window the phone has laid sideways keeps both readout lines on the sheet`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3", "Tommy heavenly6 - Pray.mp3")
+        scene.window.pressRowForTest(0)
+        settleWindow()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        // A window the phone has laid sideways takes the duration numbers' own line back off the bar - that is
+        // the sideways window's check in RotationTest - and these two stay. They are two lines at the size the
+        // player page already writes two lines at, and they name the recording and the one after it, which is
+        // what the sheet is stood up for.
+        assertEquals(View.VISIBLE, bar.readoutHeader.visibility)
+        assertSame("the two lines are the bar's own column, and not the row of controls",
+            bar, bar.readoutHeader.parent)
+        assertEquals(
+            "Now playing: Adele - Someone Like You" to "Up next: Tommy heavenly6 - Pray",
+            readouts(bar),
+        )
     }
 
     /** The centre of a control, in the coordinate space of the bar it is standing in. */

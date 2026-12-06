@@ -47,11 +47,25 @@ class CoverQuery(val artist: String, val title: String) {
     val isAskable: Boolean get() = title.isNotBlank()
 }
 
-/** Where album covers come from. A check names one that answers from a fixture it kept. */
+/**
+ * Where album covers come from. A check names one that answers from a fixture it kept.
+ *
+ * A source is asked one question and answers with a picture or with nothing. The two names beside it are for
+ * the phone's own log and for the person reading it over a cable: [name] says which service a line is about,
+ * and [outcomeForChecks] says why a service that gave no picture gave no picture - which is the difference
+ * between a recording nobody ever photographed and a service that has told this app to come back later.
+ */
 interface CoverSource {
+
+    /** What this service is called in the phone's own cover line. Empty is a source with no service behind
+     *  it, which is what a check's stub is. */
+    val name: String get() = ""
 
     /** The front cover of this recording, in image bytes, or null when there is no cover to be had. */
     fun coverFor(query: CoverQuery): ByteArray?
+
+    /** How the last ask ended. A source that has nothing to say about it is a source that found nothing. */
+    val outcomeForChecks: CoverOutcome get() = CoverOutcome.NONE
 }
 
 /** The MusicBrainz web service, in the two calls a cover needs. */
@@ -99,8 +113,20 @@ object MusicBrainz {
     fun bytesOf(query: CoverQuery, bytes: ByteArray?): ByteArray? =
         if (!query.isAskable || bytes == null || bytes.isEmpty()) null else bytes
 
-    /** The search service. MusicBrainz documents its search at `ws/1` and its lookups at `ws/2`. */
-    const val SEARCH_HOST = "https://musicbrainz.org/ws/1"
+    /**
+     * The search service.
+     *
+     * This used to be `ws/1`, and the v1 search service is gone: `musicbrainz.org/ws/1/recording/?query=`
+     * answers `410 Gone`, which is neither a redirect, nor a picture, nor "ask again later" - it is an answer
+     * a cover lookup has nothing to do with, so every cover ask died on its first hop and every bar drew its
+     * placeholder. The phone's own log said exactly that, on every track, forever: `no cover`.
+     *
+     * The search and the lookup are therefore both the v2 web service, which answers a
+     * `recording/?fmt=json&query=` search with the same `recordings` array the search parser already reads and
+     * answers `recording/<id>?fmt=json&inc=releases` with the releases of it. One host, one version, and the
+     * pacing the service states covers both asks the same way it always did.
+     */
+    const val SEARCH_HOST = "https://musicbrainz.org/ws/2"
 
     /** The lookup service, which is where a recording's releases are read. */
     const val LOOKUP_HOST = "https://musicbrainz.org/ws/2"
@@ -122,6 +148,15 @@ object MusicBrainz {
 
     /** The line this phone writes when a track names no recording it can ask a cover for. */
     fun noNameLine(trackName: String): String = "no cover for $trackName - the file names no recording to ask about"
+
+    /**
+     * The line this phone writes when it gave up asking for a cover because the person has moved on.
+     *
+     * It is written because the alternative is silence: a bar with no picture and a log with nothing in it is
+     * a person left wondering whether the phone looked at all. It looked, and the recording it looked for is
+     * no longer the recording anybody is hearing.
+     */
+    fun stoppedLine(trackName: String): String = "stopped asking for a cover of $trackName - the phone has moved on"
 
     /**
      * The search's own words: the names the file carries, quoted, on the fields that carry them.
@@ -277,12 +312,15 @@ class MusicBrainzCoverSource(
     private val pause: (millis: Long) -> Unit = { millis -> Thread.sleep(millis) },
 ) : CoverSource {
 
+    /** The word the phone's cover line calls this service by, when three of them were asked in order. */
+    override val name: String get() = "musicbrainz"
+
     /**
      * How the last ask ended. A check reads this; the bar reads the cover. It is here because "there is no
      * cover for this recording" and "the service is at its limit" both leave the bar with no picture, and
      * only one of them means the phone should stop asking.
      */
-    var outcomeForChecks: CoverOutcome = CoverOutcome.NONE
+    override var outcomeForChecks: CoverOutcome = CoverOutcome.NONE
         private set
 
     /** Whether the last ask was answered with "ask again later". */

@@ -265,6 +265,46 @@ class SyncViewModel : ViewModel() {
     private var coverCache: CoverCache? = null
 
     /**
+     * The services a cover is looked up with, built the first time one is wanted and kept from then on.
+     *
+     * Kept because the pacing each service is asked at is a rate, and a rate is measured between the asks of
+     * one caller: a chain built afresh for every track is a chain that has forgotten it asked Apple a moment
+     * ago, which is the one way a phone gets itself an answer of `429` instead of a picture.
+     */
+    private var coverSources: CoverSource? = null
+
+    /**
+     * The thread the web is asked on for a cover, and nothing else.
+     *
+     * It is deliberately not [work]. That thread is a chain's sync, a YouTube search running a CPython
+     * process, and a stream address being resolved - any one of which takes seconds, and not one of which has
+     * anything to do with the picture of the track a person has just pressed play on. A cover queued behind
+     * them is a cover that arrives after the chorus started, which is what this thread is here to stop.
+     */
+    private val coverWork = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "yt-msd-cover").apply {
+            isDaemon = true
+            // A thread that dies with nobody listening takes the whole app down with it, and no picture is
+            // worth a person's song. Whatever escapes the ask's own catching is written here and let go, so
+            // the cover thread is the one thing in this app that is allowed to be wrong.
+            setUncaughtExceptionHandler { _, broken ->
+                Log.e(MusicBrainz.TAG, "cover ask died and was survived: $broken")
+            }
+        }
+    }
+
+    /**
+     * The number of the recording the bar is standing on.
+     *
+     * Every ask that wants to paint the bar takes the number, and paints nothing unless the number is still
+     * the phone's when the answer comes back. A person who skips four tracks in four seconds has therefore
+     * asked for four covers and gets the last one of them: the three whose recordings are no longer playing
+     * are dropped as they reach the front of the queue - before they spend the four asks and the four seconds
+     * of an old recording's cover - and are not painted over the recording anybody is hearing.
+     */
+    private val coverToken = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /**
      * The cover source a check injects, so the whole cover chain - the search, the releases, the picture -
      * runs offline against an answer the check wrote down. Reaching the network to learn what a JSON shape
      * means is not a check. Set it before [requestCover].
@@ -682,56 +722,107 @@ class SyncViewModel : ViewModel() {
     internal fun albumArtWordsForChecks(): String = coverCache?.wordsForReadout() ?: "No covers cached."
 
     /**
-     * Put the cover of [track] on the bar, out of the cache when the cache has it and out of the web when
-     * the cache does not.
+     * Put the cover of [track] on the bar, out of the cache when the cache has it and out of the web when the
+     * cache does not - and put nothing on the bar for a recording the person has already moved past.
      *
-     * The call is the desktop's pattern, the tag reading's exactly: the window hands over a path and the
-     * worker does the asking, so the bar's paint never waits on a web server. The thread is [work]'s own,
-     * so a bar that starts three tracks in three seconds has three asks in a queue and not three at once.
-     * A cover that arrives after the person moved on is a cover for a bar that has moved on too - the bar
-     * paints what it is told and the track it is standing on is the track it paints.
+     * The call is the desktop's pattern, the tag reading's exactly: the window hands over a path and a thread
+     * that is not the window's does the asking, so the bar's paint never waits on a web server.
      *
-     * The keeping is the phone's answer, the asking is not. A phone with the keeping off and a signal
-     * shows the cover of the track it is playing and forgets it; a phone with the keeping off and no
-     * signal shows nothing. A phone with the keeping on shows the cover it fetched for that track years
-     * ago, in a room with no signal, and pays nothing for it.
+     * The asking runs on [coverWork] and not on [work], for the reason written there: a picture asked for the
+     * moment a track started should not be queued behind a chain's sync or a YouTube search, and did exactly
+     * that until a person said the covers lag behind. And the asking is dropped when it is no longer about
+     * the recording being heard ([coverToken]), because the ask that waits out its turn for a track nobody is
+     * listening to is the exact reason the cover of the track somebody *is* listening to is late.
+     *
+     * The keeping is the phone's answer, the asking is not. A phone with the keeping off and a signal shows
+     * the cover of the track it is playing and forgets it; a phone with the keeping off and no signal shows
+     * nothing. A phone with the keeping on shows the cover it fetched for that track years ago, in a room
+     * with no signal, and pays nothing for it.
      */
-    fun requestCover(track: File) {
+    fun requestCover(track: File) = coverAsk(track, publish = true)
+
+    /**
+     * The next recording's cover, asked now and kept, and never painted.
+     *
+     * The queue's next file is already known, so the ask that the bar is going to want in a minute can run
+     * while the current recording's picture is already on it. This is what makes a cover be there the moment
+     * a person presses Next instead of a moment after it: the ask has already happened, and the cache answers
+     * it off the phone's own files.
+     *
+     * It is never dropped for being old. The next recording having been skipped past is not news - the
+     * recording it was fetched for is still a recording this phone may well play - and an answer that only
+     * the bar's standing could make use of would be an answer thrown away for nothing.
+     */
+    fun prefetchCover(track: File) = coverAsk(track, publish = false)
+
+    /** The ask both of the two above are: [publish] says whether the bar is told what came back. */
+    private fun coverAsk(track: File, publish: Boolean) {
         val appContext = appContext ?: return
         val keeping = _albumArtCache.value
-        work.execute {
+        val token = if (publish) coverToken.incrementAndGet() else coverToken.get()
+        coverWork.execute {
             val cache = coverCache ?: CoverCache(File(appContext.filesDir, CoverCache.FOLDER_NAME)).also {
                 coverCache = it
             }
             val names = coverNamesOf(track)
             val artist = names.first
             val title = names.second
-            if (title.isBlank()) return@execute
+            if (title.isBlank()) {
+                // The file names no recording to ask a cover about. Said out loud, because a bar that draws
+                // its placeholder and writes nothing is a bar a person has to believe.
+                Log.i(MusicBrainz.TAG, MusicBrainz.noNameLine(track.name))
+                return@execute
+            }
             val known = cache.coverFor(artist, title, track.name)
             if (known != null) {
                 publishAlbumArtReadout()
-                publishCover(known)
+                // Out of the phone's own files, so the answer costs nothing and the bar is painted as the
+                // recording starts - unless the recording has been left behind on the way here, in which case
+                // the bar is standing on another recording's picture and must not be moved off it by this one.
+                if (publish && token == coverToken.get()) publishCover(known)
                 return@execute
             }
-            // The asking. It is one MusicBrainz search, the releases of the recording it answers with, the
-            // first release of them that has a cover, and that cover's front thumbnail - four asks of the
-            // web, all of them inside the timeouts MusicBrainz asks an app to keep to.
-            val source = coverSourceForChecks ?: MusicBrainzCoverSource(MusicBrainz.USER_AGENT)
+            if (publish && token != coverToken.get()) {
+                // The person has moved on, and this ask is for the recording they moved away from. It is
+                // dropped before the web is asked at all: the asks it would spend are the asks the recording
+                // this person is now hearing would have to wait behind, and that queue is the lag itself.
+                Log.i(MusicBrainz.TAG, MusicBrainz.stoppedLine(track.name))
+                return@execute
+            }
+            // The asking. Apple first, and it answers in one ask; Deezer next; MusicBrainz and the Cover Art
+            // Archive last, because that chain is four asks spaced a second apart (see [CoverSources]).
+            val source = coverSourceForChecks ?: coverSources
+                ?: CoverSources.phoneSources().also { coverSources = it }
             val query = CoverQuery(artist, title)
             val found = try {
                 source.coverFor(query)
-            } catch (exc: Exception) {
-                Log.w(MusicBrainz.TAG, "cover fetch of ${track.name} failed: ${exc.message}")
+            } catch (broken: Throwable) {
+                // Throwable and not Exception, because a service that cannot even build itself - a pattern this
+                // engine will not compile, a class it cannot load - says so with an Error rather than an
+                // Exception, and a missing picture is not a reason for the app a person is listening to to
+                // stop. The asking is the only place in the ask that touches the outside world's code at all.
+                Log.w(MusicBrainz.TAG, "cover fetch of ${track.name} failed: $broken")
                 null
             }
-            Log.i(MusicBrainz.TAG, MusicBrainz.logLine(query, found != null))
+            // The one line this ask writes, and it names how the ask ended and not only that it ended. "No
+            // cover" out of a recording nobody has ever put a picture on, "no cover" out of a service saying
+            // it is at its limit, and "no cover" out of a file that named nothing are three different news -
+            // and with three services asked in a row, the line names which of them had which reason, because
+            // that is the sentence that ends an argument about why one particular track has no picture.
+            val how = when (source) {
+                is ChainOfCoverSources -> " (${source.reportForChecks})"
+                else -> " (${source.outcomeForChecks.name.lowercase()})"
+            }
+            Log.i(MusicBrainz.TAG, MusicBrainz.logLine(query, found != null) + how)
             if (found == null) {
-                publishCover(Cover(artist = artist, title = title))
+                // The bar is told something even so, so that it says which recording it could not find a
+                // picture for instead of going on painting the one before it. A prefetch has no bar to tell.
+                if (publish && token == coverToken.get()) publishCover(Cover(artist = artist, title = title))
                 return@execute
             }
             val kept = if (keeping) cache.putCover(artist, title, found, track.name) else null
             if (kept != null) publishAlbumArtReadout()
-            publishCover(kept ?: Cover(found, artist, title))
+            if (publish && token == coverToken.get()) publishCover(kept ?: Cover(found, artist, title))
         }
     }
 
@@ -1490,6 +1581,9 @@ class SyncViewModel : ViewModel() {
         // The phone's own service and the session on the phone go with the sound (see [PhonePlayback.putAway]).
         PhonePlayback.putAway()
         work.shutdownNow()
+        // The cover thread goes with it. An ask of the web that is still on its way when the app is gone has
+        // nowhere left to arrive at, and a picture nobody is playing any more is not worth a socket.
+        coverWork.shutdownNow()
         beats.shutdownNow()
     }
 

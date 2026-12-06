@@ -61,6 +61,22 @@ object PlaybackWords {
         acrossTabs -> shuffleAcrossTabsOn
         else -> shuffleOn
     }
+
+    /**
+     * The now-playing sheet's two small lines.
+     *
+     * They are the two lines of the sheet's own status block: what is playing, and what comes after it. The
+     * second one has no answer while shuffle is on - a shuffle's next is one of the tracks not played yet,
+     * picked when the track now playing ends, so a phone that named one would be naming a guess. The line
+     * says the reason instead of the guess, in the same words the shuffle's own press says it in.
+     */
+    fun nowPlayingWords(what: String): String = "Now playing: $what"
+    fun upNextWords(what: String): String = "Up next: $what"
+    val nowPlayingNothing = "Now playing: nothing"
+    val upNextNothing = "Up next: nothing after this track"
+
+    /** The same words the shuffle's own press says, cut to what the sheet's line can carry. */
+    val upNextShuffle = "Up next: Shuffle is on"
 }
 
 /**

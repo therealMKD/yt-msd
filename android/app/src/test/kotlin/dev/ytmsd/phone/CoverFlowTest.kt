@@ -17,11 +17,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -299,6 +302,94 @@ class CoverFlowTest {
         assertArrayEquals(PICTURE, kept!!.bytes)
         assertEquals(cover!!.key, kept.key)
         assertEquals(cover.artistTitle, kept.artistTitle)
+    }
+
+    // -- the asking's timing: the next recording asked now, and the old one dropped -------
+
+    @Test
+    fun `the next recording s cover is fetched and kept, and never touches the bar`() {
+        // The ask the bar is going to want in a minute, run while the current recording is still playing.
+        // The keeping is the whole of it: by the time the bar moves to this recording the answer is already
+        // on the phone, so the ask the bar itself makes is answered by the cache and not by the web.
+        val file = track("01 - Yesterday.mp3")
+        model.prefetchCover(file)
+        awaits("the prefetch is kept", 1) { cache().coverCount() }
+        assertEquals("the bar was never told", 0, model.coverPublishesForChecks.size)
+        assertNull("and the bar still stands on nothing", published())
+        coverOf(file)
+        assertEquals("the recording's own ask was answered out of the keeping", 1, web.asks.get())
+    }
+
+    @Test
+    fun `a cover that arrives after the person moved on is not painted over the recording now playing`() {
+        // Two tracks that start faster than the web answers are one bar and one picture. The first ask is
+        // held in the web's hands while the person moves on; when it finally answers, it answers to a bar
+        // that has moved, so the bar keeps the cover of the recording it is actually standing on.
+        val movedPast = track("01 - One.mp3", title = "One")
+        val standing = track("01 - Two.mp3", title = "Two")
+        val inTheWebsHands = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        model.coverSourceForChecks = object : CoverSource {
+            override val name: String get() = "slow"
+            override fun coverFor(query: CoverQuery): ByteArray? {
+                if (query.title == "One") {
+                    inTheWebsHands.countDown()
+                    letThrough.await(10, TimeUnit.SECONDS)
+                }
+                return PICTURE
+            }
+        }
+        model.requestCover(movedPast)
+        assertTrue("the first ask is in the web's hands", inTheWebsHands.await(10, TimeUnit.SECONDS))
+        model.requestCover(standing)
+        letThrough.countDown()
+        awaits("the recording standing is the one told to the bar", 1) { model.coverPublishesForChecks.size }
+        assertEquals("Two", model.coverPublishesForChecks.last().title)
+        Thread.sleep(400)
+        assertEquals(
+            "the recording that was moved past never reached the bar",
+            1,
+            model.coverPublishesForChecks.size,
+        )
+    }
+
+    @Test
+    fun `an ask waiting its turn for a recording already moved past is dropped before the web is asked`() {
+        // The lag itself, and the reason it goes. Three tracks started one after the other, one thread asking
+        // for their covers, and the two recordings nobody is hearing any more would spend their four asks and
+        // their four seconds in the queue ahead of the one that matters. They are dropped at the front of the
+        // queue instead, unasked, and the recording a person stopped on is answered at once.
+        val first = track("01 - One.mp3", title = "One")
+        val second = track("01 - Two.mp3", title = "Two")
+        val third = track("01 - Three.mp3", title = "Three")
+        val inTheWebsHands = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        val askedOfWeb = java.util.concurrent.CopyOnWriteArrayList<String>()
+        model.coverSourceForChecks = object : CoverSource {
+            override val name: String get() = "slow"
+            override fun coverFor(query: CoverQuery): ByteArray? {
+                if (query.title == "One") {
+                    inTheWebsHands.countDown()
+                    letThrough.await(10, TimeUnit.SECONDS)
+                    // The one ask that was already in the web's hands when the person moved on: it is
+                    // answered, and it is not what this check counts. What it counts is the asks still in
+                    // the queue, which are the ones that must never reach the web at all.
+                    return PICTURE
+                }
+                askedOfWeb.add(query.title)
+                return PICTURE
+            }
+        }
+        model.requestCover(first)
+        assertTrue("the first ask holds the cover thread", inTheWebsHands.await(10, TimeUnit.SECONDS))
+        model.requestCover(second)
+        model.requestCover(third)
+        letThrough.countDown()
+        awaits("only the recording still standing was ever asked of the web", listOf("Three")) {
+            askedOfWeb.toList()
+        }
+        assertEquals("and one cover reached the bar", 1, model.coverPublishesForChecks.size)
+        assertEquals("Three", model.coverPublishesForChecks.last().title)
     }
 
     /** Wait for the view model's own thread to bring [of] to [expected]. */

@@ -42,6 +42,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -103,6 +104,20 @@ class Playbar(context: Context) : LinearLayout(context) {
     /** The line the queue's two states and the volume ride in the now-playing form - the row the bar under the
      *  list of files has no room for. */
     val extrasRow: LinearLayout
+
+    /**
+     * The sheet's two readout lines, at the very top of the window and above the picture: the recording that
+     * is playing, and the one after it. They are the size the player page writes its own two status lines,
+     * because this app has one size for a readout and not one per page.
+     *
+     * They are the sheet's and the sheet's only. The bar under the list of files stands above the very rows
+     * that name every file, and a bar that repeated the row's words over the top of the page would be two
+     * lines about one file and a shorter list of files to choose from. The pair travels in one block so the
+     * bar's two forms can put them away together (see [applyNowPlaying]).
+     */
+    val readoutHeader: LinearLayout
+    val nowPlayingLine: TextView
+    val upNextLine: TextView
 
     /** The height the progress strip's box is, in dp: the touch floor standing up, the strip's own ink lying
      *  down. See [setBand]. */
@@ -354,12 +369,28 @@ class Playbar(context: Context) : LinearLayout(context) {
             setTextColor(DesktopPalette.SECONDARY)
             contentDescription = "No album cover for this track"
         }
-        albumCover = ImageView(context).apply {
+        // The picture is a square, and it is shown whole. The pane it rides in takes whatever room the sheet has
+        // left, which standing up is a tall rectangle; a square cover scaled to cover that rectangle is a cover
+        // with its sides cut off and blown up to the height of the window. So the view is a [SquareImageView] -
+        // the largest square the pane can pay for - and it draws the artwork with FIT_CENTER, which is the same
+        // thing for a square picture in a square view and the whole picture for anything else.
+        albumCover = SquareImageView(context).apply {
             contentDescription = "Album cover"
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        coverPane.addView(coverMissing, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        coverPane.addView(albumCover, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        coverPane.addView(
+            coverMissing,
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+        )
+        // The square sits in the middle of the pane it was given: the pane is the sheet's leftover, and the
+        // picture is the largest square in it, so the air left over belongs equally to every side. The
+        // parameters are the pane's own - a `LinearLayout.LayoutParams` handed to a `FrameLayout` is quietly
+        // thrown away for its default, which is how this pane's note came to be laid at its top-left instead
+        // of across the whole of it.
+        coverPane.addView(
+            albumCover,
+            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+        )
 
         // The line the queue's two states and the volume ride in the now-playing form. The bar's row carries
         // five controls, a number and two spacers on a panel 411 dp wide; the sheet has the width the desktop's
@@ -370,6 +401,35 @@ class Playbar(context: Context) : LinearLayout(context) {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
         }
+
+        // The sheet's two readout lines, and the block they travel in. Written at the size the player page
+        // writes its two status lines, centred, and cut off at the end of a line rather than wrapped: these
+        // are a line apiece in a sheet whose height the picture wants, and a recording's name that runs long
+        // is a recording still named by the half of it that shows.
+        nowPlayingLine = TextView(context).apply {
+            text = PlaybackWords.nowPlayingNothing
+            textSize = READOUT_SP
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setTextColor(DesktopPalette.FOREGROUND)
+            contentDescription = "Now playing"
+        }
+        upNextLine = TextView(context).apply {
+            text = PlaybackWords.upNextNothing
+            textSize = READOUT_SP
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setTextColor(DesktopPalette.SECONDARY)
+            contentDescription = "Up next"
+        }
+        readoutHeader = LinearLayout(context).apply {
+            orientation = VERTICAL
+            visibility = View.GONE
+        }
+        readoutHeader.addView(nowPlayingLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        readoutHeader.addView(upNextLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // The numbers' line is the line above the strip, and the strip is the last line of the bar.
         addView(readoutRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -630,6 +690,11 @@ class Playbar(context: Context) : LinearLayout(context) {
         // left in the row that carries the number opening the popup is the dial the row never had room for.
         removeAllViews()
         detach(volumeDial)
+        // The two readout lines are the top of the sheet, and away with the picture in the bar: the sheet is
+        // the form a person reads the recording's name from, and the bar's form has the list of files under
+        // the player page naming every one of them already.
+        readoutHeader.visibility = if (big) View.VISIBLE else View.GONE
+        addView(readoutHeader, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         coverPane.visibility = if (big) View.VISIBLE else View.GONE
         addView(coverPane, LayoutParams(LayoutParams.MATCH_PARENT, 0, if (big) 1f else 0f))
         addView(controlsAndReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -661,24 +726,27 @@ class Playbar(context: Context) : LinearLayout(context) {
             // The queue's two states, the volume's number, and the volume's slider, on a line of their own, down
             // the middle of the window. The popup is the bar's way of reaching a dial on a panel 411 dp wide; the
             // sheet has the room, so it shows the desktop's own line - the modes, the number, and the dial beside
-            // them, centred, with the slider taking the width that is left.
+            // them, the slider taking the whole width that is left.
             ink(shuffleButton, NOW_PLAYING_MODE_FRACTION)
             ink(stopAfterButton, NOW_PLAYING_MODE_FRACTION)
             extrasRow.removeAllViews()
-            extrasRow.addView(View(context), LinearLayout.LayoutParams(0, dp(NOW_PLAYING_VOLUME_DP), 1f))
             extrasRow.addView(shuffleButton, rowSlot(NOW_PLAYING_SHUFFLE_DP))
             extrasRow.addView(stopAfterButton, rowSlot(NOW_PLAYING_STOP_DP, 12))
             volumePercent.textSize = 20f
             extrasRow.addView(volumePercent, LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, dp(NOW_PLAYING_VOLUME_DP),
             ).apply { leftMargin = dp(16) })
-            // The slider is as big as the row it stands in: a volume a thumb works at arm's length, with a groove
-            // and a handle that read at the distance the sheet is looked at from.
+            // The dial takes every pixel of width the modes and the number leave it, and none of this row's own
+            // weight. It used to be flanked by two weighted spacers, and a weight is a share of what is left
+            // over: after the shuffle, the square and the number there was little left, three shares of it, and
+            // the dial came out some 60 dp wide. A slider 60 dp wide drawn with a 48 dp handle has 15 dp of
+            // groove behind a disc - which is not a slider a person reads as a slider, and is what they were
+            // looking at. So the row is the modes' row, unchanged and un-pushed: what they do not take is the
+            // dial's, all of it, drawn on a handle and a groove small enough to leave a length of groove showing.
             volumeDial.grooveHeightPx = dp(NOW_PLAYING_VOLUME_GROOVE_DP)
             volumeDial.handlePx = dp(NOW_PLAYING_VOLUME_HANDLE_DP)
             extrasRow.addView(volumeDial, LinearLayout.LayoutParams(0, dp(NOW_PLAYING_VOLUME_DP), 1f)
-                .apply { leftMargin = dp(12) })
-            extrasRow.addView(View(context), LinearLayout.LayoutParams(0, dp(NOW_PLAYING_VOLUME_DP), 1f))
+                .apply { leftMargin = dp(12); rightMargin = dp(2) })
             extrasRow.visibility = View.VISIBLE
             volumeDial.invalidate()
         } else {
@@ -733,6 +801,27 @@ class Playbar(context: Context) : LinearLayout(context) {
         position = positionMs
         progress.value = if (durationMs <= 0L) 0 else ((positionMs * 10000L) / durationMs).toInt()
         timeLabel.text = Playbar.wordsOf(positionMs, durationMs)
+    }
+
+    /**
+     * The recording the sheet names at its top.
+     *
+     * The words are the window's (see [PlaybackWords.nowPlayingWords]) - the recording's own two names when
+     * its file carries them and the file's name when it does not - and the bar writes them and nothing else,
+     * because which file the session stands on is the window's fact and not the bar's.
+     */
+    fun showNowPlaying(words: String) {
+        nowPlayingLine.text = words
+        nowPlayingLine.contentDescription = words
+    }
+
+    /**
+     * The track the sheet says comes after this one, or the reason there is no such thing to say while
+     * shuffle is on (see [PlaybackWords.upNextShuffle]).
+     */
+    fun showUpNext(words: String) {
+        upNextLine.text = words
+        upNextLine.contentDescription = words
     }
 
     /**
@@ -906,27 +995,43 @@ class Playbar(context: Context) : LinearLayout(context) {
         const val ROW_OVERHANG_DP = 4
 
         /**
-         * The now-playing sheet's boxes: the transport twice the bar's, the queue's two modes half again, and the
-         * volume's number and dial at the height a thumb works at. The sheet is the bar's controls enlarged for
-         * the arm's length a phone on a mount is worked at, and every one of these is a bar number doubled -
-         * 52 and 45 - or half again - 44.
+         * The now-playing sheet's control boxes: the transport twice the bar's and the queue's two modes half
+         * again. The sheet is the bar's controls enlarged for the arm's length a phone on a mount is worked at,
+         * and each of these is a bar number doubled or half again. The volume's row is not among them: it is
+         * the touch floor and no higher (see [NOW_PLAYING_VOLUME_DP]).
          */
         const val NOW_PLAYING_PLAY_DP = 104
         const val NOW_PLAYING_PREV_DP = 90
         const val NOW_PLAYING_SHUFFLE_DP = 66
         const val NOW_PLAYING_STOP_DP = 60
-        const val NOW_PLAYING_VOLUME_DP = 56
 
         /**
-         * The volume dial's own ink, in the two sizes it is drawn at. The sheet's row is 56 dp, worked at arm's
-         * length, so its groove is as thick as a finger and its handle fills the row; the bar's popup is a 220 dp
-         * groove in a 28 dp row, the size the dial was built with. The ink is the size of the slider - a row that
-         * is twice as tall has to say so about the groove and the handle, and not only about the box.
+         * The height the volume's number and dial are laid out at in the sheet - the 44 dp touch floor, and not
+         * taller. A slider's height is the size of its handle plus the air around it; what a person actually
+         * works on a slider is its length, and this row's length is fixed by the panel and shared with the
+         * shuffle, the square and the number. Every dp this row took beyond the floor was a dp the handle grew
+         * by, and a handle grown past the groove it rides is a dot and not a slider.
          */
-        const val NOW_PLAYING_VOLUME_GROOVE_DP = 10
-        const val NOW_PLAYING_VOLUME_HANDLE_DP = 48
+        const val NOW_PLAYING_VOLUME_DP = MIN_TOUCH_DP
+
+        /**
+         * The volume dial's own ink, in the two sizes it is drawn at. The sheet's dial is drawn smaller than its
+         * row on purpose: [BarSlider] insets its groove by half the handle at each end, so the groove a person
+         * sees is the row's width minus a handle diameter, and the handle that leaves showing is the difference
+         * between a slider and a blob. The bar's popup keeps the sizes the dial was built with - a 6 dp groove
+         * and a 28 dp handle on a 220 dp groove.
+         */
+        const val NOW_PLAYING_VOLUME_GROOVE_DP = 8
+        const val NOW_PLAYING_VOLUME_HANDLE_DP = 34
         const val VOLUME_GROOVE_DP = 6
         const val VOLUME_HANDLE_DP = 28
+
+        /**
+         * The size the sheet's two readout lines are written at - the size the player page writes its status
+         * line and its player line, so the app has one size for a readout and not one per page (see
+         * [readoutHeader]).
+         */
+        const val READOUT_SP = 14f
 
         /** The sheet draws the transport's ink twice as large as the bar's, and the modes' half again. */
         const val NOW_PLAYING_TRANSPORT_FRACTION = 2f

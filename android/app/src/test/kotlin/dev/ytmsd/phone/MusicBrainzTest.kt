@@ -357,6 +357,12 @@ class MusicBrainzTest {
         assertEquals("""artist:"A2O Lite" recording:"Yesterday"""", MusicBrainz.queryFor(query))
         val url = MusicBrainz.searchUrlFor(query)
         assertTrue(url.startsWith("${MusicBrainz.SEARCH_HOST}/recording/?fmt=json&limit=${MusicBrainz.RECORDING_TRIES}&query="))
+        // The retired v1 search service answers 410 Gone - not a redirect, not a picture, not "ask again
+        // later", and therefore an answer the cover chain has nothing to do with. An app that asked it found no
+        // cover for any track, on every track, forever, and said nothing. The search is pinned to the v2 web
+        // service so that answer cannot come back in through a host typed by hand.
+        assertEquals("https://musicbrainz.org/ws/2", MusicBrainz.SEARCH_HOST)
+        assertFalse("the retired v1 search service is still being asked", url.contains("/ws/1/"))
         assertTrue(url.contains("artist%3A"))
         assertTrue(url.contains("%22Yesterday%22"))
         assertEquals(

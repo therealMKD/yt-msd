@@ -566,6 +566,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         if (::playbar.isInitialized) {
             playbar.paintStopAfter(queue.stopAfter)
             playbar.paintShuffle(queue.shuffled)
+            // The rebuilt window opens on the sheet with the session back on its file, so the sheet's two
+            // lines are written from the session and not left at the words the bar was built with.
+            paintNowPlayingReadouts()
         }
         paintCheckedRow()
     }
@@ -1616,6 +1619,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // The bar's own answer to the form it is asked for: the sheet is where it lives now, so the ask
         // that comes back out of this is the ask the guard above takes.
         playbar.expanded = true
+        // The two readout lines are painted as the sheet comes up, and not only when the session moves: the
+        // sheet is opened on a track that started a minute ago, and a line that had nothing to say then has
+        // the answer now.
+        paintNowPlayingReadouts()
         putKeyboardAway()
     }
 
@@ -1636,6 +1643,33 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // row's own rules (see [applyPlaybarVisibility]) are the rules that say whether it is on screen.
         playbar.expanded = false
         applyPlaybarVisibility()
+    }
+
+    /**
+     * The sheet's two readout lines: the recording the session stands on, and the one after it.
+     *
+     * The names are the rows' own words - [FileTags.label], the same rule that writes the left end of every
+     * row of the list - so the sheet, the row and the notification say one thing about one file. The track
+     * after this one is read out of the session's own list and not off the screen: the session's list is what
+     * a Next walks, and the screen is what a word in the search box has narrowed.
+     *
+     * Under shuffle there is no next track to name. A shuffle's next is one of the tracks not played yet,
+     * picked at the moment this one ends, so a line that named one would be naming a guess; it says the
+     * reason instead, in the words the shuffle's own press says it in.
+     */
+    private fun paintNowPlayingReadouts() {
+        if (!::playbar.isInitialized) return
+        val now = pickedAt(queue.index)?.track
+        playbar.showNowPlaying(
+            if (now == null) PlaybackWords.nowPlayingNothing
+            else PlaybackWords.nowPlayingWords(now.tags.label(now.name)),
+        )
+        val next = if (queue.shuffled) null else pickedAt(queue.index + 1)?.track
+        playbar.showUpNext(when {
+            queue.shuffled -> PlaybackWords.upNextShuffle
+            next == null -> PlaybackWords.upNextNothing
+            else -> PlaybackWords.upNextWords(next.tags.label(next.name))
+        })
     }
 
     /** Is the play bar standing expanded on the now-playing sheet? */
@@ -1980,6 +2014,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     override fun startedPaint(track: Track) {
         paintCheckedRow()
         playbar.showProgress(0L, 0L)
+        // The sheet's two readout lines follow the session onto the file it has just started, so the sheet
+        // says what is playing now and not what was playing when it was opened.
+        paintNowPlayingReadouts()
         // A track started from a search result: the keyboard and the field's focus are taken away, which
         // runs the field's focus listener and brings the play bar - with its controls for the track now
         // playing - back to the bottom of the page.
@@ -1990,9 +2027,15 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // of the strip - the tab the person is looking at the moment they press play.
         model.playingChainOrNull()?.let { model.markChainPlayed(it.key) }
         // The recording's picture, asked for the moment the recording is the recording the person is
-        // hearing: the file's own tags first, the Cover Art Archive when the file is identified and carries
-        // none, the cache behind both (see [SyncViewModel.requestCover]).
+        // hearing: the phone's own files first, then Apple, Deezer, and MusicBrainz with the Cover Art
+        // Archive behind them (see [SyncViewModel.requestCover] and [CoverSources]).
         model.requestCover(model.fileFor(track))
+        // And the picture of the recording after this one, asked now while this one is playing. The queue's
+        // next file is already known, so the ask the bar is about to want can run in the background now and
+        // answer out of the phone's own files the moment the bar moves - which is what it means for a cover to
+        // be *there* when a person presses Next. Shuffle is the one case in which the next file is not known,
+        // and under shuffle the ask simply waits for the draw and runs as the drawn track starts.
+        nextQueuedFile()?.let { model.prefetchCover(it) }
         // The phone can be muted - its own audio policy ducks and mutes this stream under its own sound -
         // and a file played into a muted phone is a file played into nobody. The note is kept so the state
         // line carries it, because the player's own "Playing." arrives after it and would otherwise wipe
@@ -2059,6 +2102,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         reseedSession()
         paintCheckedRow()
         playbar.paintShuffle(queue.shuffled)
+        // The line about what comes next answers a shuffle press with "Shuffle is on": the next track is not
+        // chosen yet, and the sheet that knew it a moment ago does not know it now.
+        paintNowPlayingReadouts()
         playerLine.text = PlaybackWords.shuffleWords(queue.shuffled, model.shuffleAcrossTabs.value)
     }
 
@@ -2174,6 +2220,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         finishedHit = false
         playingTrack = null
         playbar.showProgress(0L, 0L)
+        // The session has moved onto a search row, so the sheet's two lines name the search rows: the file
+        // itself has no tags to read and its name is the title the search answered with.
+        paintNowPlayingReadouts()
         putKeyboardAway()
         model.playSearchResult(position)
     }
@@ -2496,6 +2545,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                         reseedSession()
                         paintCheckedRow()
                         playbar.paintShuffle(queue.shuffled)
+                        // The pool a shuffle draws out of has just changed, so what the sheet says about what
+                        // comes next has changed with it.
+                        paintNowPlayingReadouts()
                         // The Settings page's own line is written by that page - on opening, and on the press
                         // of the tick - and not from here: this watcher runs the moment the window starts
                         // reading the flows, and a window that paints the Settings page's answer at startup
@@ -2717,6 +2769,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             if (::playbar.isInitialized) {
                 playbar.paintStopAfter(queue.stopAfter)
                 playbar.paintShuffle(queue.shuffled)
+                // The rows on the screen are the list the session draws out of, so a new tab's rows are a new
+                // answer to "what is up next" - and a new name for the file the session stands on, whose tags
+                // have only now been read.
+                paintNowPlayingReadouts()
             }
         }
         if (::playbar.isInitialized) applyPlaybarVisibility()
@@ -2908,6 +2964,24 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         }
         return shufflePool.getOrNull(position)
             ?: ShufflePool.nameOf(named).let { PoolRow(ShufflePool.chainOf(named), Track(it, 0L, "", it)) }
+    }
+
+    /**
+     * The file the session's next name names, or null when the session has no next file to ask about.
+     *
+     * It is the same walk the bar's Next does - [pickedAt] one past where the session stands - so a prefetch
+     * cannot fetch the picture of a recording the bar would not play, and a shuffle cannot fetch the picture
+     * of a recording nobody has drawn yet. Shuffle answers null for that reason, and the sheet's "Up next"
+     * line says the same thing the same way (see [paintNowPlayingReadouts]).
+     */
+    private fun nextQueuedFile(): File? {
+        if (queue.shuffled) return null
+        val next = pickedAt(queue.index + 1) ?: return null
+        return if (next.chainKey.isNotEmpty()) {
+            model.fileFor(next.track, next.chainKey)
+        } else {
+            model.fileFor(next.track)
+        }
     }
 
     /**
