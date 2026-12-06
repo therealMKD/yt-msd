@@ -23,6 +23,8 @@
 //   N9  the Settings page shows the switch and the words beside it, and both are what the view model
 //       publishes - the page never counts a folder while a person reads;
 //  N10  keeping a cover moves the switch's words to the count and size that keeping published.
+//  N11  the Settings page's total line is the phone's one number for its own music, painted from the two
+//       numbers the view model publishes and never off a folder the window is standing on.
 //
 // No check here goes to the network and no check plays sound: the cover arrives through the view model's own
 // seam, and the player is a player that counts and makes nothing.
@@ -409,6 +411,27 @@ class NowPlayingTest {
         settleWindow()
         assertEquals("the kept covers went with the switch", "No covers cached.", scene.window.albumArtLineWordsForChecks())
         assertTrue(scene.window.checkAlbumArtSettingIsShownForChecks())
+    }
+
+    // -- N11: the Settings page's total for the phone's own music --------------------------
+
+    @Test
+    fun `the settings page's total line is the phone's music total, and it follows what the view model publishes`() {
+        val scene = opened()
+        scene.window.showSettingsForChecks()
+        settleWindow()
+        // A phone with nothing in its chain folders says so in words, and does not offer a zero to read.
+        assertEquals("a phone with no music on it says so",
+            ChainSettings.dataWords(0, 0L), scene.window.dataLineWordsForChecks())
+        // The number the page writes is the number the view model published, and the page never walks a folder
+        // to write it - so a check hands the view model the pair a walk would have produced, and asks the page
+        // what it is standing now (see [SyncViewModel.measureDataOnPhone]).
+        scene.model.publishDataReadoutForChecks(417, 4_900_000_000L)
+        assertTrue("the page never painted the total it was given: " + scene.window.dataLineWordsForChecks(),
+            awaitWindow {
+                scene.window.dataLineWordsForChecks() == ChainSettings.dataWords(417, 4_900_000_000L)
+            })
+        assertEquals("Music on this phone: 417 file(s), 4.90 GB.", scene.window.dataLineWordsForChecks())
     }
 
     /** A real picture, made here: a 2 x 3 PNG a decoder will take. */

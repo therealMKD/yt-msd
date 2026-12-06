@@ -250,6 +250,12 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** The Settings page's line about what the album art cache is holding (see [CoverCache.wordsForReadout]). */
     internal lateinit var albumArtLine: TextView
 
+    /**
+     * The Settings page's line about what the chains are holding - the phone's one total for its own music
+     * (see [ChainSettings.dataWords]).
+     */
+    internal lateinit var dataLine: TextView
+
     /** The phone's own leave to show a notification, asked for when the switch is turned on (see [askNotificationLeave]). */
     private val notificationLeave =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -1562,6 +1568,18 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         }
         column.addView(albumArtLine)
 
+        // The phone's one total for the music its chains pulled: every file in every chain's folder, and the
+        // bytes they cost this phone. It sits under the covers' line rather than above the switches because it
+        // is not a setting - nothing is pressed about it - and because it is the number a person comes to this
+        // page to read when the phone says it is out of room. It is painted from the two numbers the view model
+        // publishes off its own thread, the same as the line above it (see [SyncViewModel.measureDataOnPhone]).
+        dataLine = TextView(this).apply {
+            text = dataReadoutWords()
+            textSize = 12f
+            setTextColor(DesktopPalette.SECONDARY)
+        }
+        column.addView(dataLine)
+
         // The build number rides at the bottom-right of the window, out of the way of every setting. It is
         // the version of the window a person is reading - the number that tells two windows built minutes
         // apart - so it is small, grey, and the last thing on the page. The spacer above it carries the
@@ -1589,6 +1607,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             ". Playback notification " + ChainSettings.playbackWords(model.playbackNotification.value) +
             ". Album art " + ChainSettings.albumArtWords(model.albumArtCache.value) + "."
         albumArtLine.text = albumArtReadoutWords()
+        dataLine.text = dataReadoutWords()
     }
 
     /**
@@ -1599,6 +1618,16 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      */
     private fun albumArtReadoutWords(): String =
         CoverCache.albumArtCacheLine(model.albumArtCount.value, model.albumArtBytes.value)
+
+    /**
+     * The Settings page's total, across every chain's folder.
+     *
+     * Written from the two numbers the view model publishes and never off the folders themselves: the walk is
+     * the view model's, on its own thread, and a page that stopped to count four hundred files to write a line
+     * is a page a person watched spin (see [SyncViewModel.measureDataOnPhone]).
+     */
+    private fun dataReadoutWords(): String =
+        ChainSettings.dataWords(model.dataFiles.value, model.dataBytes.value)
 
     /**
      * The phone's own leave to show a notification, asked for once per window and only with the switch
@@ -1665,6 +1694,13 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         shuffleTabsBox.setChecked(model.shuffleAcrossTabs.value)
         albumArtBox.setChecked(model.albumArtCache.value)
         albumArtLine.text = albumArtReadoutWords()
+        // The phone's total is asked for again on the way in. The chains' folders change while this page is not
+        // on the screen - a timed pass pulled into one, a Force Sync filled one, a cancel left half of one
+        // arrived - and the number a person opens this page to read is the number as of now. The line is painted
+        // from what the last walk found, and the watcher on the view model's two numbers repaints it when this
+        // walk answers.
+        model.measureDataOnPhone()
+        dataLine.text = dataReadoutWords()
         showSettingsMessage()
         putKeyboardAway()
     }
@@ -1943,6 +1979,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
     /** The Settings page's line about what the cache is holding, as the person sees it. */
     internal fun albumArtLineWordsForChecks(): String = albumArtLine.text.toString()
+
+    /** The Settings page's total for what the chains are holding, as the person sees it. */
+    internal fun dataLineWordsForChecks(): String = dataLine.text.toString()
 
     /** The number of chain cards the sync page is standing. */
     internal fun chainCardCountForTest(): Int = chainCards.childCount
@@ -2751,6 +2790,15 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                     combine(model.albumArtBytes, model.albumArtCount) { bytes, count ->
                         CoverCache.albumArtCacheLine(count, bytes)
                     }.collectLatest { words -> albumArtLine.text = words }
+                }
+                launch {
+                    // The phone's one total for the music its chains pulled. The two numbers move together -
+                    // every file a sync lands, every folder a chain's name turns out to share - so the line is
+                    // painted from the pair the model publishes and never off a folder this window is standing
+                    // on (see [SyncViewModel.measureDataOnPhone]).
+                    combine(model.dataBytes, model.dataFiles) { bytes, files ->
+                        ChainSettings.dataWords(files, bytes)
+                    }.collectLatest { words -> dataLine.text = words }
                 }
                 launch {
                     model.found.collectLatest { cards ->

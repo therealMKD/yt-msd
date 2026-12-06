@@ -261,6 +261,21 @@ class SyncViewModel : ViewModel() {
     private val _albumArtCount = MutableStateFlow(0)
     val albumArtCount: StateFlow<Int> = _albumArtCount.asStateFlow()
 
+    /**
+     * Every byte of music the chains' folders are holding on this phone, across every chain.
+     *
+     * Published and not read on the spot, for the reason the cache's two numbers above are published: the number
+     * is a walk of every chain's folder, and a Settings page that walked a disk to write a label is a window that
+     * stops on a disk to write a label. [measureDataOnPhone] does the walk and puts the answer here; the window
+     * paints what it finds.
+     */
+    private val _dataBytes = MutableStateFlow(0L)
+    val dataBytes: StateFlow<Long> = _dataBytes.asStateFlow()
+
+    /** How many files those bytes are. */
+    private val _dataFiles = MutableStateFlow(0)
+    val dataFiles: StateFlow<Int> = _dataFiles.asStateFlow()
+
     /** The covers this phone has fetched, under the artist and the title it fetched them for. */
     private var coverCache: CoverCache? = null
 
@@ -289,6 +304,23 @@ class SyncViewModel : ViewModel() {
             // the cover thread is the one thing in this app that is allowed to be wrong.
             setUncaughtExceptionHandler { _, broken ->
                 Log.e(MusicBrainz.TAG, "cover ask died and was survived: $broken")
+            }
+        }
+    }
+
+    /**
+     * The thread a folder is walked on to answer "how much is on this phone".
+     *
+     * It is deliberately not [work], for the cover thread's reason in a different shape: that thread is a
+     * chain's sync - a pull that can run for minutes - and the number a person opens the Settings page to read
+     * has nothing to do with whether the pull in front of it has finished. A measurement queued behind a sync
+     * is a Settings page that says nothing until the sync is over.
+     */
+    private val meterWork = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "yt-msd-meter").apply {
+            isDaemon = true
+            setUncaughtExceptionHandler { _, broken ->
+                Log.e(MusicBrainz.TAG, "data measurement died and was survived: $broken")
             }
         }
     }
@@ -462,6 +494,10 @@ class SyncViewModel : ViewModel() {
         _playbackNotification.value = store!!.playbackNotification()
         _albumArtCache.value = store!!.albumArtCache()
         publishAlbumArtReadout()
+        // The phone's own numbers, walked off the disk before the window is asked to paint them. The walk is on
+        // its own thread and the answer arrives on the two flows, so the first paint of a Settings page is the
+        // last walk's answer at worst and not a window stopped on a folder of four hundred files.
+        measureDataOnPhone()
         // No shape is seeded here. Every chain on the phone carries its own shape on its own record - the
         // size one PC's folder is on this phone is that chain's business, and the Add Chain page asks for
         // it when the chain is made.
@@ -720,6 +756,41 @@ class SyncViewModel : ViewModel() {
 
     /** What the kept covers are, in the words the Settings page writes beside the switch. */
     internal fun albumArtWordsForChecks(): String = coverCache?.wordsForReadout() ?: "No covers cached."
+
+    /**
+     * Walk the folders the app's chains have files in and publish what this phone is holding: how many files,
+     * and how many bytes.
+     *
+     * The walk happens on [meterWork] and the answer arrives on the two flows, so the Settings page can be
+     * opened and painted before a folder of four hundred files has been read - and painted again a moment later
+     * when the walk is done, from the watcher that reads those flows.
+     *
+     * The folders are the ones on the disk and not the ones still on the cards. A chain crossed off leaves its
+     * files where they are, on purpose, and a phone whose total forgot them is a phone whose total does not
+     * match what the phone says about its own room (see [PhoneSync.chainFolders]).
+     */
+    fun measureDataOnPhone() {
+        val phone = sync ?: return
+        meterWork.submit {
+            val files = phone.chainFolders().flatMap { phone.filesIn(it) }
+            _dataFiles.value = files.size
+            _dataBytes.value = ChainSync.bytesOf(files)
+        }
+    }
+
+    /** The total, in the words the Settings page writes under its switches. */
+    fun dataWords(): String = ChainSettings.dataWords(_dataFiles.value, _dataBytes.value)
+
+    /**
+     * A check's way of publishing a total it already has, without a folder to walk.
+     *
+     * The two numbers the Settings page paints come off a disk walk, and a check that is asking what the page
+     * does with a number is not a check that needs a disk to have one in it.
+     */
+    internal fun publishDataReadoutForChecks(files: Int, bytes: Long) {
+        _dataFiles.value = files
+        _dataBytes.value = bytes
+    }
 
     /**
      * Put the cover of [track] on the bar, out of the cache when the cache has it and out of the web when the
@@ -1213,6 +1284,10 @@ class SyncViewModel : ViewModel() {
                 // A sync a cancel skipped over must not clear the flag of a sync a person ordered after
                 // the cancel.
                 if (pass == syncPass.get()) _syncing.value = null
+                // Whatever this cycle did to the phone's folders - pulled, deleted, stopped with half of it
+                // arrived - the card's numbers and the Settings page's total are the folders as they stand now,
+                // so they are walked again off the disk rather than guessed at from the cycle's own counts.
+                measureDataOnPhone()
             }
         }
     }
@@ -1403,6 +1478,10 @@ class SyncViewModel : ViewModel() {
         // Its tab goes with it, and the player moves to the tab at the front of the strip - which is the
         // YouTube search tab when this was the phone's only chain.
         publishTabs()
+        // Its files stay, so the phone's total does not move with it - but the folders it is made of are one
+        // fewer folder walked, and a chain whose name was another chain's name is the case where the total the
+        // page was standing was counting one folder twice.
+        measureDataOnPhone()
         setStatus("Chain " + chain.name.ifEmpty { chain.code } + " deleted. Its files stay on the " +
             "phone - take them off the player first if you want them gone.")
     }
@@ -1544,9 +1623,20 @@ class SyncViewModel : ViewModel() {
      */
     fun qualityChoices(): List<String> = ChainSync.QUALITIES
 
-    /** The chains, as their cards read right now. */
-    fun cardRows(chain: PhoneChain): List<String> =
-        ChainSync.cardRows(chain, filesForChain(chain).size, System.currentTimeMillis(), developerMode.value)
+    /**
+     * The chain's card, as it reads right now.
+     *
+     * The chain's folder is listed once and both of the numbers on the card come off that one listing: how many
+     * files the chain has, and what those files cost this phone (see [ChainSync.bytesOf]). The card is the
+     * person's own account of a PC - what it holds, how big it is here, when it last answered - and the size is
+     * the number that says whether a chain is worth a Force Sync before a phone runs out of room.
+     */
+    fun cardRows(chain: PhoneChain): List<String> {
+        val files = filesForChain(chain)
+        return ChainSync.cardRows(
+            chain, files.size, ChainSync.bytesOf(files), System.currentTimeMillis(), developerMode.value,
+        )
+    }
 
 
     /**
@@ -1602,6 +1692,9 @@ class SyncViewModel : ViewModel() {
         // The cover thread goes with it. An ask of the web that is still on its way when the app is gone has
         // nowhere left to arrive at, and a picture nobody is playing any more is not worth a socket.
         coverWork.shutdownNow()
+        // The measurement thread goes the same way: a folder being walked for a label nobody is going to read
+        // again is a disk being read for nothing.
+        meterWork.shutdownNow()
         beats.shutdownNow()
     }
 

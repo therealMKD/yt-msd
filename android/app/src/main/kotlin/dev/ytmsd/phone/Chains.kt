@@ -596,4 +596,20 @@ object ChainSettings {
 
     /** The kept covers in the words the Settings page and the status line use. */
     fun albumArtWords(on: Boolean): String = if (on) "kept" else "not kept"
+
+    /**
+     * What the chains have put on this phone, as one total, in the words the Settings page writes.
+     *
+     * [files] and [bytes] are the sum of every chain's own folder, measured off the phone's disk by the view
+     * model (see [SyncViewModel.measureDataOnPhone]) - the files this phone is holding, and the bytes they
+     * cost it. It is the number a person looks for when the phone says it is out of room: how much of the
+     * phone the app has spent, and whether it is the music or something else.
+     *
+     * It says nothing about the covers, and neither does the line above it say anything about the music: the
+     * covers are the app's own pictures, small and thrown away by one switch, and a person deciding whether
+     * to take a chain off the phone is deciding about the recordings.
+     */
+    fun dataWords(files: Int, bytes: Long): String =
+        if (files == 0) "No music on this phone yet."
+        else "Music on this phone: $files file(s), " + FileSize.words(bytes) + "."
 }

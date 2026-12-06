@@ -445,6 +445,26 @@ class ChainSync(
         }
 
         /**
+         * The bytes a list of the phone's own files is holding.
+         *
+         * Read off the files and not off the host's index: the host's index names the size of the file the host
+         * keeps, and a chain keeping 96k copies is holding a different, smaller file under the same name. The
+         * number a person is asking for when they ask how big a chain is is the number of bytes this phone spent
+         * - which is the same number the space watchdog has to have room under (see [run]).
+         */
+        fun bytesOf(files: List<File>): Long = files.sumOf { if (it.isFile) it.length() else 0L }
+
+        /**
+         * What one chain's folder is on this phone: how many files, and what they cost in bytes.
+         *
+         * A chain with no files says no bytes. "0 file(s) on the phone - 0 bytes" is two ways of saying the same
+         * nothing, and the second of them is a number a person reads as a fact about the phone's room.
+         */
+        fun fileWords(fileCount: Int, byteCount: Long): String =
+            if (fileCount == 0) "0 file(s) on the phone"
+            else "$fileCount file(s) on the phone - " + FileSize.words(byteCount)
+
+        /**
          * The files a sync is allowed to remove.
          *
          * The host's client worker removes `(".mp3", ".m4a", ".m4b", ".wav", ".ogg", ".flac")` and nothing
@@ -476,8 +496,8 @@ class ChainSync(
          * These are the desktop's client chain card's lines in the desktop's order (`_update_client_chain_status`
          * in `sync/dialogs.py`): the host and the port it answers on, the code it is opened by, the host's own
          * name for the chain when the phone calls it by another, the shape the phone keeps and the mirror it
-         * keeps it in, what is in the folder, when it last finished a sync, the pause, the Wi-Fi binding, and
-         * the protocol the host answered with.
+         * keeps it in, what is in the folder and what it weighs on this phone, when it last finished a sync,
+         * the pause, the Wi-Fi binding, and the protocol the host answered with.
          *
          * `developer` asks whether this phone shows the last of those. The protocol line is the one line on
          * a card that is a number the phone learned from a host rather than a thing the phone wrote down - a
@@ -487,7 +507,13 @@ class ChainSync(
          * line is what a person types when they add the chain, and a card for a chain that stopped answering
          * has to say which machine stopped.
          */
-        fun cardRows(chain: PhoneChain, fileCount: Int, nowMillis: Long, developer: Boolean): List<String> {
+        fun cardRows(
+            chain: PhoneChain,
+            fileCount: Int,
+            byteCount: Long,
+            nowMillis: Long,
+            developer: Boolean,
+        ): List<String> {
             val rows = mutableListOf(
                 "Host: " + chain.ip + ":" + chain.port,
                 "Code: " + chain.code.ifEmpty { "not set" },
@@ -496,7 +522,7 @@ class ChainSync(
                 rows += "On the host: " + chain.hostChainName
             }
             rows += qualityWords(chain.quality) + " + Mirror"
-            rows += "$fileCount file(s) on the phone"
+            rows += fileWords(fileCount, byteCount)
             rows += "Last Synced: " + chain.lastSyncedWords()
             chain.pauseWords(nowMillis).takeIf { it.isNotEmpty() }?.let { rows += it }
             if (chain.wifiSsid.isNotEmpty()) rows += "Wi-Fi: " + chain.wifiSsid

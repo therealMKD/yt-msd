@@ -158,8 +158,8 @@ class SyncViewModelTest {
                 rows.contains("On the host: Phone Test"))
             assertTrue("the card does not say the shape and the mirror: " + rows,
                 rows.contains("Full copy + Mirror"))
-            assertTrue("the card does not say what is in the folder: " + rows,
-                rows.contains("2 file(s) on the phone"))
+            assertTrue("the card does not say what is in the folder, and what it weighs: " + rows,
+                rows.contains("2 file(s) on the phone - 79 bytes"))
             assertTrue("the card does not say when it last finished: " + rows,
                 rows.any { it.startsWith("Last Synced: ") && !it.endsWith("never") })
             // The host's protocol is the one line the phone learned from a host rather than wrote down, and
@@ -173,6 +173,36 @@ class SyncViewModelTest {
             val shown = scene.model.cardRows(chain)
             assertTrue("the protocol line is not back on the card with developer mode on: " + shown,
                 shown.last() == chain.protocolWords())
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `the phone's total is every file the chain folders hold, and stays that number when a chain is crossed off`() {
+        val scene = hosted("ytmsd-phone-total")
+        try {
+            val chain = scene.connect()
+            // The cycle that made the folder is what asks for the number, so the phone's total is the folders as
+            // they stand the moment a sync is over - and not a number that waits for the Settings page to be
+            // opened to be worked out. The recording's two files are 36 and 43 bytes.
+            assertTrue("the chain folders were never walked: " + scene.model.dataWords(),
+                await { scene.model.dataFiles.value == 2 })
+            assertEquals("the total is not the bytes this phone is holding",
+                79L, scene.model.dataBytes.value)
+            assertEquals("Music on this phone: 2 file(s), 79 bytes.", scene.model.dataWords())
+
+            // A chain crossed off leaves its files on the phone, so the room they take is unchanged. The total is
+            // a number about the phone's room and is read off the folders on the disk, so it does not fall to
+            // nothing because a card came off the Sync page (see [PhoneSync.chainFolders]).
+            scene.model.deleteChain(chain)
+            assertTrue("the chain is still on the cards: " + scene.model.chains.value,
+                await { scene.model.chains.value.isEmpty() })
+            assertTrue("the total moved off a chain whose files stayed: " + scene.model.dataWords(),
+                await { scene.model.dataFiles.value == 2 && scene.model.dataBytes.value == 79L })
+
+            // A phone whose folders hold nothing says so, and says it without a zero a person has to read.
+            assertEquals("No music on this phone yet.", ChainSettings.dataWords(0, 0L))
         } finally {
             scene.close()
         }

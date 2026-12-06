@@ -66,7 +66,31 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         private set
 
     /** The chain's folder. One folder per chain, as the desktop keeps one folder per chain. */
-    fun folderFor(chain: PhoneChain): File = File(context.filesDir, "yt-msd/chains/" + chain.folderName())
+    fun folderFor(chain: PhoneChain): File = File(chainsRootFolder, chain.folderName())
+
+    /**
+     * The folder every chain's own folder lives under, inside the app's own files.
+     *
+     * Named apart from [folderFor] because the folders under it are what answers "what has this app spent the
+     * phone's room on": the chain folders live under it, and nothing the app counts as music lives anywhere
+     * else (the covers it fetches live beside them, under their own folder, and are counted by their own switch).
+     */
+    private val chainsRootFolder = File(context.filesDir, "yt-msd/chains")
+
+    /**
+     * Every folder under the chains root - the folders the phone's chains have files in, whether or not the
+     * phone still follows the chain that made them.
+     *
+     * A chain crossed off its card leaves its files on the phone on purpose (see `ChainStore.remove`), and those
+     * files are still taking up the phone's room whether or not anything still calls them playable. A total that
+     * read only the chains still on the cards would be a total a person could not square with what the phone's
+     * own storage screen says.
+     */
+    fun chainFolders(): List<File> =
+        chainsRootFolder.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()
+
+    /** The music files one folder holds - the same list a chain's card counts its files off. */
+    fun filesIn(folder: File): List<File> = dev.ytmsd.protocol.Transfer.audioFiles(folder)
 
     /**
      * The network this phone is on, as a chain's Wi-Fi binding can be compared with it.
@@ -372,8 +396,7 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
     fun keepingWarm(): Boolean = client?.isKeepingWarm == true
 
     /** The files this phone is holding for [chain], in the shape that chain keeps them. */
-    fun localFiles(chain: PhoneChain): List<File> =
-        dev.ytmsd.protocol.Transfer.audioFiles(folderFor(chain))
+    fun localFiles(chain: PhoneChain): List<File> = filesIn(folderFor(chain))
 
     /** Put the connection away. A phone with a chain list and no open connection is the normal state. */
     fun close() {

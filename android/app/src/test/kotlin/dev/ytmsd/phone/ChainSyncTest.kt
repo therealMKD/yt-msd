@@ -416,4 +416,24 @@ class ChainSyncTest {
         assertFalse("a sync whose socket went away says the chain is in sync", outcome.fullyInSync)
         scene.close()
     }
+
+    @Test
+    fun `a chain's folder is counted and weighed, in the words its card and the phone's total use`() {
+        val folder = File(root, "weighed").apply { mkdirs() }
+        File(folder, "one.mp3").writeBytes(ByteArray(36))
+        File(folder, "two.mp3").writeBytes(ByteArray(43))
+        val files = dev.ytmsd.protocol.Transfer.audioFiles(folder)
+        assertEquals("the bytes of a chain's files are the bytes this phone is holding",
+            79L, ChainSync.bytesOf(files))
+        assertEquals("2 file(s) on the phone - 79 bytes",
+            ChainSync.fileWords(files.size, ChainSync.bytesOf(files)))
+        // A folder with nothing in it says nothing about bytes: "0 file(s) on the phone - 0 bytes" is two ways
+        // of saying the same nothing. A folder of a chain's library is said in the words a person compares with
+        // what the phone says about its own room.
+        assertEquals("0 file(s) on the phone", ChainSync.fileWords(0, 0L))
+        assertEquals("417 file(s) on the phone - 4.90 GB", ChainSync.fileWords(417, 4_900_000_000L))
+        // A file that went away between the listing and the weighing is not counted for what it used to be: the
+        // number a card gives is what this phone is holding, and a pruned folder is smaller than it was.
+        assertEquals(79L, ChainSync.bytesOf(files + File(folder, "three.mp3")))
+    }
 }
