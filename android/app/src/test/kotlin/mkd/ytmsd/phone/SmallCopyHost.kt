@@ -98,9 +98,19 @@ class SmallCopyHost(
                     break
                 }
                 try {
-                    serve(socket)
+                    // One thread per connection, the way a real host answers. A PC that is in the middle of
+                    // sending a phone its folder still answers "are you a yt-msd?" on another socket - and a
+                    // check that wants to see what a person's Scan puts on its page while a sync is pulling
+                    // needs a host that does the same, rather than one whose backlog holds the probe.
+                    Thread {
+                        try {
+                            serve(socket)
+                        } catch (_: Exception) {
+                            // A phone that hung up mid-exchange is a phone whose check fails on what it got.
+                        }
+                    }.apply { isDaemon = true; start() }
                 } catch (_: Exception) {
-                    // A phone that hung up mid-exchange is a phone whose check fails on what it got.
+                    // The accept loop has nothing to hand over, which is a host that is stopping.
                 }
             }
         }.apply { isDaemon = true; start() }
@@ -139,6 +149,18 @@ class SmallCopyHost(
         while (true) {
             val frame = channel.receive() ?: break
             when (FrameRead.command(frame)) {
+                // The answer to "are you a yt-msd, and what do you host there?" - the frame a phone's Scan
+                // sends before it has any chain to name. A host that answers it is a host a Scan can put on a
+                // page, which is what a check about what a person sees in the Scan list needs.
+                Protocol.CMD_HELLO -> channel.send(buildJsonObject {
+                    put("status", Protocol.STATUS_OK)
+                    put("host_name", chainName)
+                    put("chains", JsonArray(listOf(buildJsonObject {
+                        put("name", chainName)
+                        put("sync_code", syncCode)
+                        put("visible", true)
+                    })))
+                })
                 Protocol.CMD_AUTH -> channel.send(buildJsonObject {
                     put("status", Protocol.STATUS_OK)
                     put("chain_name", chainName)

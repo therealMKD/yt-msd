@@ -5,9 +5,11 @@
 // the real Android framework classes, and they drive the same view-model the phone drives. The host is a
 // ScriptedHost on a local port that answers out of the recorded Python session, so adding a chain, syncing
 // it, taking a file, pausing a chain and changing the interval all happen with no phone, no emulator and no
-// PC hosting a chain. No check drives the view-model's Scan: that call walks the machine it runs on, and a
-// check that walked this machine's subnet would be a check that depends on what is plugged into it. The scan
-// itself is checked below on a target list that names one address.
+// PC hosting a chain. No check drives the view-model's Scan across a network: a check that walked this
+// machine's subnet would be a check that depended on what is plugged into it. The two seams
+// [SyncViewModel.scanTargetsForChecks] and [SyncViewModel.scanPortsForChecks] are what a check that needs the
+// Scan itself uses - one address, the one port the host it stands in front of is answering on - and the scan
+// rule underneath them is checked on a target list that names one address.
 package mkd.ytmsd.phone
 
 import android.content.Context
@@ -1019,6 +1021,185 @@ class SyncViewModelTest {
             scene.model.forceSync(kitchen)
             assertTrue("a Force Sync after a cancel did not run: " + scene.model.status.value,
                 await(30_000) { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > kitchenSynced })
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * The words that say a chain is waiting its turn, with nothing else about a phone standing in them.
+     *
+     * A person who has just pressed Force Sync on a second card is reading this sentence to learn whether the
+     * press was heard at all, so the sentence is worth holding to on its own.
+     */
+    @Test
+    fun `the queue note names the chains waiting and whose sync they wait for`() {
+        assertNull("a phone with nothing waiting says a chain is waiting",
+            SyncViewModel.queuedWords("Front Room", emptyList()))
+        assertEquals("the note for one waiting chain is not the sentence a person reads: " +
+            SyncViewModel.queuedWords("Front Room", listOf("Kitchen")),
+            "Kitchen is queued to sync - it starts as soon as Front Room finishes.",
+            SyncViewModel.queuedWords("Front Room", listOf("Kitchen")))
+        val two = SyncViewModel.queuedWords("Front Room", listOf("Kitchen", "Bedroom"))
+        assertTrue("the note for two waiting chains does not name them both: $two",
+            two!!.contains("Kitchen and Bedroom"))
+        assertTrue("the note for two waiting chains does not say each of them waits: $two",
+            two.contains("each starts"))
+        val three = SyncViewModel.queuedWords("Front Room", listOf("Kitchen", "Bedroom", "Porch"))
+        assertTrue("the note for three waiting chains does not read as a list of names: $three",
+            three!!.contains("Kitchen, Bedroom and Porch"))
+        assertTrue("the note does not say what the wait ends on: $three", three.contains("finishes"))
+        // A chain crossed off in the middle of its sync leaves no name to point at, and the sentence says the
+        // wait without inventing a chain that is not on the cards any more.
+        val alone = SyncViewModel.queuedWords(null, listOf("Kitchen"))
+        assertTrue("the note named a chain that is no longer on the cards: $alone", !alone!!.contains("null"))
+        assertTrue("the note with nothing to point at lost the sentence: $alone",
+            alone.contains("is queued to sync"))
+    }
+
+    /**
+     * A chain ordered while another one is pulling.
+     *
+     * The phone syncs one chain at a time, so this order is not refused - it waits. What is being checked is
+     * that the wait is said, that the card which is not pulling does not claim to be, that the press is not
+     * taken twice, and that the waiting chain does run when its turn comes. The host is the slow one, because
+     * a check about a wait is a check about the time one sync takes.
+     */
+    @Test
+    fun `a chain ordered behind a sync is said to be waiting, and syncs when its turn comes`() {
+        val names = listOf("one.mp3", "two.mp3", "three.mp3", "four.mp3")
+        val scene = slowlyHosted("ytmsd-phone-queue-note", 900L, names)
+        try {
+            scene.model.addRecordedChain("Slow Room", "7301", scene.host.port)
+            assertTrue("the first chain's sync never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.chains.value.first { it.name == "Slow Room" }.lastSynced > 0L })
+            val slow = scene.model.chains.value.first { it.name == "Slow Room" }
+            // Take its files back off the phone, so the order below has a folder to pull and holds the phone's
+            // one worker thread long enough for a second order to arrive behind it.
+            names.forEach { name -> File(scene.model.folderFor(slow), name).delete() }
+            scene.model.forceSync(slow)
+            assertTrue("the chain that was ordered never took the phone's worker: " +
+                scene.model.status.value.text, await(5_000) { scene.model.syncingKey.value == slow.key })
+            assertNull("a phone with one chain pulling has nothing waiting behind it",
+                scene.model.queuedSyncWords())
+
+            // The second order, and the note that says it was heard.
+            scene.model.addRecordedChain("Wait Room", "7302", scene.host.port)
+            assertTrue("a chain ordered behind a sync never went on the note: " +
+                scene.model.queuedSyncWords(), await(3_000) { scene.model.queuedSyncs.value.isNotEmpty() })
+            val note = scene.model.queuedSyncWords()
+            assertTrue("the note does not name the chain that is waiting: $note",
+                note.orEmpty().contains("Wait Room"))
+            assertTrue("the note does not name the sync it is waiting for: $note",
+                note.orEmpty().contains("Slow Room"))
+            assertTrue("the note does not say the wait ends when that sync finishes: $note",
+                note.orEmpty().contains("finishes"))
+            assertEquals("a chain that is only waiting was written as the sync that is running",
+                slow.key, scene.model.syncingKey.value)
+
+            // The press a person makes again because they are not sure it took. It is answered, and it does not
+            // put the same folder into the phone's queue twice.
+            val waiting = scene.model.queuedSyncs.value
+            scene.model.forceSync(scene.model.chains.value.first { it.name == "Wait Room" })
+            assertEquals("a second press on a waiting chain queued it twice",
+                waiting, scene.model.queuedSyncs.value)
+            assertTrue("the repeat press was answered with silence: " + scene.model.status.value.text,
+                scene.model.status.value.text.contains("Wait Room"))
+
+            // Its turn comes. The note empties, the worker moves to it, and its files land.
+            assertTrue("the chain that was waiting never synced: " + scene.model.status.value.text,
+                await(40_000) { scene.model.chains.value.first { it.name == "Wait Room" }.lastSynced > 0L })
+            assertTrue("the note still names a chain that has had its turn: " + scene.model.queuedSyncWords(),
+                scene.model.queuedSyncs.value.isEmpty())
+            assertNull("the note outlived the queue", scene.model.queuedSyncWords())
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * A chain crossed off the cards while it was waiting its turn.
+     *
+     * Its turn does not run. A cycle that ran anyway would write the record back off the copy it was ordered
+     * with, and put the card the person just crossed off back on the page.
+     */
+    @Test
+    fun `a chain crossed off while it is waiting its turn does not sync, and comes off the note`() {
+        val names = listOf("one.mp3", "two.mp3", "three.mp3", "four.mp3")
+        val scene = slowlyHosted("ytmsd-phone-deleted-while-waiting", 900L, names)
+        try {
+            scene.model.addRecordedChain("Slow Room", "7301", scene.host.port)
+            assertTrue("the first chain's sync never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.chains.value.first { it.name == "Slow Room" }.lastSynced > 0L })
+            val slow = scene.model.chains.value.first { it.name == "Slow Room" }
+            names.forEach { name -> File(scene.model.folderFor(slow), name).delete() }
+            scene.model.forceSync(slow)
+            assertTrue("the chain that was ordered never took the phone's worker: " +
+                scene.model.status.value.text, await(5_000) { scene.model.syncingKey.value == slow.key })
+
+            scene.model.addRecordedChain("Gone Room", "7303", scene.host.port)
+            assertTrue("a chain ordered behind a sync never went on the note: " +
+                scene.model.queuedSyncWords(), await(3_000) { scene.model.queuedSyncs.value.isNotEmpty() })
+            scene.model.deleteChain(scene.model.chains.value.first { it.name == "Gone Room" })
+            assertTrue("a crossed-off chain is still on the note: " + scene.model.queuedSyncWords(),
+                scene.model.queuedSyncs.value.isEmpty())
+
+            // The chain in front of it finishes, and the worker's next turn was the deleted chain's - which it
+            // does not take. The cards are what the person left them.
+            assertTrue("the chain in front never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.syncingKey.value == null })
+            Thread.sleep(1_500L)
+            assertFalse("a chain that was crossed off came back on the cards",
+                scene.model.chains.value.any { it.name == "Gone Room" })
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * A person pressing Scan while another chain is pulling files.
+     *
+     * This is the case that looked like a broken Scan: the search was asked on the same single thread as a
+     * sync, so it answered after the pull in front of it was over - minutes later on a big folder, and long
+     * after the person had given up on the page and typed the address in by hand. One address and one port are
+     * named here rather than searched, for the reason at the top of this file.
+     */
+    @Test
+    fun `a chain found by a search shows up while another chain is still pulling its files`() {
+        val names = (1..6).map { index -> "track$index.mp3" }
+        val scene = slowlyHosted("ytmsd-phone-scan-while-pulling", 900L, names)
+        try {
+            scene.model.addRecordedChain("Slow Room", "7301", scene.host.port)
+            assertTrue("the first chain's sync never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.chains.value.first { it.name == "Slow Room" }.lastSynced > 0L })
+            val slow = scene.model.chains.value.first { it.name == "Slow Room" }
+            names.forEach { name -> File(scene.model.folderFor(slow), name).delete() }
+            scene.model.scanTargetsForChecks = listOf("127.0.0.1")
+            scene.model.scanPortsForChecks = listOf(scene.host.port)
+
+            // Six files at 900 ms a file: about five seconds of the worker's time, and a search that has to
+            // answer inside it.
+            scene.model.forceSync(slow)
+            assertTrue("the chain that was ordered never took the phone's worker: " +
+                scene.model.status.value.text, await(5_000) { scene.model.syncingKey.value == slow.key })
+            scene.model.scanForChains("")
+
+            assertTrue("a search asked while a chain was pulling did not answer while the pull ran: " +
+                scene.model.status.value.text, await(2_500) { scene.model.found.value.isNotEmpty() })
+            assertEquals("the pull had already finished by the time the search answered, so this proves nothing",
+                slow.key, scene.model.syncingKey.value)
+            assertTrue("the search did not put the answering host on the Add Chain page: " +
+                scene.model.found.value.map { card -> card.label },
+                scene.model.found.value.any { card ->
+                    card.chain.ip == "127.0.0.1" && card.chain.port == scene.host.port
+                })
+            // The search's own words are not read here. The status line is the one voice the pages share, and
+            // the pull in front of it paints that line again with every file it lands, so a check that asks
+            // what the line said is a check that depends on which of the two wrote it last.
+            // The pull is left running for the checks above; take it down before the phone goes away.
+            scene.model.cancelRunningSyncs()
+            assertTrue("canceling left the phone marked as syncing: " + scene.model.status.value.text,
+                await(5_000) { scene.model.syncingKey.value == null })
         } finally {
             scene.close()
         }

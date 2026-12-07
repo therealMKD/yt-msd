@@ -22,6 +22,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -386,6 +387,37 @@ class SyncPageTest {
                             activity.addChainStatusLine, activity.settingsStatusLine)) {
             assertEquals(activity.statusLine.text.toString(), line.text.toString())
         }
+    }
+
+    /**
+     * The line the Sync page writes its note about waiting chains on.
+     *
+     * It is a line of its own and not the status line, because a sync paints that line again with every file
+     * it lands - and a note about a wait that is painted over in a second is a note nobody reads. With
+     * nothing waiting, the line is not on the screen at all: a phone with one chain owes a person an empty
+     * line they have to wonder about.
+     */
+    @Test
+    fun `the Sync page carries the note for the chains waiting behind the one that is syncing`() {
+        val activity = opened()
+        settle()
+        activity.syncButton.performClick()
+        settle()
+
+        assertEquals("a phone with nothing queued says something about a queue",
+            View.GONE, activity.syncQueuedLine.visibility)
+        assertEquals("", activity.syncQueuedLine.text.toString())
+
+        // Under the status line and above the cards: the two things a person watching a sync are already
+        // looking at, which is where a note about which chain is next belongs.
+        val page = activity.syncQueuedLine.parent
+        assertSame("the queue's note is not a line of the Sync page", activity.syncPage, page)
+        val column = page as ViewGroup
+        val at = column.indexOfChild(activity.syncQueuedLine)
+        assertSame("the note is not the line under the Sync page's status",
+            activity.syncStatusLine, column.getChildAt(at - 1))
+        assertSame("the note is not the line above the chain cards",
+            activity.chainCards.parent, column.getChildAt(at + 1))
     }
 
     @Test

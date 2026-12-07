@@ -142,7 +142,7 @@ class PhoneStyleTest {
         listOf(
             activity.developerBox to "Developer mode",
             activity.shuffleTabsBox to "Shuffle across tabs",
-            activity.carPlayBox to "Play when the car connects",
+            activity.carPlayBox to "Play when a car connects",
         ).forEach { (toggle, caption) ->
             assertTrue("$caption is not drawn as the app's own toggle", toggle is ToggleSwitch)
             val shape = toggle as ToggleSwitch

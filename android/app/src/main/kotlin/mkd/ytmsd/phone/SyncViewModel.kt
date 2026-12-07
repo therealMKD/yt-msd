@@ -161,6 +161,18 @@ class SyncViewModel : ViewModel() {
     val syncingKey: StateFlow<String?> = _syncing.asStateFlow()
 
     /**
+     * The chains that were ordered to sync and are waiting for the phone's one sync thread, in the order they
+     * were ordered.
+     *
+     * A phone syncs one chain at a time (see [syncChain]), so an order that arrives while a chain is pulling
+     * is not refused - it waits its turn on the same worker and runs when the pull in front of it is done.
+     * That is the honest answer, and it is an answer a person cannot see unless it is said: without this list
+     * a second Force Sync looks like a press that did nothing at all, on a card that says nothing is syncing.
+     */
+    private val _queued = MutableStateFlow<List<String>>(emptyList())
+    val queuedSyncs: StateFlow<List<String>> = _queued.asStateFlow()
+
+    /**
      * The number of the current run of syncs.
      *
      * Every sync is queued under the number the phone was on when it was ordered, and a sync whose number
@@ -345,6 +357,45 @@ class SyncViewModel : ViewModel() {
             }
         }
     }
+
+    /**
+     * The thread a search for chains is asked on, and nothing else.
+     *
+     * It is deliberately not [work], for the measurement thread's reason in the place a person notices most.
+     * [work] is a chain's sync - a pull of a folder that runs for minutes - and a person who presses Scan
+     * while another chain is pulling is a person who wants to know what else on the network they could add
+     * right now. A search queued behind that pull answers when the pull is over, which looks exactly like a
+     * Scan that does not work: the chain the person can reach by typing the address never comes up in the
+     * list they pressed Scan to read. Nothing a search does is shared with a sync - [PhoneSync.scan] opens
+     * its own probe sockets and reads none of the connection a sync is pulling over - so the two threads have
+     * no reason to wait for one another.
+     */
+    private val scans = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "yt-msd-scan").apply {
+            isDaemon = true
+            setUncaughtExceptionHandler { _, broken ->
+                Log.w("yt-msd", "chain search died and was survived: $broken")
+            }
+        }
+    }
+
+    /**
+     * The addresses a search asks, when a check has named them.
+     *
+     * Null is the networks this phone is on, which is what a person pressing Scan is asking for. A check
+     * names one address instead, for the reason written at the top of `SyncViewModelTest`: a check that
+     * walked this machine's subnet would be a check that passed or failed on what is plugged into it.
+     */
+    internal var scanTargetsForChecks: List<String>? = null
+
+    /**
+     * The ports a search asks, when a check has named them.
+     *
+     * A check names the one port the host it stands in front of is listening on: a host in a check is bound to
+     * a port this machine chose for it, which a search of [scanPorts] - the range a real host takes the first
+     * free port upward from - would only ask by luck.
+     */
+    internal var scanPortsForChecks: List<Int>? = null
 
     /**
      * The number of the recording the bar is standing on.
@@ -1142,6 +1193,11 @@ class SyncViewModel : ViewModel() {
      * [PhoneSync.scan] carries the difference down to the probe. A scan that finds nothing leaves the
      * list as it was - a person typing an address by hand is a person who expects what they typed to
      * still be in the box.
+     *
+     * The asking runs on [scans] and not on [work], so that a person who presses Scan while a chain is
+     * pulling gets their answer during the pull and not after it (see [scans]). The status line it writes is
+     * the one voice the four pages share, so a sync in the middle of a folder hears about the search for as
+     * long as its own next file takes to land.
      */
     fun scanForChains(code: String = "") {
         val wanted = code.trim()
@@ -1149,9 +1205,13 @@ class SyncViewModel : ViewModel() {
             "Scanning for visible chains ..."
         else
             "Scanning for chain $wanted ...")
-        work.submit {
+        scans.submit {
             val phone = sync ?: return@submit
-            val (found, words) = phone.scan(Lan.candidateTargets(), scanPorts(), wanted)
+            val (found, words) = phone.scan(
+                scanTargetsForChecks ?: Lan.candidateTargets(),
+                scanPortsForChecks ?: scanPorts(),
+                wanted,
+            )
             _found.value = found.map { card -> ChainCard(card, card.name.ifEmpty { "chain " + card.code }) }
             setStatus(words)
             Log.i("yt-msd", "scan(\"$wanted\"): ${found.size} chain(s)")
@@ -1247,6 +1307,12 @@ class SyncViewModel : ViewModel() {
      * chain: a sync is a queue of file pulls, and two of them competing for one radio are slower than
      * either.
      *
+     * An order that arrives while another chain holds the worker is not refused: it waits its turn on that
+     * same worker, and says so on the note [queuedSyncWords] writes - which is the only way a person who has
+     * just pressed Force Sync on a second card learns that the press was heard and is not wasted. The chain
+     * that holds the worker is the one [syncingKey] names, so the card that says syncing is the card that is
+     * pulling, and the waiting chains are named nowhere but the note until their own turn comes.
+     *
      * A sync carries the number of the pass it was queued in, and [cancelRunningSyncs] moves that
      * number, so a chain sitting in the queue behind a cancel does not start.
      */
@@ -1258,6 +1324,12 @@ class SyncViewModel : ViewModel() {
             setStatus("$title is syncing already. One chain at a time on a phone.")
             return
         }
+        if (_queued.value.contains(chain.key)) {
+            // The press a person is most likely to repeat. Saying the same words the note on the page says is
+            // the answer that the second press was heard the first time, and that it is not being run twice.
+            setStatus(queuedSyncWords().orEmpty())
+            return
+        }
         if (!manual) {
             val skip = SyncGate.reasonToSkip(chain, System.currentTimeMillis(), phone.currentSsid())
             if (skip != null) {
@@ -1266,14 +1338,40 @@ class SyncViewModel : ViewModel() {
             }
         }
         val pass = syncPass.get()
-        _syncing.value = chain.key
-        setStatus("Syncing $title" + syncingFrom(chain.address) + " ...")
+        // One chain at a time, so an order that comes in while the worker is busy waits its turn behind the
+        // order in front of it. The chain that has the worker keeps the flag - so the card that spins is the
+        // card that is pulling - and this one goes on the note until its own turn comes, which is the moment
+        // the two swap.
+        val waiting = _syncing.value != null || _queued.value.isNotEmpty()
+        if (waiting) _queued.value = _queued.value + chain.key else _syncing.value = chain.key
+        setStatus(if (waiting)
+            queuedSyncWords().orEmpty()
+        else
+            "Syncing $title" + syncingFrom(chain.address) + " ...")
         work.submit {
             if (pass != syncPass.get()) {
                 // A cancel came between this chain's place in the queue and its turn. It does not start,
-                // and it says nothing: the person pressed Cancel, and Cancel is what answered.
+                // and it says nothing: the person pressed Cancel, and Cancel is what answered - and Cancel
+                // took the whole note with it, so there is nothing left here to put right.
                 return@submit
             }
+            if (store.find(chain.key) == null) {
+                // The chain was crossed off between its order and its turn. A person who deleted a chain that
+                // was waiting is a person who did not want its files, and a cycle that ran anyway would write
+                // the record back and put the card up again.
+                _queued.value = _queued.value - chain.key
+                Log.i("yt-msd", "sync ${chain.key}: skipped, the chain was deleted while it waited")
+                return@submit
+            }
+            if (waiting) {
+                // This chain's turn has come: its card becomes the card that says syncing, and the line the
+                // person has been watching becomes the sync's own again. The flag moves before the note is
+                // shortened, so the repaint the note's own flow starts reads the sync that has just begun and
+                // not the one that has just ended.
+                _syncing.value = chain.key
+                setStatus("Syncing $title" + syncingFrom(chain.address) + " ...")
+            }
+            _queued.value = _queued.value - chain.key
             try {
                 val outcome = phone.syncChain(
                     chain,
@@ -1371,6 +1469,26 @@ class SyncViewModel : ViewModel() {
         if (developerMode.value) " ($address)" else ""
 
     /**
+     * The note the Sync page shows about the chains waiting for the phone's one sync thread, or null when
+     * nothing is waiting.
+     *
+     * A line of its own on the page, and not the status line, because the status line is the sync's own voice:
+     * it says something new with every file that lands, so a note written there is gone inside a second -
+     * which is the exact moment a person watching two chains wants to know which one is next.
+     */
+    fun queuedSyncWords(): String? =
+        queuedWords(cardTitle(_syncing.value), _queued.value.mapNotNull { key -> cardTitle(key) })
+
+    /**
+     * The name a chain's card is titled with, for a sentence that has to say which chain it means - and null
+     * for a key the cards no longer hold, which is a chain that was crossed off while it was syncing.
+     */
+    private fun cardTitle(key: String?): String? = key?.let { wanted ->
+        _chains.value.firstOrNull { it.key == wanted }
+            ?.let { chain -> chain.name.ifEmpty { chain.hostChainName.ifEmpty { chain.code } } }
+    }
+
+    /**
      * Stop the syncs running and queued, until the next sync check.
      *
      * A Force Sync on a chain whose host is answering slowly, and a timed pass that queued a sync for
@@ -1388,6 +1506,10 @@ class SyncViewModel : ViewModel() {
     fun cancelRunningSyncs() {
         syncPass.incrementAndGet()
         _syncing.value = null
+        // Every chain that was waiting its turn is waiting on a number that is no longer the phone's number,
+        // so it is taken off the note here as well as off the worker: the person said stop, and a page still
+        // naming a chain that is not going to run is a page arguing with them.
+        _queued.value = emptyList()
         // The one way to stop a pull in the middle of a file is to stop the socket it is reading, and a
         // pull that lost its socket is a file that did not arrive - which is the one outcome that leaves
         // nothing deleted and the chain's folder exactly as it was.
@@ -1416,6 +1538,9 @@ class SyncViewModel : ViewModel() {
         val ssid = phone.currentSsid()
         _chains.value.forEach { chain ->
             if (_syncing.value == chain.key) return@forEach
+            // A pass that queued a chain and ran again before that chain's turn came would queue it twice, and
+            // the person would wait for the same folder twice in a row.
+            if (_queued.value.contains(chain.key)) return@forEach
             val skip = SyncGate.reasonToSkip(chain, now, ssid)
             if (skip != null) {
                 setStatus("Skipped " + chain.name.ifEmpty { chain.code } + " - " + skip)
@@ -1533,6 +1658,8 @@ class SyncViewModel : ViewModel() {
         val store = store ?: return
         _chains.value = store.remove(chain.key)
         _hostLists.value = _hostLists.value - chain.key
+        // A chain that was waiting its turn is crossed off with the rest of them, and its turn does not run.
+        _queued.value = _queued.value - chain.key
         if (sync?.connectedKey == chain.key) sync?.close()
         if (_playing.value?.key == chain.key) {
             _playing.value = null
@@ -1758,6 +1885,9 @@ class SyncViewModel : ViewModel() {
         // The measurement thread goes the same way: a folder being walked for a label nobody is going to read
         // again is a disk being read for nothing.
         meterWork.shutdownNow()
+        // And the chain search with them: a network being asked about a window that has gone is 5,000 probes
+        // into nobody's answer.
+        scans.shutdownNow()
         beats.shutdownNow()
     }
 
@@ -1784,5 +1914,26 @@ class SyncViewModel : ViewModel() {
             "1 Week" to 7 * 86400,
             "Forever (Until Re-enabled)" to -1,
         )
+
+        /**
+         * The note that says a chain is waiting its turn behind the chain the phone is syncing.
+         *
+         * The waiting chains are named, because the question a person who has just pressed Force Sync on a
+         * second card is asking is whether that press was heard at all. [running] says whose sync they are
+         * waiting for; it is null in the one case where the chain that was syncing has been crossed off in the
+         * meantime, which is the case that has no name left to give.
+         */
+        fun queuedWords(running: String?, waiting: List<String>): String? {
+            if (waiting.isEmpty()) return null
+            val who = when (waiting.size) {
+                1 -> waiting.first()
+                2 -> waiting.joinToString(" and ")
+                else -> waiting.dropLast(1).joinToString(", ") + " and " + waiting.last()
+            }
+            val waits =
+                if (waiting.size == 1) "is queued to sync - it starts" else "are queued to sync - each starts"
+            val ahead = if (running == null) "the chain that is syncing finishes" else "$running finishes"
+            return "$who $waits as soon as $ahead."
+        }
     }
 }

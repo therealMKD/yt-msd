@@ -150,6 +150,16 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     internal lateinit var playerLine: TextView
     internal lateinit var syncStatusLine: TextView
     internal lateinit var addChainStatusLine: TextView
+
+    /**
+     * The Sync page's note about the chains waiting behind the one that is syncing, and gone when nothing is.
+     *
+     * The status line cannot carry it: that line is the sync's own voice and says something new with every
+     * file that lands, so a note written there is painted over a second later - which is the moment a person
+     * watching two chains wants to know that the second press was heard and when it runs (see
+     * [SyncViewModel.queuedSyncWords]).
+     */
+    internal lateinit var syncQueuedLine: TextView
     internal lateinit var settingsStatusLine: TextView
 
     /** The player page's two lines of news, carried in a block of their own so a window that has gotten
@@ -257,7 +267,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     internal lateinit var dataLine: TextView
 
     /**
-     * The Settings page's "Play when the car connects" switch.
+     * The Settings page's "Play when a car connects" switch.
      *
      * The one setting on this page whose off side is the default, because it is the one setting that lets the
      * app make a sound nobody pressed. What it does not do is keep the app alive to hear the car: that is the
@@ -1120,12 +1130,34 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         }
         column.addView(syncStatusLine)
 
+        // The chains waiting their turn behind the one that is pulling, in a line of their own under the
+        // status. It is under the status rather than in it for the reason on [syncQueuedLine], and it is
+        // outside the scroll of the cards so a person whose chains fill the screen still reads it.
+        syncQueuedLine = TextView(this).apply {
+            textSize = 12f
+            setTextColor(DesktopPalette.SECONDARY)
+        }
+        paintQueuedSyncs()
+        column.addView(syncQueuedLine)
+
         chainCards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(
             ScrollView(this).apply { addView(chainCards) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
         )
         return column
+    }
+
+    /**
+     * Put the queue's note on the Sync page, or take the line away with the last chain waiting.
+     *
+     * The words come from the view model, which is where the phone knows which chain has the worker and which
+     * are waiting behind it; this page only says them and hides them.
+     */
+    private fun paintQueuedSyncs() {
+        val words = model.queuedSyncWords()
+        syncQueuedLine.text = words.orEmpty()
+        syncQueuedLine.visibility = if (words == null) View.GONE else View.VISIBLE
     }
 
     /** A page's column: the padding every page has, so the four pages line up with one another. */
@@ -1615,8 +1647,8 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // Recents, the press of Stop, and the notification switch off. A car connecting to an app that is not
         // open in the background starts nothing, whatever this switch says, and the switch says so.
         carPlayBox = ToggleSwitch(this).apply {
-            text = "Play when the car connects"
-            contentDescription = "Play when the car connects"
+            text = "Play when a car connects"
+            contentDescription = "Play when a car connects"
             setChecked(model.carAutoPlay.value)
             setOnClickListener {
                 // The same rule as the switches above: the press asks for the other side, the watcher below puts
@@ -2870,6 +2902,12 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                     }
                 }
                 launch { model.chains.collectLatest { rebuildCards() } }
+                launch {
+                    // The chains waiting behind the one that is pulling. The worker's queue moves on its own
+                    // thread and at its own pace - a chain drops off the note the instant its turn comes - so
+                    // the note is watched and not asked about, the same as the cards above it.
+                    model.queuedSyncs.collectLatest { paintQueuedSyncs() }
+                }
                 launch { model.tabs.collectLatest { showTab(model.selectedTabKey.value) } }
                 launch { model.selectedTabKey.collectLatest { showTab(it) } }
                 // A tab pinned with a long press moves in the strip, and the strip repaints the pins.
