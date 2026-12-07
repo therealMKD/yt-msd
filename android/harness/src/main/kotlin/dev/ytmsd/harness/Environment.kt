@@ -71,8 +71,8 @@ internal fun buildDir(module: String): File {
 }
 
 /** The app the harness launches on a device, and the window inside it. */
-internal const val PHONE_PACKAGE = "dev.ytmsd.phone"
-internal const val PHONE_ACTIVITY = "dev.ytmsd.phone.MainActivity"
+internal const val PHONE_PACKAGE = "mkd.ytmsd.phone"
+internal const val PHONE_ACTIVITY = "mkd.ytmsd.phone.MainActivity"
 
 /** The tag the app logs under - `SyncViewModel` and `MainActivity` log to `ytmsd`. */
 internal const val PHONE_LOG_TAG = "ytmsd"

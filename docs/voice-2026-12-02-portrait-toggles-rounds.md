@@ -58,7 +58,7 @@ for, on a window that is short because it was never asked to turn.
 ## The Settings ticks become switches
 
 `developerBox` and `shuffleTabsBox` on `MainActivity` are now `Switch` where they were `CheckBox`, and they
-are drawn by the new `android/app/src/main/kotlin/dev/ytmsd/phone/Toggle.kt` - its `ToggleSwitch` class - and
+are drawn by the new `android/app/src/main/kotlin/mkd/ytmsd/phone/Toggle.kt` - its `ToggleSwitch` class - and
 not by the platform's switch style. The framework's switch is a groove with a knob standing above it - the knob
 taller than the groove, the groove thin, both painted with the theme's accent - and that is the shape that
 makes a screen of Android switches read as Android's, which is the look the person asked to be away from.
@@ -97,7 +97,7 @@ switches drawn this way and reads the setting back, so the shape is proved not t
 
 ## Every button wears the desktop's rounded box
 
-`android/app/src/main/kotlin/dev/ytmsd/phone/Rounded.kt` is new, and it is the one place the shape is
+`android/app/src/main/kotlin/mkd/ytmsd/phone/Rounded.kt` is new, and it is the one place the shape is
 written down. `Rounded.RADIUS_DP` is **7.5 dp**. The desktop's `QPushButton` corner is 4 px on a box
 about 28 px tall (`ui/stylesheet.py:114-119`) - 14 percent of the box it rounds - and the first pass
 here scaled the corner up by the phone's 44 dp touch floor and drew 10 dp, which is 23 percent of a
@@ -171,7 +171,7 @@ it named. `build_dir_cython/tmp/phone_playbar.ps1` names the emulator outright, 
 runs it as `--args=push start`. It builds `:app:assembleDebug`, then runs `adb -s <serial> install -r -t`
 on every answering device on **its own thread** - a thread each is what "at once" is made of, and it is
 what stops the emulator's install from queueing behind a phone whose "Allow USB debugging" prompt nobody
-has tapped - and with `start` it opens `dev.ytmsd.phone/.MainActivity` on each device and reads `pidof`
+has tapped - and with `start` it opens `mkd.ytmsd.phone/.MainActivity` on each device and reads `pidof`
 back. A device attached and not answering is named by its own state (`unauthorized`, `offline`) instead
 of being left out of the report, which is the difference between a push that installed on one phone and a
 push that reported one phone. Measured on this machine on 2 Dec 2026, with the `ytmsd_mvp` emulator as
@@ -190,7 +190,7 @@ device is the same call with `-s` naming it, and it is measured the first time t
 
 A phone that already has this app signed by another key - the Play Store's copy, an earlier build -
 answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. The report prints
-`adb -s <serial> uninstall dev.ytmsd.phone` and does not run it: an uninstall takes the app's data with
+`adb -s <serial> uninstall mkd.ytmsd.phone` and does not run it: an uninstall takes the app's data with
 it, which on this app is the saved hosts and the chain it paired with, and taking a phone's pairing down
 is a person's decision and not a side effect of a push. `adb install -r` is the reinstall that keeps that
 data, which is what every push here uses.

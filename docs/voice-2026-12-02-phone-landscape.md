@@ -138,7 +138,7 @@ what it was playing — which is what a rotation did to a phone with a search wo
 
 ## The checks
 
-`android/app/src/test/kotlin/dev/ytmsd/phone/ShuffleTabsTest.kt` — 9 checks, Robolectric, two chains with
+`android/app/src/test/kotlin/mkd/ytmsd/phone/ShuffleTabsTest.kt` — 9 checks, Robolectric, two chains with
 their files on the phone, the tests named in the words a person uses: the tick on the Settings page and off
 for a phone that has never been asked; the tick kept through `ChainStore` and through a window rebuilt;
 shuffle with the tick off drawing out of its own tab and only that tab; with the tick on drawing out of every

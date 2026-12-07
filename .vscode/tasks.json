@@ -295,7 +295,7 @@
             "options": { "cwd": "${workspaceFolder}\\android", "env": { "GRADLE_USER_HOME": "C:\\Users\\mason\\AppData\\Local\\yt-msd-build\\gradle-home" } },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
-            "detail": "Needs a device. Installs the debug APK, starts dev.ytmsd.phone, reads its pid and its own logcat tag - on the first device adb lists, which is the emulator when one is running. `Push To All Devices` is the task that names them all."
+            "detail": "Needs a device. Installs the debug APK, starts mkd.ytmsd.phone, reads its pid and its own logcat tag - on the first device adb lists, which is the emulator when one is running. `Push To All Devices` is the task that names them all."
         },
         {
             "label": "yt-msd: Harness Push To All Devices",

@@ -325,7 +325,7 @@ semicolon: the next person to boot `ytmsd_mvp` will ask the same question.
 ## 28 November 2026 - the phone plays, out loud, and says what it is doing
 
 Scan, pair, take, play ran end to end on the emulator against the real host on port 63350 with code 6767. The
-file that landed in `/data/data/dev.ytmsd.phone/files/yt-msd/` is byte-identical to `C:/Users/mason/Music/`
+file that landed in `/data/data/mkd.ytmsd.phone/files/yt-msd/` is byte-identical to `C:/Users/mason/Music/`
 (`db492fd4…549ec1`, 7,878,986 bytes both sides), and the sound came out of the phone.
 
 What the window now says, read off screenshots:
@@ -620,8 +620,8 @@ As of 28 Nov 2026 the harness is in the build and runs:
   `voice-2026-12-02-portrait-toggles-rounds.md` - works on every device that is answering, at once.
 - The tasks it names are the tasks this build has. `:protocol` is plain Kotlin/JVM, so its tests are
   `:protocol:test`, never `:protocol:testDebugUnitTest`; the app's unit checks are `:app:testDebugUnitTest` in
-  package `dev.ytmsd.phone` - `PhonePlayerTest`, `PlayQueueTest`, `SavedHostsTest`, `SyncViewModelTest`; the
-  handshake test is `dev.ytmsd.protocol.PhoneSessionTest`. `--tests dev.ytmsd.phone.HostFrameReceiverTest`,
+  package `mkd.ytmsd.phone` - `PhonePlayerTest`, `PlayQueueTest`, `SavedHostsTest`, `SyncViewModelTest`; the
+  handshake test is `dev.ytmsd.protocol.PhoneSessionTest`. `--tests mkd.ytmsd.phone.HostFrameReceiverTest`,
   which is what the first rebuild named, answers `No tests found for given includes`: a harness that names a
   test class the module does not have reports a test run Gradle refused to start.
 - The desktop gate is the ten probes `GUI Source Code/GUI Test Suite` is made of, in the order the suite README
@@ -659,7 +659,7 @@ the AVD, emulator, device and app this voice note already measured.
 | `desktop` | 10 probes - 565 + 257 + 39 + 362 + 75 + 70 + 42 + 16 + 14 + 14 = **1454 checks** - `RESULT: pass - desktop gate` |
 | `emulator status` | `avd - ytmsd_mvp`, `headless - true`, `recorded - false` (no record: no emulator started by the harness), `process - 406720`, `devices - emulator-5554` - `RESULT: pass - emulator status - running` |
 | `emulator` | `emulator 'ytmsd_mvp' already running` - a device was attached, so the harness started nothing and touched nothing - `RESULT: pass - emulator start - already running` |
-| `phone-scratch` | `device emulator-5554`, `apk ... app-debug.apk - 5898194 bytes`, `Performing Streamed Install` / `Success`, `am start -W -n dev.ytmsd.phone/.MainActivity` → `Status: ok`, `LaunchState: COLD`, `TotalTime: 828`, `app running as pid 4302`, the launch's own `START ... cmp=dev.ytmsd.phone/.MainActivity` and `Displayed dev.ytmsd.phone/.MainActivity for user 0: +828ms`, and `the app's own ytmsd lines - 0` - `RESULT: pass - phone scratch probe` |
+| `phone-scratch` | `device emulator-5554`, `apk ... app-debug.apk - 5898194 bytes`, `Performing Streamed Install` / `Success`, `am start -W -n mkd.ytmsd.phone/.MainActivity` → `Status: ok`, `LaunchState: COLD`, `TotalTime: 828`, `app running as pid 4302`, the launch's own `START ... cmp=mkd.ytmsd.phone/.MainActivity` and `Displayed mkd.ytmsd.phone/.MainActivity for user 0: +828ms`, and `the app's own ytmsd lines - 0` - `RESULT: pass - phone scratch probe` |
 
 `emulator stop` is measured below, in the section that opens this machine's AVD on the screen - it is the one
 command that is destructive by design, and measuring it means putting down a device somebody was using. The
@@ -738,7 +738,7 @@ with the `...navbar.gestural` disable beside it lands `navigation_mode` at 0, `c
 `[x] ...navbar.threebutton`, and the Back / Home / Overview bar is on the screen and survives a reboot.
 
 `phone-scratch` put the app on the window (install `Success`, `Status: ok`, `LaunchState: COLD`,
-`Displayed dev.ytmsd.phone/.MainActivity for user 0: +928ms`, pid 3013), and a press was read off the window
+`Displayed mkd.ytmsd.phone/.MainActivity for user 0: +928ms`, pid 3013), and a press was read off the window
 itself - the coordinates taken from `uiautomator dump`, and three seconds given to the window before anything is
 read, which is the insets rule written above:
 

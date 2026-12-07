@@ -106,7 +106,7 @@ in when it arrived mid-pull.
 
 ## The checks — `RotationTest`, R1-R12
 
-`android/app/src/test/kotlin/dev/ytmsd/phone/RotationTest.kt`, Robolectric, with a `CountingPlayer` handed to
+`android/app/src/test/kotlin/mkd/ytmsd/phone/RotationTest.kt`, Robolectric, with a `CountingPlayer` handed to
 the window through `SyncViewModel.playerFactoryForChecks`, and the window's view model named before
 `onCreate` through `MainActivity.modelFactoryForChecks`. What is being measured is "was `prepare()` with
 `playWhenReady` called again", and no check should have to put a decoder, a file and a speaker on this

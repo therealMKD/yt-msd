@@ -11,7 +11,7 @@
 // it, so there was nothing to restore it from). The command surface, the RESULT line and the checks are the
 // same work the original did; the comments here are written again, not recovered. The rebuild names the
 // tasks this build really has (`:protocol:test`, not a `testDebugUnitTest` on a plain Kotlin/JVM module;
-// `dev.ytmsd.phone`, the app's own package) and runs the desktop gate the desktop suite really has - the ten
+// `mkd.ytmsd.phone`, the app's own package) and runs the desktop gate the desktop suite really has - the ten
 // probes in `GUI Source Code/GUI Test Suite`, the same list `build_dir_cython/android_desktop_suite.ps1`
 // runs. That script is and stays ground truth over this work; where the two disagree, it is right. The run
 // that measured this file is the 28 November section of `docs/voice-2026-11-26-android-client.md`.
@@ -756,7 +756,7 @@ private class DeviceRun(var ok: Boolean = false, var note: String = "")
  *
  * A phone that already has this app from somewhere else - the Play Store, a build signed with another key -
  * answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and the answer to that is an uninstall first. This harness
- * prints that command and does not run it: `adb uninstall dev.ytmsd.phone` takes the app's data with it,
+ * prints that command and does not run it: `adb uninstall mkd.ytmsd.phone` takes the app's data with it,
  * which on this app is the saved hosts and the chain it paired with. Taking a phone's pairing down is a
  * person's decision, and not a side effect of a push.
  */

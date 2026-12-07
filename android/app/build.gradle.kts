@@ -20,19 +20,39 @@ val buildRoot = File(System.getenv("LOCALAPPDATA")
 layout.buildDirectory.set(buildRoot)
 
 // --- DEVELOPMENT BUILD NUMBER ---
-// The version is 3.5.<build>, where <build> is a zero-padded counter that rises by exactly 1 on every
+// The version is 4.0.<build>, where <build> is a zero-padded counter that rises by exactly 1 on every
 // build. The counter lives outside OneDrive (beside the redirected build output, in `yt-msd-build/`, the
 // parent of `app/`) so the build can read and rewrite it without OneDrive locking it. The configuration
 // phase only reads it - configuration runs several times per invocation, so a write here would jump the
 // number by more than 1. The single write is the `bumpBuildNumber` task below, registered to run once at
-// the end of the build. The name a person reads on the Settings page is this name.
+// the end of the build. The name a person reads on the Settings page is this name. The 4.0 in front of it is
+// the app's own major: it moved to 4.0 when the app's own id moved to `mkd.ytmsd.phone`, because a phone
+// that gets the app under a new id gets a new app, whatever the code inside says.
 val buildNumberFile = buildRoot.parentFile.resolve("build_number.txt")
 val buildNumber = if (buildNumberFile.exists()) {
     (buildNumberFile.readText().trim().toIntOrNull() ?: 1)
 } else {
     1
 }
-val devVersionName = "3.5.%03d".format(buildNumber)
+val devVersionName = "4.0.%03d".format(buildNumber)
+
+// --- RELEASE SIGNING ---
+// The release APK a person sideloads is signed with this app's own key, and the key is not in the repository:
+// a signing key committed to a public tree is a key anybody can publish an upgrade with, and an upgrade is
+// the one thing a signature is there to vouch for. The key lives beside the redirected build output, out of
+// OneDrive's reach and out of git, and its location and passphrase can be named from the environment
+// (`YTMSD_KEYSTORE`, `YTMSD_KEYSTORE_PASSWORD`) so another machine needs no code change - the passphrase is
+// otherwise read from the text file kept beside the key, which is where this machine keeps it.
+//
+// A machine that does not have the key still builds: the release is left unsigned, which says so on the
+// archive's own name, rather than failing a build that came to check something else.
+val releaseKeystore = System.getenv("YTMSD_KEYSTORE")?.let { File(it) }
+    ?: buildRoot.parentFile.resolve("keys").resolve("yt-msd-release.jks")
+val releaseKeyPass: String? = System.getenv("YTMSD_KEYSTORE_PASSWORD")
+    ?: runCatching { File("${releaseKeystore.path}.txt").readText().trim() }
+        .getOrNull()?.takeIf { it.isNotEmpty() }
+// The one key inside the store, named at the store's making.
+val RELEASE_KEY_ALIAS = "yt-msd"
 
 // The one place the counter is advanced. It is a task (which runs once, in the execution phase, not the
 // multi-run configuration phase) and is wired to run after the debug APK is assembled, so every build of
@@ -59,19 +79,25 @@ val phoneSessionFixture: String =
             .absolutePath
 
 android {
-    namespace = "dev.ytmsd.phone"
+    // The app's name in the phone's terms, and the id it installs under: `mkd.ytmsd.phone`, named under the
+    // same prefix the author's winget package is, so the phone, the archive and the source tree all call this
+    // app the same thing. `:protocol` keeps its own `dev.ytmsd.protocol`: it is shared with the desktop, and
+    // its name is a contract and not a label.
+    namespace = "mkd.ytmsd.phone"
     // API 36, with build-tools 36.0.0 installed: the API level this toolchain compiles end to end - AGP 8.13
     // compiles it, and Robolectric 4.15.1, which runs the app's own checks on this desktop's JVM, ships an
     // Android 16 (`sdk 36`) image, which is what a `compileSdk = 36` unit check needs to exist in.
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.ytmsd.phone"
+        applicationId = "mkd.ytmsd.phone"
         // The lowest Android this app is written for. 26 is where the Java time and file APIs the protocol
         // layer uses exist on a phone, so no compatibility shim is needed between the two copies of it.
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
+        // The number the phone installs by. It rose to 4 with the 4.0 name, and it is the same number the
+        // debug build carries: the two archives are the same app, and one is not an upgrade of the other.
+        versionCode = 4
         versionName = devVersionName
         // Chaquopy's CPython is a native component: name the ABIs to bundle. arm64-v8a for phones, x86_64
         // for the current emulator. (armeabi-v7a / x86 only carry Python 3.11-and-older; 3.8 runs on all.)
@@ -89,9 +115,26 @@ android {
         buildConfig = true
     }
 
+    // Made only when this machine has the key: `signingConfigs` entries that point at a file that is not there
+    // are a build that cannot be configured at all, and a machine that came to run the checks should be able
+    // to run them. See the release signing block above the `android` block.
+    if (releaseKeystore.exists() && releaseKeyPass != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = releaseKeyPass
+                keyAlias = RELEASE_KEY_ALIAS
+                keyPassword = releaseKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            // The archive a person sideloads is signed with this app's own key when this machine holds it.
+            // Without the key the release is still assembled, and AGP says `unsigned` on its name.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

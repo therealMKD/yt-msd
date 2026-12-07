@@ -57,7 +57,7 @@ $sdk = (Get-Content -LiteralPath (Join-Path $root "local.properties") |
     Select-String '^sdk.dir=(.*)$').Matches[0].Groups[1].Value
 $sdk = $sdk -replace '\\:', ':' -replace '\\\\', '\'
 $adb = Join-Path $sdk "platform-tools\adb.exe"
-$pkg = "dev.ytmsd.phone"
+$pkg = "mkd.ytmsd.phone"
 # BUILD PERFORMANCE: Build output is redirected outside OneDrive (see app/build.gradle.kts).
 $apk = Join-Path $env:LOCALAPPDATA "yt-msd-build\app\outputs\apk\debug\app-debug.apk"
 if (-not (Test-Path $apk)) {

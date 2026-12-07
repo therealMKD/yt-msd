@@ -25,6 +25,23 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!--
+      The two the phone asks in return for letting the app hear its own car arrive, which is what "Play when the
+      car connects" is (see CarAutoPlay). `BLUETOOTH_CONNECT` is the narrow one from Android 12: it lets the app
+      read the devices the phone is paired with and hear a device's connection change - it is not the right to
+      connect to anything, to scan, or to know where the phone is, and no scan and no location is asked for.
+      `BLUETOOTH` is the older, install-time name for the same hearing, kept only for the phones that never got
+      the narrow one; on newer phones the manifest asks for nothing that Android 12 split out.
+
+      Asked for on the press of the switch and not at install, the way the notification's leave is (see
+      MainActivity.askBluetoothLeave). The app works without it - it simply hears no car - and the Settings page's
+      line says that rather than pretending the switch is armed.
+    -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <application
         android:label="yt-msd"
         android:icon="@mipmap/ic_launcher"

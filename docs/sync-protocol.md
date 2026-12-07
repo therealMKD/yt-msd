@@ -458,7 +458,7 @@ and as checks, so that a change here has to be made in every one of them at once
 | `GUI Source Code/GUI Test Suite/fixtures/protocol/phone_session.json` | the recording: `AUTH`, `GET_INDEX`, three `PULL_FILE`s, `GET_CONFIG`, two `PING`s, and the bodies that arrived | `FixtureContractTest`, and `PhoneSessionTest` in `:protocol` |
 | `android/protocol/src/main/kotlin/dev/ytmsd/protocol/` | `Protocol.kt` (names and version rules), `Json.kt`, `Wire.kt`, `WireClient.kt`, `Transfer.kt`, `Lan.kt`, `Beacon.kt`, `Discovery.kt`, `Keys.kt`, `Restore.kt` | `android/protocol/src/test/kotlin/...` |
 | `android/protocol/src/testFixtures/kotlin/dev/ytmsd/protocol/testing/` | `PhoneSession.kt` (the recording, loaded), `ScriptedHost.kt` (a host that answers out of the recording on a loopback socket), `FixtureLibrary.kt` (the MP3s the recording names) | used by the checks above and by the app's own checks |
-| `android/app/src/main/kotlin/dev/ytmsd/phone/SyncViewModel.kt` | the phone's side of a session as state: hosts found, the host's list, the pull into the app's own library folder, the player | `android/app/src/test/kotlin/dev/ytmsd/phone/SyncViewModelTest.kt`, under Robolectric against `ScriptedHost` |
+| `android/app/src/main/kotlin/mkd/ytmsd/phone/SyncViewModel.kt` | the phone's side of a session as state: hosts found, the host's list, the pull into the app's own library folder, the player | `android/app/src/test/kotlin/mkd/ytmsd/phone/SyncViewModelTest.kt`, under Robolectric against `ScriptedHost` |
 
 Running them, on a desktop with no phone:
 
@@ -602,7 +602,7 @@ came out of the phone. What the phone taught on the way:
   - **A press is swallowed while the keyboard is animating in.** After typing into the code box, send
     `keyevent 111` and wait two seconds before the next tap: during the insets animation the tap does not reach
     the app, and a button that is wired correctly looks exactly like a button that does nothing. The log line
-    naming it is `force finish cuj, time out: J<IME_INSETS_SHOW_ANIMATION::0@0@dev.ytmsd.phone>`, and no amount
+    naming it is `force finish cuj, time out: J<IME_INSETS_SHOW_ANIMATION::0@0@mkd.ytmsd.phone>`, and no amount
     of tapping the right coordinates helps.
   - **The volume slider sits about 56 pixels below the button row once the video view has appeared**, and a
     slider's touch area is generous. Presses aimed at the row at y 1900 moved `STREAM_MUSIC` from 13 to 11 and
