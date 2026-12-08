@@ -2299,8 +2299,8 @@ check("AA18 a restore that fetches and re-searches back to back keeps its own fe
       and "self.perform_search(is_playlist=is_pl, keep_fetch_vid_id=v_id)" in _source)
 check("AA19 picking a track asks for the stopping, keeping its own resolution",
       "self._cancel_superseded_stream_fetches(keep_vid_id=vid_id)" in _play_window)
-check("AA20 both the play path and the reload path read superseded as not a failure",
-      _source.count("except StreamFetchSupersededError:") == 2,
+check("AA20 the play path, the retry loop and the reload path all read superseded as not a failure",
+      _source.count("except StreamFetchSupersededError:") == 3,
       _source.count("except StreamFetchSupersededError:"))
 check("AA21 a batch announces itself in the click that asked for it, before any yt-dlp answers",
       _source.count('self.dl_progress_signal.emit(f"(0/{self._batch_total_count}) Starting "') == 1
@@ -3491,12 +3491,19 @@ check("AH5 a track that does start pays the skipping allowance back",
 RESOLVE_CALLS.clear()
 app_ah2 = app_that_walks(fail_for={"vid1"})
 app_ah2.play_result(app_ah2.search_results[1])   # the listener clicked that row themselves
-wait_for(lambda: app_ah2.search_failed_signal.calls)
+# What a resolution that came back empty raises now is the stream's own signal, not the search's.
+# The listener is not being told their search failed - the search answered, and this one row has
+# no stream - so waiting on the old signal here would only be a wait for nothing.
+wait_for(lambda: app_ah2.stream_fetch_failed_signal.calls)
 time.sleep(0.3)
 check("AH6 a track the listener picked is theirs to retry - nothing plays behind their click",
       app_ah2.playback_started_signal.calls == [] and app_ah2._stream_skip_streak == 0
       and app_ah2.playback_index == 1,
       (app_ah2.playback_started_signal.calls, app_ah2._stream_skip_streak, app_ah2.playback_index))
+check("AH6a and a row with no stream is carried as that row's failure, never as a failed search",
+      app_ah2.stream_fetch_failed_signal.calls == [("vid1", False)]
+      and app_ah2.search_failed_signal.calls == [],
+      (app_ah2.stream_fetch_failed_signal.calls, app_ah2.search_failed_signal.calls))
 
 
 RESOLVE_CALLS.clear()
@@ -3545,9 +3552,28 @@ app_ah5.stream_fetch_failed_signal.emit("vid1", False)   # a track the listener 
 check("AH11 the same failure raised by a manual pick starts nothing either",
       RESOLVE_CALLS == [] and app_ah5._stream_skip_streak == 0,
       (RESOLVE_CALLS, app_ah5._stream_skip_streak))
+check("AH11a and the listener is told it is that row which has no stream, in red, and not that their search failed",
+      any(text.startswith("No stream for Track 1") and colour == "#E31E24"
+          for text, _p, colour in app_ah5.status_messages)
+      and not any(text.startswith("Search failed") for text, _p, _c in app_ah5.status_messages),
+      app_ah5.status_messages)
 
-_ah_fetch = _source[_source.index("def bg_fetch"):][:3000]
-_ah_handler = _source[_source.index("def _on_stream_fetch_failed"):][:2400]
+
+def _method_source(anchor):
+    """The text of one function: from the `def` the anchor names to the next `def` indented no
+    deeper than that one is.
+
+    A fixed run of characters after an anchor is the wrong window the moment anyone adds a comment
+    inside the function, which is how AH12 and AH14 came to be reading the wrong code. The same
+    lesson Z41 records about the stream-liveness block, applied to the stream-failure checks."""
+    _at = _source.index(anchor)
+    _pad = _at - (_source.rfind("\n", 0, _at) + 1)
+    _next = re.search(r"(?m)^ {0,%d}def " % _pad, _source[_at + len(anchor):])
+    return _source[_at:] if _next is None else _source[_at:_at + len(anchor) + _next.start()]
+
+
+_ah_fetch = _method_source("def bg_fetch")
+_ah_handler = _method_source("def _on_stream_fetch_failed")
 check("AH12 bg_fetch reports a failed resolution to that handler, saying whether the player made the pick",
       "self.stream_fetch_failed_signal.emit(vid_id, bool(from_nav))" in _ah_fetch
       and "stream_fetch_failed_signal = Signal(str, bool)" in _source)
@@ -3563,6 +3589,12 @@ check("AH14 the allowance is a constant the program holds, not a number only the
 check("AH15 a started track clears the allowance, so a later dead row gets the same three tries",
       "self._stream_skip_streak = 0"
       in _source[_source.index("def _on_playback_started"):][:900])
+check("AH16 nowhere on the play path is a row that would not resolve still reported as a failed search",
+      "search_failed_signal.emit()" not in _ah_fetch
+      and "No stream for {title}" in _ah_handler
+      and "self._on_status_update" in _ah_handler,
+      ("search_failed_signal.emit()" in _ah_fetch, "No stream for {title}" in _ah_handler,
+       "self._on_status_update" in _ah_handler))
 unpatch()
 
 # ============================================================================
@@ -3811,7 +3843,7 @@ check("AJ11 a result row asks the shared pool for its picture, and raises nothin
       (_aj_raised, _aj_build._thumb_fetch_pool.submitted))
 check("AJ12 no row starts a thread of its own, and a fetch for a replaced list stops short of the cache",
       "threading.Thread(target=self._fetch_thumbnail" not in _source
-      and "if generation != self._thumb_generation:" in _source[_source.index("def _fetch_thumbnail"):][:1400],
+      and "if generation != self._thumb_generation:" in _method_source("def _fetch_thumbnail"),
       _source.count("threading.Thread(target=self._fetch_thumbnail"))
 check("AJ13 closing the window cancels the thumbnail fetches still queued",
       "_thumb_pool.shutdown(wait=False, cancel_futures=True)" in _source[_source.index("def shutdown_for_exit"):][:1500])
@@ -4163,6 +4195,8 @@ class _AL_Pane:
     clear_result_ui = mod.MainApp.clear_result_ui
     _cached_thumbnail = mod.MainApp._cached_thumbnail
     _thumbnail_cache_lock = mod.MainApp._thumbnail_cache_lock
+    _thumbnail_wants_a_fetch = mod.MainApp._thumbnail_wants_a_fetch
+    _thumb_fetch_lock = mod.MainApp._thumb_fetch_lock
     _recheck_thumb_hover = lambda self: None      # the pass ends settling a play button; not under test
 
     def __init__(self, videos):
@@ -4173,6 +4207,8 @@ class _AL_Pane:
         self.thumbnail_cache_size = 0
         self._thumbnail_lock = _AK_threading.Lock()
         self._thumb_generation = 0
+        self._thumb_inflight = {}          # the pictures being fetched right now
+        self._thumb_failed_at = {}         # and the ones the last ask could not get
         self._playback_box = None
         self.accent_color_name = "Blue"
         self._thumb_fetch_pool = _AJ_Pool()
@@ -4205,6 +4241,7 @@ class _AL_Pane:
 
 
 from yt_msd.ui.widgets import THUMBNAIL_PREFETCH_ROWS as _AL_CAP
+from yt_msd.ui.widgets import THUMBNAIL_RETRY_WAIT_SECONDS as _AL_REST
 
 _al_videos = [{"id": "alP%02d" % _i, "title": "Row %d" % _i, "channel": "Chan"} for _i in range(30)]
 _al_pane = _AL_Pane(_al_videos)
@@ -4221,7 +4258,256 @@ check("AL7 the rows on screen are asked for ahead of the prefetch, and the prefe
       _al_asked[:len(_al_built)] == _al_built and bool(_al_prefetch)
       and _al_prefetch[0] == "alP%02d" % len(_al_built),
       (_al_asked[:len(_al_built) + 2], _al_prefetch[:4]))
+
+# AL8-AL10: the rows already on screen, built, and still wearing nothing. A row is only ever
+# asked for once when it is built, so anything that went wrong with that one ask - a reset
+# connection, a fetch cancelled by the search that replaced the list, a picture trimmed out from
+# under a row that stayed on screen - left the row grey until the listener scrolled it out of the
+# pane and back to make it build again. The pass now asks again for the rows it can see, and the
+# three reasons not to ask are the ones that would make it a storm.
+# The pass is run again on the pane AL6 ran it on: the rows it built there are still built and
+# still without a picture, and a second pass is exactly what a scroll of the same pane is. (A
+# second pane of this shape is not to be had: closing the first one's area once a second one
+# exists faults inside Qt - the harness's problem, not the program's.)
+_al_pane._thumb_fetch_pool.submitted.clear()       # the pass above asked when it built these rows
+_al_pane.lazy_load_visible_results()
+_al_swept = _al_pane.asked_ids()
+check("AL8 rows on screen that were built and never got a picture are asked for again, ahead of the rows below the screen",
+      _al_swept[:len(_al_built)] == _al_built and bool(_al_swept[len(_al_built):])
+      and len(set(_al_swept)) == len(_al_swept),
+      (_al_swept[:len(_al_built) + 2], _al_built[:2]))
+
+_al_owed = _al_built[:3]
+_al_pane._thumb_failed_at[_al_owed[0]] = time.monotonic()    # the ask that just failed
+_al_pane._thumb_inflight[_al_owed[1]] = time.monotonic()     # an ask still running
+_al_pane.thumbnail_cache[_al_owed[2]] = mod.cover_thumbnail(_aj_arriving(2))   # already got it
+_al_pane._thumb_fetch_pool.submitted.clear()
+_al_pane.lazy_load_visible_results()
+_al_refused = set(_al_pane.asked_ids())
+check("AL9 the pass asks nothing for a picture that is kept, already being fetched, or resting after a failure",
+      not (set(_al_owed) & _al_refused), sorted(set(_al_owed) & _al_refused))
+_al_pane._thumb_failed_at[_al_owed[0]] = time.monotonic() - _AL_REST - 1   # the rest is over
+_al_pane._thumb_inflight.pop(_al_owed[1])
+_al_pane._thumb_fetch_pool.submitted.clear()
+_al_pane.lazy_load_visible_results()
+_al_reasked = set(_al_pane.asked_ids())
+check("AL10 and the same two rows are asked for again once the failure has had its rest",
+      set(_al_owed[:2]) <= _al_reasked and _al_owed[2] not in _al_reasked, sorted(_al_reasked)[:6])
 _al_pane.results_area.close()
+
+# ---------------------------------------------------------------------------
+# AM. the same picture is asked for once, tried three times, and then rested on.
+#     The report is that a whole window of thumbnails went grey at once and two or
+#     three stayed grey for the rest of the session. Three things made that. A row is
+#     built again every time it scrolls back into view, and every one of those builds
+#     sent its own request for a picture a prefetch was already downloading, so one
+#     scroll spent a dozen requests on six pictures and the workers were busy with
+#     duplicates while the rows on screen waited. A download that failed once was
+#     never asked for again, for the life of the session, for that track. And a
+#     search burst eats one or two of a dozen near-simultaneous requests, which is
+#     the pattern that greys a window and is over by the next second.
+# ---------------------------------------------------------------------------
+print("=" * 72)
+print("AM. the same picture is claimed once, tried three times, and then rested on")
+
+from yt_msd.ui.widgets import (THUMBNAIL_FETCH_ATTEMPTS as _AM_ATTEMPTS,
+                               THUMBNAIL_RETRY_SECONDS as _AM_WAIT,
+                               THUMBNAIL_RETRY_WAIT_SECONDS as _AM_REST)
+import urllib.request as _AM_request          # the module the entry point downloads through
+
+
+class _AM_Download:
+    """The download, counted, that answers with a cut socket the first `fails` times and a real
+    JPEG after that - the shape of a search burst that eats one or two of its own requests."""
+
+    def __init__(self, fails, payload):
+        self.fails, self.payload, self.calls = fails, payload, []
+
+    def __call__(self, request, *args, **kwargs):
+        self.calls.append(request)
+        if len(self.calls) <= self.fails:
+            raise OSError("[WinError 10054] An existing connection was forcibly closed by the remote host")
+        return _AK_Response(self.payload)
+
+
+_am_tired = _ak_wired(_aj_app(vid="amTired"))
+_am_late = _ak_wired(_aj_app(vid="amLate"))
+_am_busy = _ak_wired(_aj_app(vid="amBusy"))
+_am_never = _AM_Download(_AM_ATTEMPTS, _ak_jpeg(31))
+_am_short = _AM_Download(1, _ak_jpeg(32))
+_am_busy_download = _AM_Download(0, _ak_jpeg(33))
+with seam.patched("THUMBNAIL_RETRY_SECONDS", 0.01):   # the wait between tries, not the fact of one
+    try:
+        _AM_request.urlopen = _am_never
+        _am_tired._fetch_thumbnail({"id": "amTired"})
+        _pump()
+        _AM_request.urlopen = _am_short
+        _am_late._fetch_thumbnail({"id": "amLate"})
+        _pump()
+        _am_busy._claim_thumbnail_fetch("amBusy")     # a prefetch got there first
+        _AM_request.urlopen = _am_busy_download
+        _am_busy._fetch_thumbnail({"id": "amBusy"})
+        _pump()
+    finally:
+        _AM_request.urlopen = _AK_urlopen
+
+check("AM1 a picture that will not download is asked for the number of times the program says, and no more",
+      len(_am_never.calls) == _AM_ATTEMPTS and _AM_ATTEMPTS == 3,
+      (len(_am_never.calls), _AM_ATTEMPTS))
+check("AM2 a track whose picture would not come is written down as one to rest on, and nothing is painted for it",
+      getattr(_am_tired, "_thumb_failed_at", {}).get("amTired") is not None
+      and _am_tired.thumbnails_loaded_signal.emitted == [] and "amTired" not in _am_tired.thumbnail_cache,
+      (getattr(_am_tired, "_thumb_failed_at", {}), _am_tired.thumbnails_loaded_signal.emitted))
+check("AM3 a picture that answers on a later try is painted, and it stops asking the moment it has one",
+      len(_am_short.calls) == 2 and 2 < _AM_ATTEMPTS
+      and len(_am_late.thumbnails_loaded_signal.emitted) == 1
+      and "amLate" in _am_late.thumbnail_cache
+      and "amLate" not in getattr(_am_late, "_thumb_failed_at", {}),
+      (len(_am_short.calls), _AM_ATTEMPTS, len(_am_late.thumbnails_loaded_signal.emitted),
+       getattr(_am_late, "_thumb_failed_at", {})))
+check("AM4 a picture already being fetched is not fetched a second time by the row that asked after it",
+      _am_busy_download.calls == [] and _am_busy.thumbnails_loaded_signal.emitted == []
+      and "amBusy" in getattr(_am_busy, "_thumb_inflight", {}),
+      (_am_busy_download.calls, getattr(_am_busy, "_thumb_inflight", {})))
+
+_am_wants = _ak_wired(_aj_app(with_label=False))
+_am_wants.thumbnail_cache["amCache"] = mod.cover_thumbnail(_aj_arriving(34))
+_am_wants._claim_thumbnail_fetch("amFlight")
+_am_wants._release_thumbnail_fetch("amRest", failed=True)
+_am_wants._thumb_failed_at["amRested"] = time.monotonic() - _AM_REST - 1
+_am_wants._thumb_failed_at["amRest"] = time.monotonic()
+check("AM5 the question fetch and sweep both ask answers no to a cached, an in-flight or a resting picture, and yes once it has rested",
+      not _am_wants._thumbnail_wants_a_fetch("amCache")
+      and not _am_wants._thumbnail_wants_a_fetch("amFlight")
+      and not _am_wants._thumbnail_wants_a_fetch("amRest")
+      and _am_wants._thumbnail_wants_a_fetch("amRested")
+      and _am_wants._thumbnail_wants_a_fetch("amNever"),
+      [_n for _n in ("amCache", "amFlight", "amRest", "amRested", "amNever")
+       if _am_wants._thumbnail_wants_a_fetch(_n) != (_n in ("amRested", "amNever"))])
+
+_am_cancelled = _ak_wired(_aj_app(vid="amGone"))
+_am_cancelled_calls = []
+try:
+    _AM_request.urlopen = _ak_superseded_urlopen(_ak_jpeg(35), _am_cancelled_calls, _am_cancelled)
+    _am_cancelled._fetch_thumbnail({"id": "amGone"})
+    _pump()
+finally:
+    _AM_request.urlopen = _AK_urlopen
+check("AM6 a fetch the new search cancelled is let go, not left claiming its track is still being fetched",
+      _am_cancelled_calls and getattr(_am_cancelled, "_thumb_inflight", None) == {}
+      and not getattr(_am_cancelled, "_thumb_failed_at", {})
+      and _am_cancelled.thumbnails_loaded_signal.emitted == [],
+      (len(_am_cancelled_calls), getattr(_am_cancelled, "_thumb_inflight", None),
+       getattr(_am_cancelled, "_thumb_failed_at", {})))
+
+_am_reset = _ak_wired(_aj_app(vid="amReset"))
+_am_reset._release_thumbnail_fetch("amReset", failed=True)   # the ask that failed, just now
+_am_reset._drop_thumbnail_cache()               # the search that replaced the list it failed on
+check("AM7 a new search does not make a track that came back in it wait out the rest its old list earned",
+      "amReset" not in getattr(_am_reset, "_thumb_failed_at", {}) and _am_reset._thumb_generation == 1,
+      (getattr(_am_reset, "_thumb_failed_at", {}), _am_reset._thumb_generation))
+check("AM8 the tries, the wait and the rest are constants the program holds, not numbers only the harness reads",
+      all(f"{_name} = {_value}" in _source for _name, _value in
+          (("THUMBNAIL_FETCH_ATTEMPTS", _AM_ATTEMPTS), ("THUMBNAIL_RETRY_SECONDS", _AM_WAIT),
+           ("THUMBNAIL_RETRY_WAIT_SECONDS", _AM_REST)))
+      and 0 < _AM_WAIT <= 1.0 and 4 <= _AM_REST <= 30,
+      (_AM_ATTEMPTS, _AM_WAIT, _AM_REST))
+
+# ---------------------------------------------------------------------------
+# AN. the second ask a stream resolution that failed for the wire is given. The
+#     report is "check your internet connection" over a video that plays fine the
+#     second time it is clicked. Two things made that: one yt-dlp run was all a
+#     resolution ever got, and the reason yt-dlp gave was thrown away. So the reason
+#     decides - a failure of the wire between this machine and YouTube is asked again
+#     after a short wait, a failure of the track is not, because it answers the same
+#     way twice and an ask costs seconds - and a row that has no stream stopped being
+#     reported as a failed search (AH6a, AH11a, AH16).
+# ---------------------------------------------------------------------------
+print("=" * 72)
+print("AN. the second ask a stream resolution that failed for the wire is given")
+
+import yt_msd.ytdlp.runner as _AN_runner
+
+
+class _AN_FakeRun:
+    """The yt-dlp run, answered from a list of what it would hand back or raise, and counted -
+    each answer records the timeout that ask was given."""
+
+    def __init__(self, answers):
+        self.answers, self.timeouts = list(answers), []
+
+    def __call__(self, args, timeout=None):
+        self.timeouts.append(timeout)
+        _answer = self.answers.pop(0)
+        if isinstance(_answer, BaseException):
+            raise _answer
+        return _answer
+
+
+_AN_STREAM = {"url": "https://video.invalid/stream.m4a", "http_headers": {"User-Agent": "yt-msd/1"}}
+
+
+def _an_resolve(answers):
+    """What resolve_stream_url makes of a run that answered like `answers`, with the wait between
+    asks shortened to the fact of a wait rather than the length of one."""
+    _fake = _AN_FakeRun(answers)
+    _saved_run, _saved_wait = _AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS
+    _AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS = _fake, 0.01
+    try:
+        _raised, _result = None, _AN_runner.resolve_stream_url("anVid")
+    except Exception as _exc:
+        _raised, _result = _exc, None
+    finally:
+        _AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS = _saved_run, _saved_wait
+    return _fake, _result, _raised
+
+
+_AN_WIRE = ["<urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>",
+            "<urlopen error [WinError 10053] An established connection was aborted by the software in your host machine>",
+            "The read operation timed out",
+            "ERROR: Unable to download JSON metadata: HTTP Error 503: Service Unavailable",
+            "ERROR: Unable to download webpage: HTTP Error 500: Internal Server Error",
+            "ERROR: [youtube] anVid: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] anVid: HTTP Error 509: Bandwidth Limit Exceeded",
+            "HTTP Error 408: Request Timeout"]
+_AN_TRACK = ["ERROR: [youtube] anVid: Requested format is not available",
+             "ERROR: [youtube] anVid: Video unavailable",
+             "ERROR: [youtube] anVid: Video is not available",
+             "ERROR: Unable to download JSON metadata: HTTP Error 404: Not Found",
+             "ERROR: [youtube] anVid: HTTP Error 403: Forbidden",
+             "ERROR: unable to extract webpage"]
+check("AN1 a failure of the wire is read as the wire's, and a failure of the track as the track's",
+      all(_AN_runner.stream_failure_is_transient(_m) for _m in _AN_WIRE)
+      and not any(_AN_runner.stream_failure_is_transient(_m) for _m in _AN_TRACK),
+      ([_m for _m in _AN_WIRE if not _AN_runner.stream_failure_is_transient(_m)],
+       [_m for _m in _AN_TRACK if _AN_runner.stream_failure_is_transient(_m)]))
+
+_an_wire = _an_resolve([OSError(_AN_WIRE[0]), _AN_STREAM])
+check("AN2 a resolution the wire let down is asked for again, and the second answer is the one played",
+      len(_an_wire[0].timeouts) == _AN_runner.STREAM_FETCH_ATTEMPTS
+      and _an_wire[1] == (_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"])
+      and _an_wire[2] is None,
+      (_an_wire[0].timeouts, _an_wire[1], str(_an_wire[2])))
+_an_no = _an_resolve([RuntimeError(_AN_TRACK[0])])
+check("AN3 a resolution YouTube answered no to is asked once, because it answers the same way twice",
+      len(_an_no[0].timeouts) == 1 and isinstance(_an_no[2], RuntimeError),
+      (_an_no[0].timeouts, str(_an_no[2])))
+_an_late_pick = _an_resolve([_AN_runner.StreamFetchSupersededError("superseded by a newer pick")])
+check("AN4 a resolution a newer pick took over is never asked again - the newer pick owns the player",
+      len(_an_late_pick[0].timeouts) == 1
+      and isinstance(_an_late_pick[2], _AN_runner.StreamFetchSupersededError),
+      (_an_late_pick[0].timeouts, type(_an_late_pick[2]).__name__))
+_an_down = _an_resolve([OSError(_AN_WIRE[2]), OSError(_AN_WIRE[0])])
+check("AN5 a wire that stays down gives up with the reason it gave last, rather than looping",
+      len(_an_down[0].timeouts) == _AN_runner.STREAM_FETCH_ATTEMPTS
+      and _an_down[1] is None and isinstance(_an_down[2], OSError),
+      (_an_down[0].timeouts, str(_an_down[2])))
+check("AN6 the second ask is given a shorter patience than the first, so a dead connection costs one pause",
+      _an_wire[0].timeouts == [_AN_runner.YTDLP_EXTRACT_TIMEOUT, _AN_runner.STREAM_RETRY_TIMEOUT]
+      and 0 < _AN_runner.STREAM_RETRY_TIMEOUT < _AN_runner.YTDLP_EXTRACT_TIMEOUT
+      and f"STREAM_FETCH_ATTEMPTS = {_AN_runner.STREAM_FETCH_ATTEMPTS}" in _source
+      and _AN_runner.STREAM_FETCH_ATTEMPTS == 2,
+      (_an_wire[0].timeouts, _AN_runner.STREAM_RETRY_TIMEOUT, _AN_runner.YTDLP_EXTRACT_TIMEOUT))
 
 print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:

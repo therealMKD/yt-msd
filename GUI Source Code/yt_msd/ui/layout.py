@@ -10,7 +10,7 @@
 import time
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QSlider, QSplitter, QSplitterHandle, QFrame, QSizePolicy
 from PySide6.QtCore import Qt
-from yt_msd.constants import DOWNLOAD_FORMATS, STOP_AFTER_STATE_NAMES, STOP_AFTER_TOOLTIPS
+from yt_msd.constants import DOWNLOAD_FORMATS, NEXT_GLYPH, PLAY_GLYPH, PREV_GLYPH, STOP_AFTER_STATE_NAMES, STOP_AFTER_TOOLTIPS
 from yt_msd.ui.widgets import ClickableSlider
 
 class LayoutMixin:
@@ -340,21 +340,21 @@ class LayoutMixin:
         _btn_ss = "background: transparent; color: white; font-family: 'Segoe MDL2 Assets'; font-size: 14px; border-radius: 4px; padding: 2px 4px;"
         _btn_ss_hover = "background: transparent; color: white; font-family: 'Segoe MDL2 Assets'; font-size: 14px; border-radius: 4px; padding: 2px 4px;" + " /* hover set via stylesheet */"
         
-        self.prev_btn = QPushButton("\uE892")
+        self.prev_btn = QPushButton(PREV_GLYPH)
         self.prev_btn.setObjectName("playerBtn")
         self.prev_btn.setFixedSize(36, 36)
         self.prev_btn.setToolTip("Previous track")
         self.prev_btn.clicked.connect(self.play_previous)
         c.addWidget(self.prev_btn)
         
-        self.play_btn = QPushButton("\uE768")
+        self.play_btn = QPushButton(PLAY_GLYPH)
         self.play_btn.setObjectName("playerPlayBtn")
         self.play_btn.setFixedSize(44, 44)
         self.play_btn.setToolTip("Play / Pause")
         self.play_btn.clicked.connect(self.toggle_playback)
         c.addWidget(self.play_btn)
         
-        self.next_btn = QPushButton("\uE893")
+        self.next_btn = QPushButton(NEXT_GLYPH)
         self.next_btn.setObjectName("playerBtn")
         self.next_btn.setFixedSize(36, 36)
         self.next_btn.setToolTip("Next track")

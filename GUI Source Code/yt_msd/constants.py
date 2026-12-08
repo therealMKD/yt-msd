@@ -41,11 +41,44 @@ UPDATE_MODE_SWAP = "swap"            # keep both files, delete this one, launch 
 # comment where that button is built): U+E76A has no glyph in this machine's copy of the font
 # and Qt would draw an empty box. U+E72C was drawn at the size the button uses and looked at
 # to confirm it reads as "start this again".
-PLAY_GLYPH = "\uE768"
+#
+# U+F5B0 rather than the chart's "Play" (U+E768), because the one the chart prints draws as an
+# outlined triangle - the triangle of a play button, on a black disc, on every media control the
+# listener has ever pressed, and a hollow one reads as a button that has not been given anything
+# to play yet. The two codepoints are drawn at the 30 px the player bar's rule asks for, and both
+# are 19x26 px of ink; the outline holds 162 of those pixels and the solid one holds 272, which
+# is the whole of the difference. U+E769 "Pause" is already solid, so it stays.
+PLAY_GLYPH = "\uF5B0"
 
 PAUSE_GLYPH = "\uE769"
 
 REPLAY_GLYPH = "\uE72C"
+
+
+# The captions of the two buttons either side of the play button, and the same hollow-to-solid
+# change: U+E892 / U+E893 are the chart's "Previous" / "Next" and draw as an outlined triangle
+# standing next to a bar, U+F8AC / U+F8AD are the same pair drawn solid. Measured at the 20 px
+# those rules ask for, the outlined pair is 24x22 px holding 202 pixels of ink and the solid pair
+# is 25x26 holding 362 - so the buttons gain weight without changing shape, and the pair stays a
+# mirrored pair. (check_glyphs.py G12a is what fails if this machine's icon font ever loses them.)
+PREV_GLYPH = "\uF8AC"
+
+NEXT_GLYPH = "\uF8AD"
+
+
+# The command-line flags that mean "this copy is the MP3 renamer, not the player". With any of
+# them the program never builds a window, never claims the single-instance name and never starts a
+# watcher: it runs the renamer CLI and that is the whole of it. The CLI is interactive, so the
+# installed exe allocates a console window for the copy first (see run_renamer in the launcher
+# build_gui_exe.py writes) and the .pyw relies on the terminal it was started from.
+#   --renamer / -r   the flags the GUI hands to a second copy of itself when a download batch ends
+#                    with "run the renamer" (see run_mp3_renamer), and the ones a terminal has
+#                    always been able to ask for.
+#   -renameronly     the same job spelled out, for a shortcut or a command line that wants a name
+#                    saying exactly what it opens.
+# The folder to work on is the argument after the flag. Left out, the renamer's own prompt asks for
+# it - a folder picker first, and a path typed in if that picker is declined.
+RENAMER_ONLY_FLAGS = ("--renamer", "-r", "-renameronly")
 
 
 # "Stop after current", cycled one state per click: off -> once -> always -> off.

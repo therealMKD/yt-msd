@@ -13,7 +13,7 @@ as the program.
 From `GUI Source Code`:
 
 ```powershell
-python "GUI Test Suite\probe_playback.py"      # 565 playback / search / search-row / seam checks. No visible window, no network, no library writes.
+python "GUI Test Suite\probe_playback.py"      # 585 playback / search / search-row / seam checks. No visible window, no network, no library writes. AM is the thumbnail a row asks for and no other row asks for twice: the claim that keeps one fetch per video, the tries a failed download gets before the row rests, the cancel that gives the place back without marking the video failed, and the sweep that asks for visible rows before any prefetch. AN is a stream fetch a dead wire interrupted: which errors mean try again in a moment and which mean this video has nothing to give, and the shorter timeout the second attempt is handed.
 python "GUI Test Suite\probe_sync.py"          # 257 sync-chain checks. Loopback sockets only, fixture folders only, no LAN broadcast and no removable device; the Restore Host exchange runs as a real client socket against a real host server over two fixture folders.
 python "GUI Test Suite\probe_phone_wire.py"    # 57 sync-protocol checks for a client that is not this program: the Qt-free wire layer driven against a real host over a real loopback socket - discovery, the whole offline-playback session, the refusals at the door, a keepalive, a Restore Host rebuild, a coded push and a code-free one, and the recorded session compared with `fixtures/protocol/phone_session.json`. `PW51`-`PW57` is how long a small copy lives: the half-hour idle window, the sweep that takes an idle entry and the `.part` a killed conversion left, the touch a cache hit writes, and the names a sweep may delete.
 python "GUI Test Suite\probe_windows.py"       # 371 window checks: the settings window, the three chain builders, the sync manager and the visibility badge on a hosted card, the tray bubble, the three update windows, the rename window, the two promises made to the machine - which file Windows starts, which yt-dlp is looked for - what MainApp is assembled from since wave 6, the question a sync asks before it deletes, the window that searches the network for a host and how big it makes itself, and the main window's own start when there is a saved search and no saved session to go with it, and the three windows the Restore Host answer puts on screen and the main-window handlers that drive them, and the filters the Import button opens with - which is what puts a gui_config.json in the list without touching a dropdown. `WN-P` is the phone-copy cache: the start that clears it before the host takes a connection, the close that clears it through the window's whole shutdown, and the sweep an open window runs on a worker.
@@ -21,7 +21,7 @@ python "GUI Test Suite\probe_shell.py"         # 78 single-instance and crash-re
 python "GUI Test Suite\probe_export.py"        # 70 export-package checks. Fixture folders only; every archive built is read back and deleted.
 python "GUI Test Suite\probe_trace.py"         # 42 command-trace checks. Fake yt-dlp, ffmpeg, ffprobe and winget stand in for the real ones: no network, no audio touched, nothing installed.
 python "GUI Test Suite\probe_local_pane.py"    # 16 local-folder-pane checks: how a folder is filled in chunks, whose number decides each chunk's size, and which module builds the app that fills it.
-python "GUI Test Suite\check_glyphs.py"        # 14 icon-caption checks. Paints into bitmaps, never shows a window, writes captions.png.
+python "GUI Test Suite\check_glyphs.py"        # 22 icon-caption checks. Paints into bitmaps, never shows a window, writes captions.png. G13 is the transport row painted filled - play, prev and next solid, not the chart hollow play - and the grey ground an armed "stop after current once" wears, which must not be the accent, because a red accent made it read as armed always.
 python "GUI Test Suite\probe_tuning_seam.py"   # 14 checks that the settings seam carries across module boundaries.
 python "GUI Test Suite\measure_changeover.py"  # optional dev tool: where the time at a real track change goes. Touches the network.
 python "GUI Test Suite\run_suite.py"            # all ten at once, in one command - the gate in a minute, not in seven; see 'Running it at once'.
@@ -66,7 +66,7 @@ went away with the serial loop, because nothing runs before a probe any more.
 
 
 Every regression script prints one line per check and a final `N / N checks passed`, and exits 1 when
-anything fails, so they are safe to chain. Those ten are the gate - 1484 checks, measured on 2 Dec 2026 -
+anything fails, so they are safe to chain. Those ten are the gate - 1512 checks, measured on 7 Dec 2026 -
 and they are what a
 wave is measured against before it is accepted. `probe_playback.py` is the one to run after any edit to
 the `.pyw` or to `yt_msd/`; `probe_sync.py` is the one to run after anything in the sync chains - the
@@ -566,6 +566,70 @@ while it is open - and `PW51`-`PW57`, `WN-P1`-`WN-P9` and `SH-D16`-`SH-D18` are 
 - The gate is **1484 checks** - 565 + 257 + 57 + 371 + 78 + 70 + 42 + 16 + 14 + 14. `probe_phone_wire.py` went 50 to
   57, `probe_windows.py` 362 to 371, `probe_shell.py` 75 to 78, and `run_suite.py`'s expected counts moved with them.
   The golden session fixture is untouched: the cache is host-side implementation and no frame on the wire changed.
+## Added with filled transport captions, a grey "once", thumbnails that wait their turn and a stream retry (7 Dec 2026)
+
+`check_glyphs.py` went 14 to **22** and `probe_playback.py` 565 to **585**; the gate is now **1512 checks** - 585 + 257 +
+57 + 371 + 78 + 70 + 42 + 16 + 22 + 14 - and `run_suite.py`'s expected counts moved with them. Nothing was folded and no
+label that had been written down before moved.
+
+- `G11a`-`G11b` keep the trap this file exists for alive: `G11a` asks this machine's font to paint the chart's Play and
+  requires an outline rather than a shape - if the font ever solidifies it, the check under it stops meaning anything and
+  wants rewriting rather than going green - and `G11b` asks the real button widget, not the constant, which caption it
+  carries: the solid one, at the player bar's 26px and a result row's 17px.
+- `G13a`-`G13f` are the two things the transport row and the stop-after button now promise. `G13a` reads the "once"
+  button's rule and refuses the accent in it, in either theme - a red accent had made an armed "once" paint the red
+  ground of an armed "always", two states a person is meant to tell apart at a glance. `G13b` paints both buttons under
+  a red accent and requires two different grounds. `G13c` requires the prev and next captions to paint something and not
+  the fallback box. `G13d` requires both to hold more ink than the outlined captions they replaced, painted on the same
+  ground and measured the same way. `G13e` requires prev and next still to be two different shapes of the same size of
+  picture, and `G13f` that neither filled caption is smaller than the outlined one it replaced. The last four measure
+  the **ink bounding box** - the script's own `_bbox()` - rather than the set of coordinates, because a solid picture and
+  an outlined one can cover the same box while sharing not one coordinate, and a caption set that says otherwise is the
+  reason the check was written.
+- The contact sheet gained the comparisons these checks are about: the chart's hollow Play and the solid one the app
+  paints, side by side at the sizes the app uses, and the outlined prev and next beside the filled ones.
+
+- `AL8`-`AL10` are the thumbnails of rows that are already on screen: a built row with nothing in its box asks for its
+  picture before any prefetch row does (`AL8`); the sweep does not ask twice for a picture that is cached, already wanted
+  or resting after a failure (`AL9`); and a row that was resting asks again once the rest is spent (`AL10`), which is the
+  half that keeps a dead link grey for the rest of the session from being the answer.
+- `AM1`-`AM8` are the promise that one picture is only fetched once: `AM1` a failed download is tried exactly
+  `THUMBNAIL_FETCH_ATTEMPTS` times and no more; `AM2` the failed video is put to rest and its row left unmarked; `AM3` a
+  download that arrives late paints the row it was asked for and then stops being asked for; `AM4` a visible row does not
+  start a second download of a picture already on its way; `AM5` asks `_thumbnail_wants_a_fetch` about all five states of
+  one video - cached, in flight, resting, rested, never seen; `AM6` a fetch a new search superseded gives its place back
+  without marking the video failed, which is why switching searches is not a wall of grey; `AM7` the cache reset drops the
+  rests of failed videos, because a video that reappears gets a fresh chance and a row that outlived a search gets no rest
+  owed to it out of the failure that only stopped it being painted; `AM8` the three constants are sane and where the
+  program reads them.
+- `AN1`-`AN6` are the stream fetch a dead wire interrupted: `AN1` reads `stream_failure_is_transient` against the lines
+  yt-dlp and urllib really answer with - the connection reset, the read that timed out, the host that aborts the socket,
+  the DNS that will not answer, and `Max retries exceeded` - and against the ones that name the video rather than the wire
+  (HTTP 410 and 403, "Video unavailable", "Unsupported URL"); `AN2` a transient failure that resolved on the second try
+  hands the second URL to the player; `AN3` a track with nothing to give is tried once and not twice; `AN4` a fetch a
+  newer pick superseded is not retried at all, because that is `AA`'s promise and not this one; `AN5` a wire that stays
+  dead gives up inside the bound rather than after it; `AN6` the first attempt is given the full extract timeout and the
+  retry the shorter `STREAM_RETRY_TIMEOUT`, because a second attempt exists to catch a wire that came back, not to wait
+  out the same dead seconds twice.
+- `AH6`, `AH6a`, `AH11a` and `AH16` are the half that changed meaning rather than being added. A row a person clicked that
+  has no stream is **that row's** failure and not the search's: it does not raise `search_failed_signal`, and what the
+  listener is handed is `No stream for Track 1: ...` in red. `AH6` and `AH11` keep the promise they always made - a
+  failure behind a click is the click's to retry, and nothing plays behind it - now asserted through the row failure
+  instead of through a search failure that was never the search's to report, and `AH6a` and `AH11a` are what that
+  assertion became. `AH16` refuses `search_failed_signal.emit()` anywhere in the download worker's body.
+- `AA20` went from two `except StreamFetchSupersededError:` sites to three: the play path, the reload path, and the retry
+  loop that hands a held track to the player - which now retries a resolution a newer pick superseded instead of giving up
+  on the track it was holding.
+- Two pieces of the harness itself grew for the above. `_method_source(name)` reads the whole **body** of a method by
+  indentation rather than a fixed slice of source from an `index()`: `AJ12`'s window of characters was no longer long
+  enough to reach the bottom of the download worker once the thumbnail retry went into it, so the check was quietly
+  reading less than it said it read. And the thumbnail pane `AL` builds carries the bookkeeping `AM` asks about -
+  `_thumbnail_wants_a_fetch`, `_thumb_fetch_lock`, `_thumb_inflight`, `_thumb_failed_at`, and the
+  `_claim_thumbnail_fetch` / `_release_thumbnail_fetch` pair the fetch itself uses - so `AM` asks a real widget's real
+  methods rather than re-implementing them on a stand-in. `AL9` and `AL10` reuse `AL8`'s pane rather than building a
+  second one: a second thumbnail pane in the same process took Qt down with it, which is a harness fault and not the
+  program's, and a check that crashes the process is worth less than a check that reuses the widget it already has.
+
 
 
 

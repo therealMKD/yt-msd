@@ -85,6 +85,15 @@ class StylesheetMixin:
 
         secondary_fg = "#777777" if mode == "Light" else "#999999"
 
+        # The grey "stop after this one" is drawn in, and the glyph standing on it. Deliberately not
+        # the accent: a listener who chose red as their accent got the armed-once button painted in
+        # the same red as "stop after everything", and those two are the one pair in the player bar
+        # that has to be told apart at a glance - once lets the row after this one play and stops
+        # there, always stops on the row it was pressed on. Grey is the colour nothing else in the
+        # bar wears, and it reads as "waiting, not warning" in either theme.
+        stop_once_bg = "#8c8c8c" if mode == "Light" else "#6b6b6b"
+        stop_once_fg = "#ffffff"
+
         # Canonical tooltip style. Applied to the whole application (see below) so
         # every window — the main window and all dialogs — shows identical tooltips
         # with the same font size and appearance as the playback controls.
@@ -305,8 +314,8 @@ class StylesheetMixin:
                 color: {fg};
             }}
             QPushButton#stopAfterBtn[stop_after_state="once"] {{
-                background-color: {accent};
-                color: {accent_fg};
+                background-color: {stop_once_bg};
+                color: {stop_once_fg};
                 font-weight: bold;
             }}
             QPushButton#stopAfterBtn[stop_after_state="always"] {{
@@ -322,6 +331,7 @@ class StylesheetMixin:
             queue_item_bg=queue_item_bg, queue_item_bg_finished=queue_item_bg_finished,
             btn_hover=btn_hover, checkmark_path=checkmark_path, downarrow_path=downarrow_path,
             main_btn_border=main_btn_border, secondary_fg=secondary_fg,
+            stop_once_bg=stop_once_bg, stop_once_fg=stop_once_fg,
             # The colours a row wears when it is the track the player is holding, shared with
             # the thumbnail box of a search row so both panes say the same thing in the same
             # green and the same orange.

@@ -475,16 +475,99 @@ def stream_cli_args():
 
 
 
+# The second ask a stream resolution that came back broken is given, and what it waits first.
+# YouTube answers a stream request with a hiccup now and then - the page it extracts from 500s, a
+# connection is cut partway through the handshake, a request outstays its timeout - and the second
+# ask answers, which is the thing the listener has worked out for themselves and pays for with a
+# second click. Retrying every failure would be as much of a mistake as retrying none of them: a
+# withdrawn upload and a video YouTube refuses this client both answer the same way twice, and an
+# ask costs seconds. So the reason yt-dlp gave decides, and only the reasons that belong to the
+# wire between this machine and YouTube are asked again.
+STREAM_FETCH_ATTEMPTS = 2
+
+# A retry is a bonus on top of the ask that just failed, so it is not waited on as long as that ask
+# was: the first gets the program's whole patience (YTDLP_EXTRACT_TIMEOUT) and a second gets its own,
+# so a connection that is genuinely gone costs one pause rather than two five-minute waits.
+STREAM_RETRY_TIMEOUT = 90
+
+STREAM_RETRY_SECONDS = 1.2        # given to the connection before the second ask is made
+
+
+# The answers worth asking about again that are not an HTTP status code: the socket-level ways a
+# request dies with nothing said on either side of it. Compared against the lower-cased last line of
+# yt-dlp's own report, which is the whole of what a failed run leaves behind (see run_yt_dlp_json).
+_TRANSIENT_STREAM_MARKERS = (
+    "timed out",                      # the read that outstayed its timeout, and the timeout itself
+    "the read operation timed out",
+    "temporarily unavailable",        # 503, in words rather than in a number
+    "bad gateway", "service unavailable", "gateway time", "internal server error",
+    "too many requests",              # 429, which a short wait is the answer to
+    "connection reset", "connection aborted", "connection was aborted",
+    "aborted by the software",        # WinError 10053, in the host's own words
+    "connection refused", "connection closed",
+    "forcibly closed", "remote host closed", "broken pipe",
+    "unable to connect", "network is unreachable", "no route to host",
+    "handshake", "bad handshake", "eof occurred in violation of protocol",
+    "max retries exceeded", "temporary failure in name resolution",
+)
+
+# The status codes worth asking about again. Everything else YouTube answers with - 403, 404, 410 -
+# is a decision about the track, and a decision is not changed by asking.
+_TRANSIENT_HTTP_CODES = frozenset(('408', '409', '425', '429', '451', '500', '502', '503', '504', '509'))
+
+_HTTP_ERROR_CODE = re.compile(r"HTTP Error (\d{3})", re.I)
+
+
+def stream_failure_is_transient(message):
+    """Whether the reason a stream URL resolution just failed is the wire (True) or the track (False).
+
+    yt-dlp reports a failed run as the last line of what it printed, and that line is what this reads
+    - "Unable to download JSON metadata: HTTP Error 503: Service Unavailable" is the wire, "Video
+    unavailable" and "Requested format is not available" are the track. A named status code decides
+    on its own: it is the more specific thing yt-dlp could have said, and a 404 wrapped in "unable to
+    download" is still a video that is gone.
+    """
+    text = str(message or "")
+    code = _HTTP_ERROR_CODE.search(text)
+    if code:
+        return code.group(1) in _TRANSIENT_HTTP_CODES
+    lowered = text.lower()
+    return any(marker in lowered for marker in _TRANSIENT_STREAM_MARKERS)
+
+
 def resolve_stream_url(vid_id):
     """(stream url, user agent) for a video id, or raises when there is no stream.
 
     The yt-dlp run is registered while it runs so that picking another track or starting a new
     search can stop it; that raises StreamFetchSupersededError instead of handing back a URL
     nobody is going to play.
+
+    A failure that reads as the wire between here and YouTube is asked once more, after
+    STREAM_RETRY_SECONDS (see STREAM_FETCH_ATTEMPTS). Being superseded is never retried: a newer
+    pick owns the player, and asking again only spends the seconds the newer pick is waiting in.
     """
     begin_stream_fetch(vid_id)
     try:
-        info = run_yt_dlp_json(stream_cli_args() + [f"https://www.youtube.com/watch?v={vid_id}"])
+        info = None
+        for attempt in range(1, STREAM_FETCH_ATTEMPTS + 1):
+            try:
+                info = run_yt_dlp_json(stream_cli_args() + [f"https://www.youtube.com/watch?v={vid_id}"],
+                                       timeout=YTDLP_EXTRACT_TIMEOUT if attempt == 1
+                                       else STREAM_RETRY_TIMEOUT)
+                break
+            except StreamFetchSupersededError:
+                raise
+            except Exception as exc:
+                if attempt >= STREAM_FETCH_ATTEMPTS or not stream_failure_is_transient(exc):
+                    raise
+                if stream_fetch_was_superseded():
+                    raise StreamFetchSupersededError("Stream URL fetch superseded by a newer pick")
+                trace.result("asked for the stream and the wire let it down (%s) - asking again in %.1fs"
+                             % (str(exc).strip().splitlines()[-1][:120] if str(exc).strip() else "?",
+                                STREAM_RETRY_SECONDS))
+                time.sleep(STREAM_RETRY_SECONDS)
+                if stream_fetch_was_superseded():
+                    raise StreamFetchSupersededError("Stream URL fetch superseded by a newer pick")
     finally:
         end_stream_fetch()
     url = info.get('url') if info else None

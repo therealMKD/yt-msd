@@ -7,10 +7,12 @@ plain text square U+25A0 (AI Readme gotcha 35). A caption is only proven by aski
 codepoint has a glyph, and by looking at what it paints - never by trusting a chart.
 
 What this checks: that every private-use codepoint the source paints is one this font can draw;
-that the play button's three captions are named, distinct, drawable and not the chart's Replay;
-that the stop-after caption is an ordinary text glyph; and that the real buttons, built from the
-QSS rules copied out of the source, paint something other than the fallback box - a filled square
-rather than a hollow one, and three states that look different from one another.
+that the transport buttons' five captions are named, distinct, drawable, and solid where the chart's
+own Play, Previous and Next are outlines; that the stop-after caption is an ordinary text glyph; and
+that the real buttons, built from the QSS rules copied out of the source, paint something other than
+the fallback box - a filled square rather than a hollow one, three stop-after states that look
+different from one another, and an armed "once" painted grey rather than in the accent, so a red
+accent cannot put it in the same red as "always".
 
     python "GUI Source Code\GUI Test Suite\check_glyphs.py"
 
@@ -35,6 +37,8 @@ SHEET = os.path.join(HERE, "captions.png")
 
 MDL2 = "Segoe MDL2 Assets"
 CHART_REPLAY = 0xE76A                      # the codepoint the published chart calls "Replay"
+CHART_PLAY = 0xE768                        # and the two it calls "Previous" / "Next" - all three
+CHART_PREV, CHART_NEXT = 0xE892, 0xE893    # draw as outlines, which is why the app does not use them
 PUA = lambda cp: 0xE000 <= cp <= 0xF8FF    # the private-use range an icon font lives in
 
 # The source is no longer one file: the .pyw is the entry point and the code it used to hold
@@ -76,15 +80,16 @@ check("G2 the scan found the captions it is meant to check", len(_codes) >= 12, 
 
 _consts = {name: chr(int(val, 16)) for name, val in
            re.findall(r'^([A-Z]+_GLYPH) = "\\u([0-9a-fA-F]{4})"', _source, re.M)}
-check("G3 the play button's captions are named constants in the source",
-      set(_consts) == {"PLAY_GLYPH", "PAUSE_GLYPH", "REPLAY_GLYPH"}, sorted(_consts))
+check("G3 the transport buttons' captions are named constants in the source",
+      set(_consts) == {"PLAY_GLYPH", "PAUSE_GLYPH", "REPLAY_GLYPH", "PREV_GLYPH", "NEXT_GLYPH"},
+      sorted(_consts))
 check("G4 this machine still has no glyph for the chart's Replay codepoint, so the trap is still real",
       not _metrics.inFontUcs4(CHART_REPLAY), "U+E76A draws here now - re-read gotcha 35")
 check("G5 the replay caption is a drawable glyph and is not the chart's Replay",
       _consts.get("REPLAY_GLYPH") not in (None, chr(CHART_REPLAY))
       and _metrics.inFontUcs4(ord(_consts.get("REPLAY_GLYPH", " "))), repr(_consts.get("REPLAY_GLYPH")))
-check("G6 play, pause and replay are three different captions and all three are drawable",
-      len(set(_consts.values())) == 3 and all(_metrics.inFontUcs4(ord(c)) for c in _consts.values()),
+check("G6 the five captions are five different captions and every one of them is drawable",
+      len(set(_consts.values())) == 5 and all(_metrics.inFontUcs4(ord(c)) for c in _consts.values()),
       sorted(_consts.values()))
 
 _match = re.search(r'self\.stop_after_btn = QPushButton\("([^"]*)"\)', _source)
@@ -97,8 +102,12 @@ check("G8 this machine's icon font can draw the stop-after caption too",
 
 # 3. the real buttons, built from the QSS rules as the app itself writes them
 _VARS = {"fg": "#111111", "secondary_fg": "#111111", "bg": "#f6f6f6", "btn_hover": "#e6e6e6",
-         "accent": "#0A84FF", "accent_fg": "#ffffff", "hover_bg": "#e6e6e6", "hover_fg": "#111111"}
+         "accent": "#0A84FF", "accent_fg": "#ffffff", "hover_bg": "#e6e6e6", "hover_fg": "#111111",
+         # Two greys of their own, so a rule that reaches for the accent by mistake cannot pass for
+         # the grey the app asks for by name.
+         "stop_once_bg": "#777777", "stop_once_fg": "#ffffff"}
 PLAY_SELECTORS = ["playerPlayBtn"]
+PLAYER_SELECTORS = ["playerBtn"]
 STOP_SELECTORS = ['stopAfterBtn', 'stopAfterBtn[stop_after_state="once"]',
                   'stopAfterBtn[stop_after_state="always"]']
 
@@ -175,6 +184,18 @@ check("G10 and none of them paints the hollow box a codepoint this font lacks pa
 check("G11 and they are three different pictures rather than one picture painted three times",
       len({frozenset(v) for v in _play_painted.values()}) == 3, {n: len(v) for n, v in _play_painted.items()})
 
+# The chart's own Play, measured the same way, so "filled" here means the thing it is filled
+# against: U+E768 covers the same ground and paints an outline of a triangle, and a play button
+# whose triangle is hollow reads as a button with nothing loaded in it.
+_play_outline_shot = _shot(chr(CHART_PLAY), PLAY_SELECTORS, "playerPlayBtn", 44)
+_play_outline_painted = _painted(_play_outline_shot)
+check("G11a this machine still paints the chart's Play as an outline, so the trap is still real",
+      not _centre_inked(_play_outline_painted) and _play_outline_painted,
+      f"{len(_play_outline_painted)} px, centre inked: {_centre_inked(_play_outline_painted)}")
+check("G11b and the caption the button actually carries is the solid one",
+      _centre_inked(_play_painted["PLAY"]) and _play_painted["PLAY"] != _play_outline_painted,
+      f"{len(_play_painted['PLAY'])} px over {len(_play_outline_painted)} of the outline's")
+
 _stop_shots = {state: _shot(_stop_caption, STOP_SELECTORS, "stopAfterBtn", 36, state)
                for state in ("off", "once", "always")}
 _stop_raw = {state: _shot(_stop_caption, STOP_SELECTORS, "stopAfterBtn", 36, state, measure=False)
@@ -190,12 +211,67 @@ check("G13 the once and always states paint their own backgrounds, copied from t
       and _ground(_stop_raw["always"]) == QColor("#E31E24"),
       {s: _ground(_stop_raw[s]).name() for s in _stop_raw})
 
+# "Stop after this one" in grey, not in the accent. The rule is read out of the app's own sheet
+# first, because the failure this is about is a rule that reaches for {accent}; then it is measured
+# with the accent the report was made with, because a listener who chose red got the armed-once
+# button in the same red as "stop after everything" - the one pair in the bar that has to be told
+# apart at a glance, since they stop the list in two different places.
+_once_rule_at = _source.index('QPushButton#stopAfterBtn[stop_after_state="once"] {{')
+_once_rule = _source[_once_rule_at:_source.index("}}", _once_rule_at)]
+check("G13a the 'once' rule asks for no accent colour at all",
+      "{accent}" not in _once_rule and "{accent_fg}" not in _once_rule, _once_rule)
+_accent_was = _VARS["accent"]
+_VARS["accent"] = "#E31E24"
+_red_once = _ground(_shot(_stop_caption, STOP_SELECTORS, "stopAfterBtn", 36, "once", measure=False))
+_VARS["accent"] = _accent_was
+check("G13b with a red accent, 'once' and 'always' still paint two different grounds",
+      _red_once != _ground(_stop_raw["always"]) and _red_once != _ground(_stop_raw["off"]),
+      f"once={_red_once.name()}, always={_ground(_stop_raw['always']).name()}")
+
+# The two buttons either side of the play button, at the 20px their own rule asks for on the 36px
+# button the player bar gives them. Centre-inking cannot tell these two apart - the bar at the side
+# of the triangle is already the middle of what is painted - so what is measured is how much ink the
+# same ground carries: an outlined triangle and a solid one cover the same box, and the solid one
+# holds most of it again.
+_transport = {"PREV": _consts.get("PREV_GLYPH", ""), "NEXT": _consts.get("NEXT_GLYPH", "")}
+_transport_painted = {name: _painted(_shot(caption, PLAYER_SELECTORS, "playerBtn", 36))
+                      for name, caption in _transport.items()}
+_transport_shots = {name: _shot(caption, PLAYER_SELECTORS, "playerBtn", 36)
+                    for name, caption in _transport.items()}
+_outline_painted = {name: _painted(_shot(caption, PLAYER_SELECTORS, "playerBtn", 36))
+                    for name, caption in (("PREV", chr(CHART_PREV)), ("NEXT", chr(CHART_NEXT)))}
+check("G13c the prev and next captions paint something, and not the fallback box",
+      all(_transport_painted[n] and _transport_painted[n] != _stop_tofu for n in _transport_painted),
+      {n: len(v) for n, v in _transport_painted.items()})
+check("G13d and both hold more ink than the outlined captions they replaced, on the same ground",
+      all(len(_transport_painted[n]) > len(_outline_painted[n]) * 1.25 for n in _transport),
+      {n: f"{len(_outline_painted[n])} outlined vs {len(_transport_painted[n])} solid" for n in _transport})
+def _bbox(painted):
+    """The box a caption's ink covers, in pixels - the size of the picture, not its shape."""
+    xs = [x for x, _ in painted]
+    ys = [y for _, y in painted]
+    return (max(xs) - min(xs) + 1, max(ys) - min(ys) + 1) if painted else (0, 0)
+
+
+check("G13e and the pair is still a pair: two different shapes, the same size of picture",
+      _transport_painted["PREV"] != _transport_painted["NEXT"]
+      and _bbox(_transport_painted["PREV"]) == _bbox(_transport_painted["NEXT"]),
+      {n: _bbox(v) for n, v in _transport_painted.items()})
+check("G13f and neither of the two got smaller than the outlined caption it replaced",
+      all(_bbox(_transport_painted[n])[0] >= _bbox(_outline_painted[n])[0]
+          and _bbox(_transport_painted[n])[1] >= _bbox(_outline_painted[n])[1]
+          for n in _transport),
+      {n: (_bbox(_outline_painted[n]), _bbox(_transport_painted[n])) for n in _transport})
+
 
 # 4. the sheet worth looking at, made of exactly what was just measured
 CELL_W, CELL_H, COLS = 112, 148, 4
-_tiles = [("PLAY U+E768", _play_shots["PLAY"]),
-          ("PAUSE U+E769", _play_shots["PAUSE"]),
-          ("REPLAY U+E72C", _play_shots["REPLAY"]),
+_tiles = [(f"PLAY U+{ord(_consts.get('PLAY_GLYPH', chr(CHART_PLAY))):04X}", _play_shots["PLAY"]),
+          (f"PAUSE U+{ord(_consts.get('PAUSE_GLYPH', chr(0xE769))):04X}", _play_shots["PAUSE"]),
+          (f"REPLAY U+{ord(_consts.get('REPLAY_GLYPH', chr(0xE72C))):04X}", _play_shots["REPLAY"]),
+          (f"PREV U+{ord(_consts.get('PREV_GLYPH', chr(CHART_PREV))):04X}", _transport_shots["PREV"]),
+          (f"NEXT U+{ord(_consts.get('NEXT_GLYPH', chr(CHART_NEXT))):04X}", _transport_shots["NEXT"]),
+          ("chart Play - hollow", _play_outline_shot),
           ("U+E76A box", _play_tofu_shot),
           ("stop off", _stop_raw["off"]),
           ("stop once", _stop_raw["once"]),

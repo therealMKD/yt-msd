@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QWidget, QLabel, QPushButton, QSlider, QSizePolicy
 from PySide6.QtCore import Qt, Signal, QTimer, QEvent, QObject
 from PySide6.QtGui import QPixmap, QImage, QPainter, QPainterPath, QDrag, QFontMetrics, QCursor
 from PySide6.QtCore import QMimeData
+from yt_msd.constants import PLAY_GLYPH
 from yt_msd.ui.theme import get_accent_color
 
 
@@ -272,6 +273,26 @@ THUMBNAIL_PREFETCH_ROWS = 24
 THUMBNAIL_PREFETCH_BAND = 800     # px beyond the band rows are built in
 
 
+# How many times a row's picture is asked of i.ytimg.com before the row is left wearing its plain
+# grey box, and what the fetch waits between two asks. One request fails for the same reason a
+# stream fetch does - a connection renegotiating under it, a hiccup long enough for one request to
+# fall over and too short for anything after it to notice - and a picture that was never asked for
+# again is a row that stays grey until the listener scrolls it out of the pane and back: that is
+# the "permanently grey" half of a thumbnail report, and the retry is what closes it. The cost is
+# one more request, and it is paid only by a picture that came back broken.
+THUMBNAIL_FETCH_ATTEMPTS = 3
+
+THUMBNAIL_RETRY_SECONDS = 0.5       # given to the socket between one attempt and the next
+
+# The rest a row is given before the pane asks for its picture a second time, once every attempt
+# has come back broken. A row that is still on screen and still has no picture is asked for again
+# (MainApp._thumb_sweep) - which is also what puts a picture back on a row that lost one to
+# anything else: a download in flight when a new search cancelled it, a picture trimmed out of the
+# cache while its row sat there, a fetch thread that never got a worker. Without the rest, an
+# internet that really is down would answer a scroll with a fresh request for every row on screen.
+THUMBNAIL_RETRY_WAIT_SECONDS = 6
+
+
 def thumbnail_pixmap_bytes(pixmap):
     """What one cached picture costs the process: RGBA is four bytes a pixel."""
     return pixmap.width() * pixmap.height() * 4
@@ -343,7 +364,9 @@ class ThumbnailWidget(QWidget):
         self.thumb_label.setAlignment(Qt.AlignCenter)
         
         accent = get_accent_color(parent_app.accent_color_name)
-        self.play_btn = QPushButton("\uE768", self)
+        # The same filled caption the player bar's own play button carries, so the triangle on a
+        # row means the same thing as the triangle down in the player bar.
+        self.play_btn = QPushButton(PLAY_GLYPH, self)
         self.play_btn.setToolTip("Play this track")
         self.play_btn.setFixedSize(30, 30)
         self.play_btn.move(30, 10)

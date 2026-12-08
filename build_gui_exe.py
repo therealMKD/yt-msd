@@ -17,8 +17,8 @@
 # One exe, three starts. The GUI is windowed and must not drag a console window
 # along with it, while the MP3 renamer IS a console program (banner, colours,
 # input() prompts). So the exe decides at startup what it is: with no flag it
-# opens the Qt window; with --renamer (or -r) it allocates a console window for
-# itself and runs the renamer CLI in it. The GUI reaches that half by starting a
+# opens the Qt window; with --renamer (or -r, or -renameronly) it allocates a console window
+# for itself and runs the renamer CLI in it. The GUI reaches that half by starting a
 # second copy of itself - see run_mp3_renamer in the .pyw - and so can you, from
 # a terminal or from a shortcut that adds the flag. With --console it opens the
 # window and takes a console along with it, which is how a fault in the installed
@@ -275,6 +275,13 @@ import msvcrt
 import {module}
 
 
+# The flags that mean "this copy is the MP3 renamer, not the player" - the same tuple as
+# yt_msd.constants.RENAMER_ONLY_FLAGS, spelled out here because the launcher decides which job this
+# copy has before it has read anything of the program's own arguments, and a launcher that cannot
+# start is worse than one that repeats three words.
+RENAMER_FLAGS = ("--renamer", "-r", "-renameronly")
+
+
 def attach_console():
     """Give this windowed copy somewhere it can print to: the terminal that started
     it if there is one, otherwise a console window of its own. "--console" is this
@@ -329,25 +336,25 @@ def run_renamer():
     attach_console()
     ctypes.windll.kernel32.SetConsoleTitleW("MP3 Renamer")
 
-    # "--renamer" and "-r" are accepted and dropped so one command line works for
+    # "--renamer", "-r" and "-renameronly" are accepted and dropped so one command line works for
     # either job. Everything else - the folder, --norm, --auto, --silence-pad,
     # --norm-threads, --eq, --custom-norm-cmd - is read by the CLI's own argparse,
     # which is the same code the .pyw runs for "yt-msd-gui.pyw --renamer".
-    sys.argv = [a for a in sys.argv if a not in ("--renamer", "-r")]
+    sys.argv = [a for a in sys.argv if a not in RENAMER_FLAGS]
     {module}.run_integrated_renamer_cli()
 
 ENTRY_BLOCK = r\'\'\'
 {entry}\'\'\'
 # One exe, three starts: the flags decide what this copy of the program does. Run as
-# it is and it opens the GUI window; with --renamer (or -r) it opens a console and
-# runs the renamer CLI in it; with --console it opens the GUI window and takes a
+# it is and it opens the GUI window; with --renamer (or -r, or -renameronly) it opens a
+# console and runs the renamer CLI in it; with --console it opens the GUI window and takes a
 # console along with it, which is how an error in the installed program is read the
 # way it is read when the .pyw is run from a terminal. --trace (or -v, or --trace=all)
 # asks for that same console: a trace line nobody can read is work thrown away, so
 # asking for the account of every command is also asking for somewhere to print it.
 # The entry block - the .pyw's own, copied here - is what drops these flags from the
 # arguments.
-if any(arg in ("--renamer", "-r") for arg in sys.argv[1:]):
+if any(arg in RENAMER_FLAGS for arg in sys.argv[1:]):
     run_renamer()
 else:
     if any(arg in ("--console", "--trace", "-v") or arg.startswith("--trace=") for arg in sys.argv[1:]):

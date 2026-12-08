@@ -37,6 +37,7 @@ from yt_msd.constants import (
     PAUSE_GLYPH,
     PLAY_GLYPH,
     REPLAY_GLYPH,
+    RENAMER_ONLY_FLAGS,
     SOURCE_ASSET,
     STOP_AFTER_ALWAYS,
     STOP_AFTER_LABELS,
@@ -184,9 +185,12 @@ from yt_msd.ui.widgets import (
     DoubleClickButton,
     DraggableQueueWidget,
     THUMBNAIL_CACHE_MAX_BYTES,
+    THUMBNAIL_FETCH_ATTEMPTS,
     THUMBNAIL_FETCH_WORKERS,
     THUMBNAIL_PREFETCH_BAND,
     THUMBNAIL_PREFETCH_ROWS,
+    THUMBNAIL_RETRY_SECONDS,
+    THUMBNAIL_RETRY_WAIT_SECONDS,
     THUMB_BOX_H,
     THUMB_BOX_W,
     THUMB_HOVER_RECHECK_MS,
@@ -4839,6 +4843,7 @@ class MainApp(BootstrapMixin,
         # scroll is most likely to need rather than on the far end of the list.
         prefetch_pool = getattr(self, '_thumb_fetch_pool', None)
         prefetch_wanted = []
+        sweep_wanted = []
         prefetch_top = load_top - THUMBNAIL_PREFETCH_BAND
         prefetch_bottom = load_bottom + THUMBNAIL_PREFETCH_BAND
 
@@ -4859,6 +4864,11 @@ class MainApp(BootstrapMixin,
                 if is_visible:
                     if not has_ui:
                         self.build_result_ui(placeholder, video, queue_ids)
+                    elif prefetch_pool is not None:
+                        # Built, on screen, and no picture: this row is owed another ask, and
+                        # _thumbnail_wants_a_fetch is what decides it is owed one now. Rows built by
+                        # this pass are not collected - they asked for their picture a moment ago.
+                        sweep_wanted.append(video)
                 else:
                     if has_ui:
                         self.clear_result_ui(placeholder)
@@ -4868,6 +4878,14 @@ class MainApp(BootstrapMixin,
                                                 else y - load_bottom, video))
 
         if prefetch_pool is not None:
+            # Rows the listener is looking at that came back with nothing are asked for again before
+            # a single row below the screen is looked at, so the pool works on the visible pane first.
+            for video in sweep_wanted:
+                if self._thumbnail_wants_a_fetch(video.get('id')):
+                    try:
+                        prefetch_pool.submit(self._fetch_thumbnail, video)
+                    except Exception:
+                        pass
             prefetch_wanted.sort(key=lambda pair: pair[0])
             for _distance, video in prefetch_wanted[:THUMBNAIL_PREFETCH_ROWS]:
                 # Checked at the moment of asking, not in the pass above: a picture that arrived
@@ -6157,7 +6175,11 @@ class MainApp(BootstrapMixin,
                 print(f"Stream error: {e}")
                 if getattr(self, '_pending_fetch_id', None) == vid_id:
                     self._is_loading_stream = False
-                self.search_failed_signal.emit()
+                # Not search_failed_signal. That one's message is "Search failed. Check your
+                # connection or URL.", and a listener who had just clicked a row read that as having
+                # broken their internet on the runs where it was YouTube's own request that fell over
+                # and the same click a moment later played the track. The search answered; this one
+                # row has no stream, and the two failures are reported apart from here on.
                 # Whether this was a changeover the player made on its own is what decides what
                 # happens next, and this is the only place that knows it: a track the listener
                 # picked is theirs to retry, a track the list walked into has no stream at all.
@@ -6193,8 +6215,19 @@ class MainApp(BootstrapMixin,
         full of dead rows, or an internet that really is down, must not spend a whole list on
         attempts, and the streak is paid back the moment a track starts.
         """
+        title = next((v.get('title') or 'that track' for v in (getattr(self, 'search_results', None) or [])
+                      if v.get('id') == vid_id), 'that track')
         if not from_navigation:
-            return  # a track the listener picked themselves is theirs to retry
+            # A track the listener picked themselves is theirs to retry, and this is the last word
+            # the window gets to say about it. The word it used to say was the search's own "Search
+            # failed. Check your connection or URL." - a message about a search that had already
+            # answered, in front of somebody who clicked one row and was being told their connection
+            # was the problem. What is known here is narrower: YouTube did not answer for this one
+            # track, on the second ask as well as the first, while the rest of the window came from
+            # the same search. (bg_fetch used to raise search_failed_signal from here as well.)
+            self._on_status_update(f"No stream for {title} - YouTube would not answer for this track. "
+                                   "Pick it again, or try another row.", False, "#E31E24")
+            return
         if getattr(self, '_pending_fetch_id', None) != vid_id:
             return  # a newer pick owns the player now
         if not getattr(self, 'search_results', None):
@@ -6203,8 +6236,6 @@ class MainApp(BootstrapMixin,
             return  # the listener asked the list to stop on that track
         if int(getattr(self, '_stream_skip_streak', 0)) >= STREAM_ADVANCE_SKIP_LIMIT:
             return
-        title = next((v.get('title') or 'that track' for v in self.search_results
-                      if v.get('id') == vid_id), 'that track')
         self._stream_skip_streak = int(getattr(self, '_stream_skip_streak', 0)) + 1
         self._on_status_update(f"Skipping {title} - no stream available.", False, "#E31E24")
         self.play_next()
@@ -6700,6 +6731,13 @@ class MainApp(BootstrapMixin,
             if cache is not None:
                 cache.clear()
             self.thumbnail_cache_size = 0
+        # The failure bookkeeping belongs to the list being thrown away. Left alone, a track that
+        # turns up again in the next search - re-running the same query, a session restored from one
+        # - would be made to wait out THUMBNAIL_RETRY_WAIT_SECONDS for a picture it was never asked
+        # for since the list changed, and its row would open grey for that long.
+        failed_at = getattr(self, '_thumb_failed_at', None)
+        if failed_at:
+            failed_at.clear()
 
     def _remember_thumbnail(self, vid_id, box):
         """Keep one fetched thumbnail, counted in the bytes it costs the process. Insertion order
@@ -6725,6 +6763,68 @@ class MainApp(BootstrapMixin,
                 picture = cache.pop(oldest)
                 self.thumbnail_cache_size -= thumbnail_pixmap_bytes(picture)
 
+    def _thumb_fetch_lock(self):
+        """The lock the in-flight thumbnail fetches are claimed and released under.
+
+        The claim has to be atomic with the lookup, or two threads handed the same track - a
+        prefetch of a row a scroll is about to build, and the build of that row once it is on
+        screen - both ask "is anybody fetching this?", both hear "nobody", and both download the
+        same picture. A harness app built with __new__ never ran __init__ and has no lock of its
+        own, and is handed one, exactly as _thumbnail_cache_lock is."""
+        lock = getattr(self, '_thumb_inflight_lock', None)
+        if lock is None:
+            lock = threading.Lock()
+            self._thumb_inflight_lock = lock
+        return lock
+
+    def _claim_thumbnail_fetch(self, vid_id):
+        """True when this thread may ask for the picture, False when something already is asking.
+
+        A row rebuilt by a scroll asks for a picture that is very often already in flight from its
+        prefetch - which is a second full request for one thumbnail, in a pool whose workers are the
+        thing a row on screen has to wait behind. That is the burst of requests that reads as a
+        whole pane going grey and filling back in a beat later."""
+        with self._thumb_fetch_lock():
+            inflight = getattr(self, '_thumb_inflight', None)
+            if inflight is None:
+                inflight = self._thumb_inflight = {}
+            if vid_id in inflight:
+                return False
+            inflight[vid_id] = time.monotonic()
+            return True
+
+    def _release_thumbnail_fetch(self, vid_id, failed=False):
+        """Say this track's picture is no longer being fetched, and whether the asking is what
+        failed. `failed` is what the sweep of the visible rows reads later: a row still sitting on
+        screen with no picture is asked for again once its last failure has had its rest."""
+        with self._thumb_fetch_lock():
+            inflight = getattr(self, '_thumb_inflight', None)
+            if inflight is not None:
+                inflight.pop(vid_id, None)
+            if failed:
+                failed_at = getattr(self, '_thumb_failed_at', None)
+                if failed_at is None:
+                    failed_at = self._thumb_failed_at = {}
+                failed_at[vid_id] = time.monotonic()
+
+    def _thumbnail_wants_a_fetch(self, vid_id):
+        """Whether a row on screen is owed another try at its picture.
+
+        Three things have to be true: nothing is kept for the track, nothing is asking for it, and
+        its last failure has had THUMBNAIL_RETRY_WAIT_SECONDS of rest. This is the question that
+        puts a picture back on a row that lost one to anything at all - a download that failed, a
+        fetch cancelled by the search that replaced its list, a picture trimmed out of the cache
+        while its row stayed on screen - rather than leaving it grey until the listener scrolls the
+        row out of the pane and back to make it build again."""
+        if not vid_id or self._cached_thumbnail(vid_id) is not None:
+            return False
+        now = time.monotonic()
+        with self._thumb_fetch_lock():
+            if vid_id in (getattr(self, '_thumb_inflight', None) or {}):
+                return False
+            last = (getattr(self, '_thumb_failed_at', None) or {}).get(vid_id)
+            return last is None or (now - last) >= THUMBNAIL_RETRY_WAIT_SECONDS
+
     def _fetch_thumbnail(self, v, prefetch=False):
         vid_id = v.get('id')
         if not vid_id: return
@@ -6738,21 +6838,42 @@ class MainApp(BootstrapMixin,
             # is the row on screen waiting behind work for a row that no longer exists. A prefetch
             # is asked for exactly the rows that have no row built, so it is not stopped here.
             return
+        if not self._claim_thumbnail_fetch(vid_id):
+            return  # a prefetch, or the build this row was torn down from, is already asking for it
         generation = self._thumb_generation
-
-        try:
-            url = f"https://i.ytimg.com/vi/{vid_id}/mqdefault.jpg"
-            with urllib.request.urlopen(url, timeout=10) as req:
-                data = req.read()
+        # Every way this can come back empty now ends in _thumb_failed_at rather than in silence.
+        # Swallowing the exception used to be the whole of the handling, and nothing else in this
+        # file ever asks again for a row that has already been built - so one request that lost a
+        # race with a renegotiating connection was a grey box for the rest of the session.
+        for attempt in range(THUMBNAIL_FETCH_ATTEMPTS):
+            if attempt:
+                time.sleep(THUMBNAIL_RETRY_SECONDS)     # a hiccup is normally over by the second ask
             if generation != self._thumb_generation:
-                return  # the list this was fetched for has been replaced, so nothing wants it now
-                
-            img = Image.open(io.BytesIO(data))
-            qpixmap = pil_to_qpixmap(img)
-            # The cache is written on the GUI thread, where the picture is painted, and with the
-            # box-size result of this one - see _remember_thumbnail.
-            self.thumbnails_loaded_signal.emit(vid_id, qpixmap)
-        except: pass
+                # The list these attempts were for has been replaced. That is a cancellation and not
+                # a failure, so it must not cost the same track a rest if it turns up in the new list.
+                self._release_thumbnail_fetch(vid_id)
+                return
+            try:
+                url = f"https://i.ytimg.com/vi/{vid_id}/mqdefault.jpg"
+                with urllib.request.urlopen(url, timeout=10) as req:
+                    data = req.read()
+                if generation != self._thumb_generation:
+                    # Cancelled by the search that replaced the list, not failed - and the claim is
+                    # let go either way, or a track that turns up again in the new list would be told
+                    # somebody was already asking for it, for the rest of the session.
+                    self._release_thumbnail_fetch(vid_id)
+                    return
+
+                img = Image.open(io.BytesIO(data))
+                qpixmap = pil_to_qpixmap(img)
+                # The cache is written on the GUI thread, where the picture is painted, and with the
+                # box-size result of this one - see _remember_thumbnail.
+                self.thumbnails_loaded_signal.emit(vid_id, qpixmap)
+                self._release_thumbnail_fetch(vid_id)
+                return
+            except Exception:
+                continue        # any of: connection reset, timeout, an image this PIL cannot read
+        self._release_thumbnail_fetch(vid_id, failed=True)
 # Wave 5e: moved into yt_msd.crash and imported back because this file or the GUI Test Suite
 # still reads them by name. Wave 5h checked the group and dropped whatever nothing read.
 from yt_msd.crash import (
@@ -6797,8 +6918,14 @@ if __name__ == "__main__":
     # in the launcher); for the .pyw the terminal is already there. Either way the
     # flag is dropped here, so Qt is not handed an option that is ours, not Qt's.
     sys.argv = [a for a in sys.argv if a != "--console"]
-    if len(sys.argv) > 1 and ("--renamer" in sys.argv or "-r" in sys.argv):
-        sys.argv = [a for a in sys.argv if a not in ("--renamer", "-r")]
+    # The renamer on its own: RENAMER_ONLY_FLAGS is "--renamer", "-r" and "-renameronly", and with
+    # any of them this branch is the whole of the run - no window, no single-instance name, no
+    # watchers, no tray icon. Packaged, the launcher has already given the copy a console to print
+    # into (see run_renamer in build_gui_exe.py); run from source, the terminal it was started from
+    # is that console. The folder it works on is the argument that follows the flag, and left out,
+    # the renamer's own prompt asks for it - a folder picker first, a typed path if that is declined.
+    if len(sys.argv) > 1 and any(a in RENAMER_ONLY_FLAGS for a in sys.argv[1:]):
+        sys.argv = [a for a in sys.argv if a not in RENAMER_ONLY_FLAGS]
         install_crash_reporting()
         run_integrated_renamer_cli()
     else:
