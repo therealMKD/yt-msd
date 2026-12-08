@@ -36,6 +36,10 @@ class SettingsResetMixin:
         self.auto_rename = False
         # Back to the default the constructor and load_config() both start from, not to off.
         self.channel_prefix_rename = True
+        # The same rule for the box directly below it: reset means the default the constructor uses,
+        # and the default is on - a person who wants no covers unticks the box, and a factory reset is
+        # not the place a preference to keep them off is punished for being a preference.
+        self.fetch_album_art = True
         self.silence_pad_dur = 2.0
         self.silence_trim = True
         self.use_custom_norm_cmd = False
@@ -126,6 +130,12 @@ class SettingsResetMixin:
             self.channel_prefix_cb.blockSignals(True)
             self.channel_prefix_cb.setChecked(self.channel_prefix_rename)
             self.channel_prefix_cb.blockSignals(False)
+        if hasattr(self, 'album_art_cb'):
+            # The same, for the same reason: a box that shows one thing while the attribute says
+            # another is the bug that makes a reset look like it did not happen.
+            self.album_art_cb.blockSignals(True)
+            self.album_art_cb.setChecked(self.fetch_album_art)
+            self.album_art_cb.blockSignals(False)
         self.splitter_sizes = [300, 800, 300]
         
         # Apply changes

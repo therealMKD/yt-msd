@@ -135,6 +135,11 @@ class BootstrapMixin:
         # Read before the first batch is built, so it has to exist here the way the two
         # settings beside it do: the download path asks for it with getattr(..., False).
         self.channel_prefix_rename = True
+        # Default on, the same side as the box directly above it: a file that carries no picture is a
+        # gap a person can see, and `--fetch-art=off` (or the box) is how it is turned off for someone
+        # who puts covers there himself. It is on the list here because the renamer reads it as a flag
+        # and a setting the constructor never made is a setting load_config() writes back as a default.
+        self.fetch_album_art = True
         self.silence_pad_dur = 2.0
         self.silence_trim = True
         self.use_custom_norm_cmd = False

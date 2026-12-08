@@ -33,7 +33,7 @@ private val commands = listOf(
     "avd" to "build this project's Android AVD",
     "wire" to "the protocol wire tests - :protocol, and the app's checks over it",
     "sync" to "the handshake test against the scripted host",
-    "desktop [probe.py]" to "the whole desktop gate, ten probes at once; name probes to run those alone",
+    "desktop [probe.py]" to "the whole desktop gate, eleven probes at once; name probes to run those alone",
     "check" to "every Android unit test",
     "emulator [stop|status]" to "start the emulator, put it down, report it",
     "phone-scratch" to "launch the phone app on the device for a scratch probe - the first device adb lists",
@@ -272,19 +272,19 @@ private fun batch(tool: String, vararg arguments: String): List<String> = listOf
 
 
 /**
- * The desktop gate: the ten probes the desktop suite is made of, run by the runner the suite owns -
- * `python "GUI Test Suite/run_suite.py"` from `GUI Source Code`, which starts all ten at once and prints
+ * The desktop gate: the eleven probes the desktop suite is made of, run by the runner the suite owns -
+ * `python "GUI Test Suite/run_suite.py"` from `GUI Source Code`, which starts all eleven at once and prints
  * one `GATE <probe> exit=<code> checks=<n>` line per probe and a `GATE TOTAL CHECKS = ...` line at the end.
  *
  * The probes are the gate the phone protocol is derived from, so a harness that runs the phone's checks and
  * not them has proved the copy and not the original. `desktop probe_sync.py` runs one probe: the whole gate
- * is 1454 checks, and a change in one module has one probe that owns it.
+ * is 1577 checks (measured 2026-12-08), and a change in one module has one probe that owns it.
  *
- * BUILD PERFORMANCE: one probe per process, ten processes at once. They touch nothing each other touches -
+ * BUILD PERFORMANCE: one probe per process, eleven processes at once. They touch nothing each other touches -
  * each copies the entry point to a module of its own name (`yt_msd_under_test.py`,
  * `yt_msd_sync_under_test.py`, ...), keeps its fixtures in a folder of its own (`copy/sync_fixture/`, ...),
  * binds loopback sockets on port 0 and stands the registry in with a mock - so the gate takes as long as its
- * slowest probe (measured 2026-11-30: `probe_sync.py` at 28 s) instead of as long as all ten, which is the
+ * slowest probe (measured 2026-11-30: `probe_sync.py` at 28 s) instead of as long as all eleven, which is the
  * several minutes this command used to take. The 2 s settle this function used to sleep between probes - the
  * gap `probe_sync.py`'s `SY-P14` needed while the socket the previous probe opened was being torn down - is
  * gone with the serial loop: nothing is torn down by a probe that ran before, because nothing runs before.
@@ -300,6 +300,7 @@ private val gateProbes = listOf(
     "probe_local_pane.py",
     "check_glyphs.py",
     "probe_tuning_seam.py",
+    "probe_artwork.py",
 )
 
 private fun desktop(args: Array<String>) {
@@ -325,7 +326,7 @@ private fun desktop(args: Array<String>) {
         return
     }
     // One run of the runner, the whole gate with it and the named probes alone with it; `--machine` for the
-    // lines this prints, so a gate that started ten processes reports each one the way the serial loop did.
+    // lines this prints, so a gate that started eleven processes reports each one the way the serial loop did.
     val command = mutableListOf(python, "GUI Test Suite/run_suite.py", "--machine")
     if (named.isNotEmpty()) command.addAll(listOf("--only") + named)
     println("$label - ${(named.ifEmpty { gateProbes }).size} probe(s) at once, " +

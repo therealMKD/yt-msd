@@ -1,0 +1,571 @@
+r"""A cover that is already inside a file stays inside that file.
+
+What this holds still is the half of album art that is not about fetching: a file the person already
+has a picture in comes out of the loudness pass with the same picture, the same bytes, in the same
+container, at the same tag version. It is checked because the pass used to do three different things
+wrong, and every one of them was quiet:
+
+  - an m4a with a cover **failed the run**. ffmpeg was handed `-af` and an audio codec and nothing
+    about streams, so it selected the cover as a video stream, tried to encode it as h264, and the
+    `ipod` muxer refused: `Could not find tag for codec h264 in stream #0`. The person saw a failed
+    normalization for a file whose audio was never the problem.
+  - an mp3 with a cover **came back with a different cover**: the muxer decoded the JPEG and wrote the
+    picture out as a PNG, 18,380 bytes in and 119,614 out.
+  - and `-vn`, which fixes both, fixes them by **leaving the picture out of the output entirely** - so
+    a pass that only added the flag would have deleted covers instead of mangling them.
+
+The audio here is really re-encoded by this machine's ffmpeg, so these are the shipped code path and
+not a paraphrase of it. Nothing is downloaded and no window is shown.
+
+    python "GUI Source Code\GUI Test Suite\probe_artwork.py"
+"""
+import io
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from random import Random
+
+HERE = os.path.dirname(os.path.abspath(__file__))               # .../GUI Source Code/GUI Test Suite
+SRC_DIR = os.path.dirname(HERE)                                 # GUI Source Code, which holds yt_msd
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+COPY_DIR = os.path.join(HERE, "copy")
+FIX = Path(COPY_DIR) / "artwork_fixtures"
+shutil.rmtree(FIX, ignore_errors=True)
+FIX.mkdir(parents=True, exist_ok=True)
+
+from mutagen.id3 import APIC, ID3                              # noqa: E402
+from mutagen.mp4 import MP4, MP4Cover                          # noqa: E402
+from PIL import Image                                          # noqa: E402
+
+from yt_msd.audio import normalize as normalize_mod            # noqa: E402
+from yt_msd.audio import probe as probe_mod                    # noqa: E402
+from yt_msd.audio.artwork import Art, read_art, write_art      # noqa: E402
+from yt_msd.audio.tags import write_metadata_tags              # noqa: E402
+from yt_msd.audio.tuning import TUNING                         # noqa: E402
+
+FFMPEG = probe_mod._ffmpeg_binary()
+CHECKS = 0
+FAILS = []
+
+
+def check(label, cond, detail=""):
+    global CHECKS
+    CHECKS += 1
+    print(f"{'ok  ' if cond else 'FAIL'} {label}" + ("" if cond else f"   [{detail}]"))
+    if not cond:
+        FAILS.append(label)
+
+
+def picture_bytes(seed, size=64, fmt="JPEG"):
+    """A small deterministic picture, with enough noise in it that JPEG cannot fake it."""
+    random = Random(seed)
+    image = Image.new("RGB", (size, size))
+    pixels = image.load()
+    for y in range(size):
+        for x in range(size):
+            pixels[x, y] = (random.randrange(256), (x * 4) % 256, (y * 4 + seed) % 256)
+    buffer = io.BytesIO()
+    image.save(buffer, fmt, quality=85)
+    return buffer.getvalue()
+
+
+JPEG_ONE, JPEG_TWO, PNG_ONE = picture_bytes(1), picture_bytes(2), picture_bytes(3, fmt="PNG")
+
+
+def audio(name, suffix):
+    """Two seconds of tone, made by the ffmpeg this program would use."""
+    path = FIX / name
+    command = [FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "lavfi",
+               "-i", "sine=frequency=440:duration=2"]
+    command += (["-c:a", "libmp3lame", "-b:a", "192k"] if suffix == ".mp3"
+                else ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])
+    subprocess.run(command + [str(path)], check=True)
+    return path
+
+
+def embed_id3_cover(path, data, picture_type=3, version=4):
+    """A cover put in by somebody else's tagger, so this probe does not test a write with its own write."""
+    tags = ID3()
+    tags.add(APIC(encoding=3, mime="image/jpeg", type=picture_type, desc="", data=data))
+    tags.save(str(path), v2_version=version)
+    return path
+
+
+if not probe_mod.check_ffmpeg_available():
+    print("FAIL this suite needs the ffmpeg the program uses; none was found, so nothing below ran")
+    sys.exit(1)
+
+# ---------------------------------------------------------------- the two containers, read and written
+mp3 = audio("arted.mp3", ".mp3")
+embed_id3_cover(mp3, JPEG_ONE)
+read_mp3 = read_art(mp3)
+check("AR-1 a cover written into an mp3 reads back byte for byte",
+      read_mp3 is not None and read_mp3.data == JPEG_ONE and read_mp3.mime == "image/jpeg",
+      repr(read_mp3)[:120])
+
+# A tag version nobody asked to move. mutagen's default is v2.4, and the version a tag is written back
+# at is the one every other reader in the field has to cope with, so this pass does not get to pick.
+for v2_version, expected in ((3, (2, 3, 0)), (4, (2, 4, 0))):
+    moved = audio("version%d.mp3" % v2_version, ".mp3")
+    embed_id3_cover(moved, JPEG_ONE, version=v2_version)
+    written, reason = write_art(moved, Art(data=JPEG_TWO, mime="image/jpeg"))
+    after = ID3(str(moved)).version
+    check("AR-2 writing a picture leaves a tag at the version it arrived (v2.%d)" % v2_version,
+          written and tuple(after) == expected, "arrived v2.%d, left %r (%s)" % (v2_version, after, reason))
+
+m4a = audio("arted.m4a", ".m4a")
+tags = MP4(str(m4a))
+tags.tags["covr"] = [MP4Cover(JPEG_ONE, MP4Cover.FORMAT_JPEG)]
+tags.save()
+read_m4a = read_art(m4a)
+check("AR-3 a cover written into an m4a reads back byte for byte",
+      read_m4a is not None and read_m4a.data == JPEG_ONE, repr(read_m4a)[:120])
+
+# ---------------------------------------------------------------- the two passes that share one file
+# The rename pass re-tags every file it touches, and the art pass reads the file afterwards. If the
+# tagger dropped a picture, every file the renamer touched would arrive at the art pass looking bare -
+# and the art pass would cheerfully go and fetch a different cover for it.
+for label, re_tagged in (("mp3", mp3), ("m4a", m4a)):
+    before = read_art(re_tagged)
+    write_metadata_tags(re_tagged, "Artist One", "Title One")
+    after = read_art(re_tagged)
+    check("AR-4 the rename pass's own tagger leaves a cover where it is (%s)" % label,
+          before is not None and after is not None and before.data == after.data,
+          "before %s, after %s" % (repr(before)[:60], repr(after)[:60]))
+
+# ---------------------------------------------------------------- what "it has a cover" means
+bare = audio("bare.mp3", ".mp3")
+check("AR-5 a file with no picture is answered with no picture",
+      read_art(bare) is None and read_art(audio("bare.m4a", ".m4a")) is None)
+
+empty = audio("emptyframe.mp3", ".mp3")
+embed_id3_cover(empty, b"")
+check("AR-6 a picture frame with nothing in it is no picture, not a zero-byte one",
+      read_art(empty) is None, repr(read_art(empty))[:120])
+
+wrong_mime = audio("wrongmime.mp3", ".mp3")
+tags = ID3()
+tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=PNG_ONE))
+tags.save(str(wrong_mime), v2_version=3)
+sniffed = read_art(wrong_mime)
+check("AR-7 the bytes decide what a picture is, not the label on the frame",
+      sniffed is not None and sniffed.mime == "image/png" and sniffed.data == PNG_ONE,
+      repr(sniffed)[:120])
+
+stacked = audio("stacked.mp3", ".mp3")
+embed_id3_cover(stacked, JPEG_ONE)
+write_art(stacked, Art(data=JPEG_TWO, mime="image/jpeg"))
+write_art(stacked, Art(data=PNG_ONE, mime="image/png"))
+frames = [frame for frame in ID3(str(stacked)).values() if frame.FrameID == "APIC"]
+check("AR-8 writing a picture replaces it: three writes, one picture frame, the last one's bytes",
+      len(frames) == 1 and frames[0].data == PNG_ONE, "%d frames" % len(frames))
+
+several = audio("several.mp3", ".mp3")
+tags = ID3()
+tags.add(APIC(encoding=3, mime="image/jpeg", type=5, desc="icon", data=JPEG_TWO))
+tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="front", data=JPEG_ONE))
+tags.save(str(several), v2_version=3)
+front = read_art(several)
+check("AR-9 the front cover is the picture taken when a file carries several",
+      front is not None and front.data == JPEG_ONE, repr(front)[:120])
+
+nowhere = FIX / "clip.wav"
+subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "lavfi",
+                "-i", "sine=frequency=300:duration=1", str(nowhere)], check=True)
+refused, reason = write_art(nowhere, Art(data=JPEG_ONE, mime="image/jpeg"))
+check("AR-10 a container with nowhere to put a picture says so instead of raising",
+      refused is False and "nowhere" in reason, repr(reason))
+
+garbage = FIX / "garbage.mp3"
+garbage.write_bytes(b"not an audio file at all, not even close")
+check("AR-11 a file mutagen cannot open has no cover, and does not raise", read_art(garbage) is None)
+
+# --------------------------------------------- the loudness pass, where all three mistakes lived
+# The flag first, because it is the sentence the pass had never said out loud: this command is about the
+# audio. Then the two results the flag is only half of - without the re-embed, the flag alone would have
+# turned a mangled cover into a missing one.
+_normalize_source = open(os.path.join(SRC_DIR, "yt_msd", "audio", "normalize.py"),
+                         encoding="utf-8").read()
+check("AR-12 the loudness command tells ffmpeg the video streams are not its business",
+      '"-vn"' in _normalize_source, "no -vn in the command normalize_file builds")
+
+
+def normalized(path):
+    """The real pass, on the real file: this re-encodes the audio and replaces the original."""
+    duration_before = probe_mod._get_audio_duration(path)
+    success, name, error = normalize_mod.normalize_file(1, 1, path)
+    return success, error, duration_before, probe_mod._get_audio_duration(path)
+
+
+pad = TUNING.silence_pad_dur
+arted_m4a = audio("pass_arted.m4a", ".m4a")
+tags = MP4(str(arted_m4a))
+tags.tags["covr"] = [MP4Cover(JPEG_ONE, MP4Cover.FORMAT_JPEG)]
+tags.save()
+success, error, _, _ = normalized(arted_m4a)
+kept_m4a = read_art(arted_m4a)
+check("AR-13 an m4a that arrived with a cover normalizes instead of failing",
+      success is True, repr(error)[:200])
+check("AR-14 and the m4a still carries that same cover afterwards",
+      kept_m4a is not None and kept_m4a.data == JPEG_ONE, repr(kept_m4a)[:120])
+
+arted_pass_mp3 = audio("pass_arted.mp3", ".mp3")
+embed_id3_cover(arted_pass_mp3, JPEG_ONE)
+success, error, before, after = normalized(arted_pass_mp3)
+kept_mp3 = read_art(arted_pass_mp3)
+check("AR-15 an mp3 that arrived with a JPEG cover leaves with the same JPEG bytes, not a re-encode",
+      success is True and kept_mp3 is not None and kept_mp3.data == JPEG_ONE
+      and kept_mp3.mime == "image/jpeg",
+      "success=%s art=%s" % (success, repr(kept_mp3)[:120]))
+check("AR-16 and that mp3 really was re-encoded - the end pad the pass adds is on the file",
+      before is not None and after is not None and after >= before + pad * 0.5,
+      "%.2fs -> %.2fs, pad %.2fs" % (before or 0, after or 0, pad))
+
+bare_pass = audio("pass_bare.mp3", ".mp3")
+success, error, before, after = normalized(bare_pass)
+check("AR-17 a file that arrived with no cover leaves with no cover: nothing is invented for it",
+      success is True and read_art(bare_pass) is None, repr(read_art(bare_pass))[:120])
+
+# The one thing the pass can still get wrong on its own: a picture it cannot put back. The audio is
+# finished and correct at that point, so the only honest answer is a line about the cover - and it has
+# to be a line the person sees, not a count in a summary nobody reads.
+seen = []
+_real_write_art = normalize_mod.write_art
+normalize_mod.write_art = lambda path, art: (seen.append(path.name) or (False, "simulated refusal"))
+try:
+    doomed = audio("doomed.mp3", ".mp3")
+    embed_id3_cover(doomed, JPEG_ONE)
+    success, error, _, _ = normalized(doomed)
+finally:
+    normalize_mod.write_art = _real_write_art
+check("AR-18 a cover that cannot be put back is named, and the file is still counted as normalized",
+      success is True and seen == ["doomed.mp3"], "reported=%r success=%s" % (seen, success))
+
+# ==========================================================================================
+# THE OTHER HALF: where a cover comes from, what is remembered, and what the pass does
+# ==========================================================================================
+# None of what follows reaches the web. Every service is stood behind a table of answers - the same
+# shape `CoverAnswer` is kept in on the phone, for the reason written at the top of MusicBrainz.kt: a
+# check that has to reach the network to know what a json shape means is a check that fails the day a
+# service is having a problem, on a machine that has no business asking a music database anything.
+# What stays real here is the gate, the chain, the cache, the image policy and the pass itself.
+
+import json                                                     # noqa: E402  (answers kept in a table)
+
+from yt_msd.constants import ART_SOURCES                        # noqa: E402
+from yt_msd.audio import artwork as artwork_mod                  # noqa: E402
+from yt_msd.audio.artwork import (ArtworkCache, ArtworkHit, ArtworkQuery, CoverAnswer,   # noqa: E402
+                                  OUTCOME_FOUND, OUTCOME_NONE, OUTCOME_RATE_LIMITED, AppleSource,
+                                  DeezerSource, MusicBrainzSource, art_summary_line, cover_key,
+                                  default_chain, front_thumb_of, is_cache_entry, prepare_image,
+                                  run_art_pass, same_recording)
+
+FOUND = JPEG_ONE        # a real 64x64 JPEG, under ART_MAX_PIXELS, so it is written exactly as served
+
+
+def tagged(name, suffix, artist, title):
+    """A file the rename pass has already left its mark on: real audio, real artist and title."""
+    path = audio(name, suffix)
+    write_metadata_tags(path, artist, title)
+    return path
+
+
+class FakeChain:
+    """The shape `run_art_pass` asks of: `cover_for(query)` giving bytes or nothing, with `outcome`
+    and `report` beside it. The pass cannot tell this from Apple, Deezer and MusicBrainz, which is the
+    point of keeping the seam where the phone keeps it."""
+
+    def __init__(self, answers=None, throws=()):
+        self.answers = dict(answers or {})
+        self.throws = set(throws)
+        self.calls = []
+        self.outcome = OUTCOME_NONE
+        self.report = ""
+
+    def cover_for(self, query):
+        self.calls.append((query.artist, query.title))
+        if query.title in self.throws:
+            raise RuntimeError("the web is not answering")
+        how = self.answers.get(query.title, OUTCOME_NONE)
+        self.outcome = how
+        self.report = "apple=%s" % how
+        return FOUND if how == OUTCOME_FOUND else None
+
+
+# ---------------------------------------------------------------- the gate, which is not optional
+# Measured answers out of the phone's own log (Artwork.kt:44-51), which is where the shape of this
+# problem was found: a storefront answers the words it was given, and those words are not the
+# recording the file names.
+GATE_ACCEPTS = [
+    ("L'Arc~en~Ciel", "Honey", "L'Arc〜en〜Ciel", "Honey"),
+    ("Jan A.P. Kaczmarek", "Goodbye My Love", "Jan A. P. Kaczmarek", "Goodbye My Love"),
+    ("A2O", "Snowdrop", "A2O Lite", "snow drop (Ray Mix)"),
+    ("Celine Dion", "Goodbye My Love [Live]", "Céline Dion!", "Goodbye My Love (Remastered 2021)"),
+    ("Adele", "Someone Like You", "Adele & Somebody", "Someone Like You"),
+    ("", "Yesterday", "The Beatles", "Yesterday"),
+]
+GATE_REJECTS = [
+    ("Celine Dion", "Goodbye My Love", "Céline Dion", "The Power of Love"),
+    ("L'Arc~en~Ciel", "Honey", "Arcane", "Honey"),
+    ("Two Steps from Hell", "The Beginning", "Two Steps From Hell", "The Beginning of the Adventure"),
+    ("Adele", "Someone Like You", "Van Morrison", "Someone Like You"),
+]
+accepted = [case for case in GATE_ACCEPTS
+            if not same_recording(ArtworkQuery(case[0], case[1]), ArtworkHit(case[2], case[3], "u"))]
+rejected = [case for case in GATE_REJECTS
+            if same_recording(ArtworkQuery(case[0], case[1]), ArtworkHit(case[2], case[3], "u"))]
+check("AR-19 the gate takes the answers that are about the recording - accents, asides, spacing and all",
+      not accepted, "wrongly rejected: %r" % (accepted[:1],))
+check("AR-20 and it turns away the ones that are not, which is the whole reason it exists",
+      not rejected, "wrongly accepted: %r" % (rejected[:1],))
+
+# ---------------------------------------------------------------- one folder, and what the pass does to it
+pass_folder = FIX / "pass"
+pass_folder.mkdir(parents=True, exist_ok=True)
+first = tagged("pass/first.mp3", ".mp3", "Adele", "Rolling in the Deep")
+twin = tagged("pass/first copy.mp3", ".mp3", "Adele", "Rolling in the Deep")
+other = tagged("pass/other.m4a", ".m4a", "Someone Else", "Another Song")
+arted_here = tagged("pass/arted.mp3", ".mp3", "Covered", "Arted Song")
+embed_id3_cover(arted_here, JPEG_TWO)          # somebody else's cover, already in the file
+scraps = audio("pass/scraps.mp3", ".mp3")
+scraps.rename(pass_folder / "___.mp3")         # a name that names no recording
+
+art_bytes_before = arted_here.read_bytes()
+art_moment_before = arted_here.stat().st_mtime_ns
+opened_for_writing = []
+_real_write_art = artwork_mod.write_art
+artwork_mod.write_art = (lambda path, art: opened_for_writing.append(path.name)
+                         or _real_write_art(path, art))
+try:
+    pass_chain = FakeChain({"Rolling in the Deep": OUTCOME_FOUND})
+    pass_counts = run_art_pass(pass_folder, chain=pass_chain,
+                               cache=ArtworkCache(folder=FIX / "cache-pass"), say=lambda line: None)
+finally:
+    artwork_mod.write_art = _real_write_art
+
+check("AR-21 a file that already carries a picture is counted, never opened for writing, and left alone",
+      pass_counts["had_it"] == 1 and arted_here.name not in opened_for_writing
+      and arted_here.read_bytes() == art_bytes_before
+      and arted_here.stat().st_mtime_ns == art_moment_before,
+      "had_it=%s opened=%r" % (pass_counts["had_it"], opened_for_writing))
+check("AR-22 two files of one recording cost one lookup, and a third file is asked once too",
+      pass_chain.calls == [("Adele", "Rolling in the Deep"), ("Someone Else", "Another Song")],
+      repr(pass_chain.calls))
+check("AR-23 and both copies come away with the same picture, byte for byte",
+      read_art(first) is not None and read_art(twin) is not None
+      and read_art(first).data == FOUND == read_art(twin).data,
+      "first=%s twin=%s" % (repr(read_art(first))[:60], repr(read_art(twin))[:60]))
+check("AR-24 a recording no service had a picture of is counted, and its file is left exactly as it was",
+      pass_counts["not_found"] == 1 and read_art(other) is None,
+      "not_found=%s art=%s" % (pass_counts["not_found"], repr(read_art(other))[:60]))
+check("AR-25 a file whose name holds no recording is counted, and never asked about",
+      pass_counts["no_title"] == 1 and all(title != "___" for _, title in pass_chain.calls),
+      "no_title=%s calls=%r" % (pass_counts["no_title"], pass_chain.calls))
+check("AR-26 the session's one line about this pass tells the whole story of it",
+      art_summary_line(pass_counts) == "Album art: 2 added, 1 already had it, 1 not found, "
+                                       "1 no title to search",
+      art_summary_line(pass_counts))
+second_counts = run_art_pass(pass_folder, chain=FakeChain(),
+                             cache=ArtworkCache(folder=FIX / "cache-pass"), say=lambda line: None)
+check("AR-27 a second run over a folder nobody changed asks nothing at all",
+      second_counts["had_it"] == 3 and second_counts["added"] == 0,
+      repr(second_counts))
+
+# ---------------------------------------------------------------- what a bad afternoon must not do
+# The rule the whole cache exists for: a service that would not talk is not an answer about a
+# recording. A folder of 450 files where Apple was having a bad afternoon must not end with 450 index
+# entries saying, permanently, that those recordings have no cover - that is the one mistake here that
+# a person cannot undo without deleting the cache by hand.
+rate_folder = FIX / "ratelimited"
+rate_folder.mkdir(parents=True, exist_ok=True)
+for take in range(4):
+    tagged("ratelimited/take%d.mp3" % take, ".mp3", "Artist %d" % take, "Take %d" % take)
+rate_cache = ArtworkCache(folder=FIX / "cache-rate")
+rate_chain = FakeChain({"Take 0": OUTCOME_RATE_LIMITED})
+rate_counts = run_art_pass(rate_folder, chain=rate_chain, cache=rate_cache, say=lambda line: None)
+check("AR-28 a service at its limit stops the folder rather than waiting out every file after it",
+      rate_chain.calls == [("Artist 0", "Take 0")] and rate_counts["not_asked"] == 4
+      and rate_counts["rate_limited"] == 1,
+      "calls=%r counts=%r" % (rate_chain.calls, rate_counts))
+check("AR-29 and nothing at all is written down about the recordings that were never answered",
+      rate_cache._load() == {} and not (FIX / "cache-rate" / "index.json").exists(),
+      "index=%r" % (rate_cache._load(),))
+after_rate = FakeChain(dict((("Take %d" % i), OUTCOME_FOUND) for i in range(4)))
+after_counts = run_art_pass(rate_folder, chain=after_rate, cache=rate_cache, say=lambda line: None)
+check("AR-30 so the next run asks again, and every file in that folder gets its cover",
+      after_counts["added"] == 4 and len(after_rate.calls) == 4,
+      "added=%s calls=%r" % (after_counts["added"], after_rate.calls))
+
+none_folder = FIX / "knownnone"
+none_folder.mkdir(parents=True, exist_ok=True)
+tagged("knownnone/never.mp3", ".mp3", "Never", "Nothing Found")
+none_cache = ArtworkCache(folder=FIX / "cache-none")
+none_one = run_art_pass(none_folder, chain=FakeChain(), cache=none_cache, say=lambda line: None)
+none_two_chain = FakeChain()
+none_two = run_art_pass(none_folder, chain=none_two_chain, cache=none_cache, say=lambda line: None)
+check("AR-31 a recording that was really answered 'no cover' is asked about once, ever",
+      none_one["not_found"] == 1 and none_two["not_found"] == 1 and none_two_chain.calls == [],
+      "second run asked %r" % (none_two_chain.calls,))
+
+throw_folder = FIX / "throwing"
+throw_folder.mkdir(parents=True, exist_ok=True)
+tagged("throwing/bad.mp3", ".mp3", "Bad", "Throws Here")
+tagged("throwing/good.mp3", ".mp3", "Good", "Found Here")
+throw_cache = ArtworkCache(folder=FIX / "cache-throw")
+throw_counts = run_art_pass(throw_folder, chain=FakeChain({"Found Here": OUTCOME_FOUND},
+                                                           throws=("Throws Here",)),
+                           cache=throw_cache, say=lambda line: None)
+check("AR-32 a lookup that throws is counted, and the folder still gets the covers it could get",
+      throw_counts["failed"] == 1 and throw_counts["added"] == 1, repr(throw_counts))
+check("AR-33 and the recording whose lookup threw is not remembered as having no cover",
+      throw_cache.state(cover_key("Bad", "Throws Here")) is None,
+      "remembered=%r" % (throw_cache.state(cover_key("Bad", "Throws Here")),))
+
+# ---------------------------------------------------------------- what a picture becomes, and where it is kept
+# Apple sends 600 px, Deezer 500 and the Archive 250, so a fetched cover almost always goes in exactly
+# as it arrived. Resampling and the format decision only ever apply to what no CDN sized for us.
+as_is, why = prepare_image(JPEG_ONE)
+check("AR-34 a JPEG already the size it will be drawn at is kept exactly as it arrived, not re-encoded",
+      as_is is not None and as_is.data == JPEG_ONE and as_is.mime == "image/jpeg",
+      repr(why or as_is)[:100])
+big_image = Image.frombytes("RGB", (1000, 1000), Random(11).randbytes(1000 * 1000 * 3))
+big_buffer = io.BytesIO()
+big_image.save(big_buffer, "PNG")
+oversized, why = prepare_image(big_buffer.getvalue())
+rescaled = Image.open(io.BytesIO(oversized.data)) if oversized else None
+check("AR-35 a picture bigger than it is ever drawn is scaled down inside that number, and never up",
+      oversized is not None and oversized.mime == "image/jpeg" and rescaled is not None
+      and max(rescaled.size) <= artwork_mod.ART_MAX_PIXELS,
+      repr(why or (rescaled.format, rescaled.size))[:120])
+flat = Image.new("RGBA", (32, 32), (8, 16, 24, 0))
+flat_buffer = io.BytesIO()
+flat.save(flat_buffer, "PNG")
+kept_png, _ = prepare_image(flat_buffer.getvalue())
+kept_jpeg, _ = prepare_image(PNG_ONE)
+check("AR-36 a PNG is kept only when it carries real transparency, and a photograph stays a JPEG",
+      kept_png is not None and kept_png.mime == "image/png"
+      and kept_jpeg is not None and kept_jpeg.mime == "image/jpeg",
+      "with alpha=%r  without=%r" % (repr(kept_png)[:60], repr(kept_jpeg)[:60]))
+refused, why = prepare_image(b"<html><body>503 Service Unavailable</body></html>")
+check("AR-37 and an answer that is not a picture is refused with a reason, not written forty times",
+      refused is None and bool(why), repr(refused)[:80])
+
+key = cover_key("A2O Lite", "Snowdrop")
+check("AR-38 the key a cover is kept under is the phone's key: 40 hex, one recording whatever the case",
+      key == cover_key("a2o lite ", " SNOWDROP ") and len(key or "") == 40
+      and all(ch in "0123456789abcdef" for ch in (key or ""))
+      and cover_key("", "Yesterday") is None
+      and is_cache_entry((key or "") + ".jpg") and not is_cache_entry("my notes.jpg"),
+      repr(key))
+gone_cache = ArtworkCache(folder=FIX / "cache-gone")
+gone_cache.remember_found(key, Art(data=FOUND, mime="image/jpeg"),
+                          ArtworkQuery("A2O Lite", "Snowdrop"))
+(gone_cache.folder / (key + ".jpg")).unlink()          # a person clearing covers by hand
+stranger = gone_cache.folder / "somebody else's file.txt"
+stranger.write_text("not a cover", encoding="utf-8")
+gone_folder = FIX / "cacheless"
+gone_folder.mkdir(parents=True, exist_ok=True)
+tagged("cacheless/snow.mp3", ".mp3", "A2O Lite", "Snowdrop")
+gone_chain = FakeChain({"Snowdrop": OUTCOME_FOUND})
+gone_counts = run_art_pass(gone_folder, chain=gone_chain, cache=gone_cache, say=lambda line: None)
+check("AR-39 a cached cover whose file has gone is asked for again, and the folder's own files are left alone",
+      gone_counts["added"] == 1 and gone_chain.calls == [("A2O Lite", "Snowdrop")]
+      and stranger.read_text(encoding="utf-8") == "not a cover",
+      "counts=%r calls=%r" % (gone_counts, gone_chain.calls))
+
+
+class FakeWeb:
+    """The web as a table of answers: what one address replies with, and a record of where this copy
+    went to get the picture. The clock and the pause are fake for the same reason - the pacing a
+    service states is behaviour worth checking, and nobody should have to wait for it to see it."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.urls = []
+        self.agents = set()
+        self.slept = []
+        self.now = [100.0]
+
+    def clock(self):
+        return self.now[0]
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now[0] += seconds
+
+    def fetch(self, url, agent):
+        self.urls.append(url)
+        self.agents.add(agent)
+        for needle, answer in self.answers:
+            if needle in url:
+                return answer
+        return CoverAnswer(404)
+
+
+APPLE_BODY = {"results": [{"artistName": "Adele", "trackName": "Rolling in the Deep",
+                           "artworkUrl100": "https://is1-ssl.mzstatic.com/x/100x100bb.jpg"}]}
+asked_apple = FakeWeb([("/search", CoverAnswer(200, json.dumps(APPLE_BODY).encode("utf-8"))),
+                       ("600x600bb.jpg", CoverAnswer(200, JPEG_ONE))])
+apple_source = AppleSource(fetch=asked_apple.fetch, sleep=asked_apple.sleep, clock=asked_apple.clock)
+apple_cover = apple_source.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-40 Apple is asked for the two names as one phrase, and its 100 px address is rewritten to 600",
+      apple_cover == JPEG_ONE and apple_source.outcome == OUTCOME_FOUND
+      and any("itunes.apple.com/search" in url and "Adele%20-%20Rolling" in url
+              for url in asked_apple.urls)
+      and any(url.endswith("/600x600bb.jpg") for url in asked_apple.urls),
+      repr(asked_apple.urls))
+check("AR-41 every service arrives named, and the asks of one service are paced",
+      asked_apple.agents == {artwork_mod.ART_USER_AGENT} and asked_apple.slept == [0.4],
+      "agents=%r slept=%r" % (asked_apple.agents, asked_apple.slept))
+
+full_apple = FakeWeb([("/search", CoverAnswer(429))])
+rate_apple = AppleSource(fetch=full_apple.fetch, sleep=full_apple.sleep, clock=full_apple.clock)
+check("AR-42 a 429 comes back as rate_limited and not as 'no cover', which is what stops a folder",
+      rate_apple.cover_for(ArtworkQuery("Adele", "Rolling in the Deep")) is None
+      and rate_apple.outcome == OUTCOME_RATE_LIMITED and len(full_apple.urls) == 1,
+      "outcome=%s urls=%r" % (rate_apple.outcome, full_apple.urls))
+
+deezer_body = {"data": [{"title": "Rolling in the Deep", "artist": {"name": "Adele"},
+                         "album": {"cover_medium": "https://e/medium.jpg",
+                                   "cover_big": "https://e/big.jpg",
+                                   "cover_xl": "https://e/xl.jpg"}}]}
+deezer_hits = DeezerSource().hits_of(json.dumps(deezer_body))
+check("AR-43 Deezer's three picture sizes are taken in the phone's order: big, then xl, then medium",
+      len(deezer_hits) == 1 and deezer_hits[0].picture_url.endswith("/big.jpg")
+      and deezer_hits[0].artist == "Adele",
+      repr(deezer_hits)[:120])
+
+archive = FakeWeb([("/ws/2/recording/?fmt", CoverAnswer(200, json.dumps(
+                       {"recordings": [{"id": "rec-1"}]}).encode("utf-8"))),
+                   ("/ws/2/recording/rec-1?", CoverAnswer(200, json.dumps(
+                       {"releases": [{"id": "rel-1"}]}).encode("utf-8"))),
+                   ("/front-250", CoverAnswer(307, None, "http://archive.org/covers/rel-front.jpg")),
+                   ("archive.org/covers/rel-front.jpg", CoverAnswer(200, JPEG_ONE))])
+mb_source = MusicBrainzSource(fetch=archive.fetch, sleep=archive.sleep, clock=archive.clock)
+mb_cover = mb_source.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-44 the Archive's redirect is walked by hand, across the https-to-http hop a connection refuses",
+      mb_cover == JPEG_ONE and mb_source.outcome == OUTCOME_FOUND
+      and any(url.startswith("http://archive.org") for url in archive.urls),
+      repr(archive.urls))
+check("AR-45 and a release's own listing is read for the front picture, the front flag first",
+      front_thumb_of(json.dumps({"images": [
+          {"image": "https://c/back.jpg"},
+          {"front": True, "thumbnails": {"250": "https://c/front.jpg"}}]})) == "https://c/front.jpg",
+      repr(front_thumb_of(json.dumps({"images": []}))))
+check("AR-46 the desktop asks the phone's three services, in the phone's order",
+      [source.name for source in default_chain().sources] == list(ART_SOURCES),
+      repr([source.name for source in default_chain().sources]))
+
+print()
+print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))
+if FAILS:
+    print("FAILED:")
+    for label in FAILS:
+        print("  " + label)
+    sys.exit(1)
+sys.exit(0)
+
+

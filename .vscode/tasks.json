@@ -16,7 +16,7 @@
             ],
             "group": { "kind": "test", "isDefault": true },
             "problemMatcher": [],
-            "detail": "The ten suite probes - 1454 checks - from GUI Source Code. No phone, no emulator."
+            "detail": "The eleven suite probes - 1577 checks - from GUI Source Code. No phone, no emulator."
         },
         {
             "label": "yt-msd: Phone Wire Checks",
@@ -152,7 +152,7 @@
             "group": { "kind": "build", "isDefault": true },
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
-            "detail": "Tools, phone wire, Kotlin protocol, Android window checks, the debug build, then the full 1454-check gate."
+            "detail": "Tools, phone wire, Kotlin protocol, Android window checks, the debug build, then the full 1577-check gate."
         },
         {
             "label": "yt-msd: Harness Help",
@@ -234,7 +234,7 @@
             "group": "test",
             "runOptions": { "instanceLimit": 1 },
             "problemMatcher": [],
-            "detail": "The ten gate probes in GUI Source Code, in order. Name one - --args=desktop probe_sync.py - for that one alone."
+            "detail": "The eleven gate probes in GUI Source Code, in order. Name one - --args=desktop probe_sync.py - for that one alone."
         },
         {
             "label": "yt-msd: Harness Emulator Status",

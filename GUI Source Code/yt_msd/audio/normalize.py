@@ -5,6 +5,7 @@ import tempfile
 import subprocess
 from concurrent.futures.thread import ThreadPoolExecutor
 from concurrent.futures import as_completed
+from yt_msd.audio.artwork import read_art, write_art
 from yt_msd.audio.probe import _ffmpeg_binary, _get_audio_duration, check_ffmpeg_available, measure_loudness
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import BITRATE, SILENCE_DURATION, SILENCE_KEEP, SILENCE_THRESHOLD, TARGET_LUFS, TRUE_PEAK, TUNING
@@ -55,6 +56,12 @@ def normalize_file(index, total, filepath, custom_norm_cmd=None):
     suffix = filepath.suffix.lower()
     artist, title = read_metadata_tags(filepath)
 
+    # The cover, read here while the file still has it. ffmpeg re-encodes audio and this command says
+    # -vn, which keeps a picture out of the output entirely; the bytes are picked up again after the
+    # copy has replaced the original. Read before anything else touches the file, because everything
+    # after this point is a file that no longer has a picture.
+    carried_art = read_art(filepath)
+
     # Measure original duration only when silence-trim reporting needs it (saves a
     # ffprobe subprocess per file when trimming is off).
     orig_duration = _get_audio_duration(filepath) if TUNING.silence_trim else None
@@ -103,7 +110,11 @@ def normalize_file(index, total, filepath, custom_norm_cmd=None):
     else:
         command += ["-b:a", BITRATE]
         
-    command += ["-map_metadata", "0"]
+    # -vn: audio is what this pass is about, and ffmpeg has to be told. Without it, stream selection is
+    # ffmpeg's own and a cover it can decode arrives as a video stream - which makes an m4a fail the
+    # whole run ("Could not find tag for codec h264 in stream #0") and makes an mp3 come back with its
+    # JPEG cover replaced by a PNG of itself six times the size. Both measured 8 Dec 2026.
+    command += ["-vn", "-map_metadata", "0"]
     if suffix == ".m4a":
         command += ["-movflags", "+faststart"]
         
@@ -155,7 +166,17 @@ def normalize_file(index, total, filepath, custom_norm_cmd=None):
         
     if (artist or title):
         write_metadata_tags(filepath, artist, title)
-        
+
+    # The cover goes back last, after the tag tail has had its say, so this is the step that creates no
+    # tag of its own - a file that had no tag and no picture is left with neither. A picture this pass
+    # could not put back is a loss the person should see rather than a number in a summary: the audio
+    # is fine, the file is finished, and the only honest report left is one line about the cover.
+    if carried_art is not None:
+        kept, reason = write_art(filepath, carried_art)
+        if not kept:
+            trace.result("could not put the cover back into %s: %s" % (filepath.name, reason))
+            _safe_print(f"  {Colors.YELLOW}! Re-encoded, but its cover could not be put back:{Colors.END} {reason}\n")
+
     return True, filepath.name, None
 
 

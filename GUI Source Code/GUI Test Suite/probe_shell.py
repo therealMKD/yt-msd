@@ -42,6 +42,7 @@ import gc
 import importlib.util
 import io
 import os
+import re
 import shutil
 import sys
 import threading
@@ -796,6 +797,81 @@ check("SH-D19 the renamer-only branch folds the flag's dashes, so --renameronly 
       and not any(mod.is_renamer_only_arg(_word) for _word in
                   ("--console", "--trace=all", "", None, "C:\\Music\\My renamer only songs")),
       (_renamer_flag_at, _renamer_drop_at, min(_builds), mod.RENAMER_ONLY_FLAGS))
+
+# --help is answered twice, on purpose: by the entry block, which is what a copy started from a terminal
+# reaches, and by the launcher the packaged exe runs (build_gui_exe.py), because a windowed exe has no
+# stream for the first answer to travel in. Both halves read the same words out of one tuple, and the
+# words themselves live in the program's own module (yt_msd.cli_help) so the two copies of the answer
+# cannot drift apart. A help screen is trusted, which makes it the one piece of text in this program worth
+# checking against the code it describes: a flag the list names but the program does not answer sends a
+# person away convinced they had typed it correctly.
+from yt_msd.cli_help import cli_help_text as _cli_help_text          # noqa: E402
+from yt_msd.constants import HELP_FLAGS as _HELP_FLAGS               # noqa: E402
+from yt_msd.constants import RENAMER_ONLY_FLAGS as _RENAMER_FLAGS    # noqa: E402
+
+_help_flag_at = next((i for i, line in enumerate(_entry_lines)
+                      if "any(is_help_arg(a) for a in sys.argv[1:])" in line), None)
+_help_print_at = next((i for i, line in enumerate(_entry_lines) if "print_cli_help()" in line), None)
+_help_exit_at = next((i for i, line in enumerate(_entry_lines)
+                      if _help_print_at is not None and i > _help_print_at
+                      and line.strip() == "sys.exit(0)"), None)
+_before_renamer = _entry_lines[_help_flag_at:_renamer_flag_at]
+check("SH-D20 the entry block answers --help, -help and -h by printing the flag list and ending the copy with 0, ahead of the renamer branch and of the window, so a command line that only asks how the flags are spelled opens no window, starts no watcher and writes no crash log",
+      _help_flag_at is not None and _help_print_at is not None and _help_exit_at is not None
+      and _help_flag_at < _help_print_at < _help_exit_at < _renamer_flag_at < min(_builds)
+      and not any("install_crash_reporting" in line for line in _before_renamer)
+      and not any("MainApp" in line or "QApplication" in line for line in _before_renamer),
+      (_help_flag_at, _help_print_at, _help_exit_at, _renamer_flag_at, min(_builds)))
+
+check("SH-D21 the help words are folded the way the renamer's are, so --help, -help, -h and --HELP are one flag and a folder a person typed is never mistaken for one",
+      "is_help_arg" in dir(mod) and list(_HELP_FLAGS) == ["--help", "-help", "-h"]
+      and all(mod.is_help_arg(_flag) for _flag in
+              _HELP_FLAGS + ("--HELP", "-Help", "-H", "help", "h"))
+      and not any(mod.is_help_arg(_word) for _word in
+                  ("", None, "--console", "--trace=all", "--art", "C:\\Music\\help me maybe",
+                   "C:\\Music\\h", "h:")),
+      [word for word in ("", None, "C:\\Music\\h", "h:") if mod.is_help_arg(word)])
+
+_help_text = _cli_help_text()
+_printed = set()
+for _line in _help_text.splitlines():
+    _match = re.match(r"^  (\S+(?:, \S+)*)\s\s", _line)   # the flag column, up to its two-space gap
+    if _match:
+        _printed.update(_token.strip().split("=")[0] for _token in _match.group(1).split(",")
+                        if _token.strip().startswith("-"))
+_renamer_src = (Path(SRC_DIR) / "yt_msd" / "audio" / "renamer.py").read_text(encoding="utf-8")
+_parser_flags = set(re.findall(r"parser\.add_argument\('(--[a-z-]+)'", _renamer_src))
+_launcher_flags = {"--console", "--trace", "--from-musicbee", "-v"}
+check("SH-D22 every flag the help screen prints is a flag some part of this program answers, and every flag the renamer's own parser builds is printed there - a list that names a dead flag or hides a live one is a list nobody can trust",
+      bool(_printed) and _printed <= (_parser_flags | _launcher_flags
+                                      | set(_HELP_FLAGS) | set(_RENAMER_FLAGS))
+      and _parser_flags <= _printed and {"--art", "--fetch-art"} <= _printed
+      and '"-v"' in (Path(SRC_DIR) / "yt_msd" / "util" / "trace.py").read_text(encoding="utf-8"),
+      ("printed-but-not-answered",
+       sorted(_printed - (_parser_flags | _launcher_flags
+                          | set(_HELP_FLAGS) | set(_RENAMER_FLAGS))),
+       "answered-but-hidden", sorted(_parser_flags - _printed)))
+
+_launcher_src = (Path(SRC_DIR).parent / "build_gui_exe.py").read_text(encoding="utf-8")
+_l_help_at = _launcher_src.find("if any(is_help_arg(arg) for arg in sys.argv[1:]):")
+_l_renamer_at = _launcher_src.find("elif any(is_renamer_only_arg(arg) for arg in sys.argv[1:]):")
+_l_branch = (_launcher_src[_l_help_at:_l_renamer_at]
+             if _l_help_at >= 0 and _l_renamer_at > _l_help_at else "")
+check("SH-D23 the launcher the packaged exe runs answers the same three words ahead of the renamer branch and prints the program's own words rather than a second copy of them, holding open the console it had to make for itself - the exe is the half with somewhere to print, and a list that vanishes in the same blink is a list nobody had the chance to read",
+      _l_help_at >= 0 and _l_renamer_at > _l_help_at and bool(_l_branch)
+      and "attach_console()" in _l_branch and "cli_help_text()" in _l_branch
+      and "Press ENTER to close" in _l_branch and "sys.exit(0)" in _l_branch
+      and 'HELP_FLAGS = ("--help", "-help", "-h")' in _launcher_src
+      and "def is_help_arg" in _launcher_src,
+      (_l_help_at, _l_renamer_at, _l_branch[:100]))
+
+_forward_body = _body_after("run_mp3_renamer")
+_art_forwards = [line.strip() for _offset, line in _forward_body
+                 if "--fetch-art" in line and not line.strip().startswith("#")]
+check("SH-D24 the window hands the album-art setting to the renamer copy on the command line instead of expecting it to read the settings file, because that copy is a separate process and is the same code a terminal runs with no settings file in sight",
+      len(_art_forwards) == 1 and "--fetch-art=" in _art_forwards[0]
+      and "fetch_album_art" in _art_forwards[0]
+      and '"on"' in _art_forwards[0] and '"off"' in _art_forwards[0], _art_forwards)
 
 # ===========================================================================
 # SH-E: the seams these checks reach, and everything handed back

@@ -1,12 +1,12 @@
 """Run the gate - all ten probe scripts - at once, and say what the whole of it did.
 
-The gate is ten scripts and 1523 checks. Run one after the other, in the order the README lists them,
-the wall clock is seven minutes: each script starts by copying the 5,252-line `.pyw` and importing it,
+The gate is eleven scripts and 1577 checks. Run one after the other, in the order the README lists them,
+the wall clock is seven minutes: each script starts by copying the 7,001-line `.pyw` and importing it,
 then builds widgets, binds sockets, converts fixture audio, and a check at a time is what it is -
-`time.sleep` across all ten scripts together is under five seconds, so the time is not waiting, it is
+`time.sleep` across all eleven scripts together is under five seconds, so the time is not waiting, it is
 work, and one script's work is the work of one core.
 
-That is the whole reason this file exists. The ten scripts touch nothing each other touches: each
+That is the whole reason this file exists. The eleven scripts touch nothing each other touches: each
 copies the entry point to a module of its own name (`yt_msd_under_test.py`, `yt_msd_sync_under_test.py`,
 ...), each keeps its fixtures in a folder of its own (`copy/sync_fixture/`, `copy/windows_fixture/`,
 ...), the sockets are loopback on port 0, the registry is a `partial_module` stand-in, the local pipe
@@ -47,7 +47,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC_DIR = os.path.dirname(HERE)                       # `GUI Source Code`, where the README says to run from
 LOG_DIR = os.path.join(HERE, "copy", "logs")
 
-# The gate, in the README's order, with the count that order is measured against (1523 on 8 Dec 2026).
+# The gate, in the README's order, with the count each script is expected to report. These are the counts the
+# header quotes: they sum to 1577, measured across the eleven on 8 Dec 2026. A script that reports a different
+# number prints its own count with the expected one beside it; `--list` prints this table.
 # A script's real count is read out of its own last line; these numbers only say what to compare it to,
 # and a difference is printed rather than silenced.
 GATE = [
@@ -55,12 +57,13 @@ GATE = [
     ("sync", "probe_sync.py", 257),
     ("phone_wire", "probe_phone_wire.py", 57),
     ("windows", "probe_windows.py", 371),
-    ("shell", "probe_shell.py", 79),
+    ("shell", "probe_shell.py", 84),
     ("export", "probe_export.py", 70),
     ("trace", "probe_trace.py", 45),
     ("local_pane", "probe_local_pane.py", 16),
     ("glyphs", "check_glyphs.py", 22),
     ("tuning", "probe_tuning_seam.py", 14),
+    ("artwork", "probe_artwork.py", 48),
 ]
 
 # A script that has not finished in this long has hung: a socket that will not answer, a worker parked
@@ -74,7 +77,7 @@ PROBE_TIMEOUT_SECONDS = 1200.0
 # script names what it counted - `14 / 14 glyph checks passed` from check_glyphs.py.
 PASSED_RE = re.compile(r"(\d+)\s*/\s*(\d+)\s+[a-z ]*checks passed", re.IGNORECASE)
 
-# Three of the ten probes bind loopback sockets in the sync port range - 63350 to 63370 - and two of
+# Three of the eleven probes bind loopback sockets in the sync port range - 63350 to 63370 - and two of
 # them ask the program what port it found free, which is a question about the whole machine and not
 # about the probe. `probe_windows.py`'s `WN-J7` asserts the chain saved 63351 because 63350 was taken;
 # run the three at once and which of them is holding what at the moment the question is asked is a
@@ -83,8 +86,8 @@ PASSED_RE = re.compile(r"(\d+)\s*/\s*(\d+)\s+[a-z ]*checks passed", re.IGNORECAS
 # others run inside that, and the gate is under a minute instead of seven minutes.
 PORT_SENSITIVE = {"sync", "phone_wire", "windows"}
 
-# Held for the whole of every probe's run - one permit each, `len(GATE)` permits in all, so all ten
-# overlap and nothing is serialised. It exists for the retry: a probe that failed while nine others were
+# Held for the whole of every probe's run - one permit each, `len(GATE)` permits in all, so all eleven
+# overlap and nothing is serialised. It exists for the retry: a probe that failed while ten others were
 # converting audio, painting widgets and tearing sockets down is run again with every permit taken, which
 # is the run with nothing else on the machine, and that is what separates a check the load broke from a
 # check that is broken. A check that passes alone was broken by the load; a check that fails alone failed.

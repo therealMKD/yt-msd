@@ -98,6 +98,27 @@ def is_renamer_only_arg(arg):
     return str(arg or "").lower().lstrip("-").replace("-", "").replace("_", "") == "renameronly"
 
 
+# The words that mean "tell me what the flags are and stop". They are answered by the launcher and
+# by the entry block, ahead of every other branch - before the renamer branch, so a command line
+# that asks for help does not open a console to be asked which folder it meant - and the copy ends
+# there with exit code 0, because asking how a program is spelled is not an error.
+#   --help   the word everyone types
+#   -help    the same word with one dash, which is what a Windows program has always answered
+#   -h       the two characters a hand reaches for
+HELP_FLAGS = ("--help", "-help", "-h")
+
+
+def is_help_arg(arg):
+    """Whether one command-line word asks for the flag list, however it is spelled.
+
+    Folded the same way is_renamer_only_arg folds its word - leading dashes and case off - so
+    `--help`, `-help`, `-h` and `--HELP` are one flag. Only the bare word matches: a folder path a
+    person typed is never mistaken for a request for help, and the mistake it would cause is a
+    list printed instead of the job asked for.
+    """
+    return str(arg or "").lower().lstrip("-").replace("_", "") in ("help", "h")
+
+
 # "Stop after current", cycled one state per click: off -> once -> always -> off.
 STOP_AFTER_OFF = 0     # playback advances to the next track when one ends, as it always did
 
@@ -159,3 +180,79 @@ AUDIO_EXTENSIONS = {'.mp3', '.flac', '.wav', '.m4a', '.ogg', '.opus', '.aac', '.
 # no tag API, and .mka and .ape are formats mutagen will not open at all. Those keep
 # going to ffprobe for their tags, exactly as they did before.
 MUTAGEN_TAGGABLE_EXTENSIONS = {'.mp3', '.m4a', '.alac', '.flac', '.ogg', '.opus', '.wma', '.wv'}
+
+
+# ============================================================
+# ALBUM ART
+# ============================================================
+# The phone app has asked these same services since 4.0.15 (android/app/src/main/kotlin/
+# mkd/ytmsd/phone/Artwork.kt), so the desktop does not invent a second opinion: it copies the
+# chain, the pacing, the four answers and the gate, and it keys a cover by the same two names the
+# phone keys by - artist and title, not artist and album - because nothing in this program has ever
+# written an album tag, and the same recording kept in two shapes on two PCs is one cover.
+ART_SOURCES = ("apple", "deezer", "musicbrainz")
+
+# The picture size Apple is asked for. The phone's own number, chosen there because it is a cover on
+# a phone and not a download; the desktop writes what the service gives at this size rather than
+# taking Apple's own 100 px thumbnail or its 3000 px master.
+ART_PICTURE_SIZE = 600
+
+# Anything that arrives bigger than this is scaled down to fit inside it (never up): a Cover Art
+# Archive full-size image, or a JPEG a person dropped in by hand with a tag editor.
+ART_MAX_PIXELS = 900
+
+# A cover stays a JPEG at this quality. A PNG of a photograph measured 823,781 B against 140,482 B
+# for the same 600x600 image at q85 on this machine, and a cover is a photograph; a PNG is kept only
+# when it carries real transparency.
+ART_JPEG_QUALITY = 85
+
+# The ceiling on a downloaded body, and the guard against a service answering a picture request with
+# something that is not a picture at all.
+ART_MAX_BODY_BYTES = 10 * 1024 * 1024
+
+# Timeouts, in seconds. Connect is what a service that has stopped answering costs; read is what a
+# CDN that has started sending and stalled costs.
+ART_CONNECT_SECONDS = 10
+ART_READ_SECONDS = 15
+
+# The gap kept between asks of one service. Apple and Deezer are public storefront searches that ask
+# only to be named and not hammered; MusicBrainz states one ask a second and answers 503 to a caller
+# over it, and its cover is four asks - so its own number, and the gap is measured from when that
+# service was last asked, not from the start of this lookup.
+ART_PACING_SECONDS = 0.4
+ART_MUSICBRAINZ_PACING_SECONDS = 1.1
+
+# How many ranked answers a search is asked for. The gate wants a few to choose between, and no more.
+ART_SEARCH_LIMIT = 5
+
+# MusicBrainz's own ambition: three recordings the search ranked, and three releases of each.
+ART_RECORDING_TRIES = 3
+ART_RELEASE_TRIES = 3
+
+# The most redirects one answer is allowed to point through. The Cover Art Archive answers from https
+# with a redirect to an http address at archive.org, which a connection will not cross by itself.
+ART_MAX_REDIRECTS = 5
+
+# "come back later", in the two codes that say it. An answer in either of them is remembered as
+# nothing at all - see the cache's rule about what is never written down.
+ART_RATE_LIMIT_CODES = (429, 503)
+
+# The longest a file's own name is allowed to be when it is the title a cover is looked up by. A name
+# longer than this is a filename, and a cover looked up by a filename that long finds nothing.
+ART_NAME_LIMIT = 48
+
+# Every ask arrives named. MusicBrainz asks for it in words and answers 503 to a caller that arrives
+# unnamed, and the two storefronts ask the same courtesy; the address is the one the people who run
+# the services can reach, which is the whole point of a User-Agent.
+ART_USER_AGENT = "yt-msd-desktop/%s (https://github.com/%s)" % (APP_VERSION, UPDATE_REPO)
+
+# The desktop's own cover cache, in a folder it owns and creates under the person's home folder -
+# beside the `~/.yt-msd/` the phone writes its own covers into, and deliberately not beside the
+# program: an exe is replaced and a library is not. The key a recording's cover is kept under is a
+# SHA-1 of "artist\ntitle" lower-cased, so a phone and a PC name one recording identically while
+# neither reads the other's folder - the file itself is what carries a cover between machines.
+ART_HOME_FOLDER = ".yt-msd"
+ART_CACHE_FOLDER = "artwork"
+ART_CACHE_INDEX = "index.json"
+ART_CACHE_SUFFIX = ".jpg"
+ART_CACHE_KEY_HEX_DIGITS = 40

@@ -3,6 +3,7 @@
 import os
 import sys
 from pathlib import Path
+from yt_msd.audio.artwork import art_summary_line, run_art_pass
 from yt_msd.audio.normalize import run_loudness_normalization
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import TUNING, _available_threads
@@ -389,6 +390,15 @@ def run_integrated_renamer_cli():
                         help="Silence trimming: on=trim front and back (default), off=leave silence alone")
     parser.add_argument('--custom-norm-cmd', default=None,
                         help="Replace ONLY the loudnorm part of the ffmpeg -af chain (silence trim unaffected)")
+    # Two flags for album art, and the reason there are two is that one of them takes a folder. `--art`
+    # is a bare switch - a `--art D:\Music` that could swallow a value would read the folder as an album
+    # name, and print an error that looks like a flag that was ignored - so the on/off of the ordinary
+    # run needed its own spelled-out name. `--art` with `--fetch-art=off` is not a contradiction: the
+    # bare switch wins, and it is the one that is listed first in --help.
+    parser.add_argument('--art', action='store_true',
+                        help="Album art and nothing else: a picture for every file in the folder without one")
+    parser.add_argument('--fetch-art', choices=['on', 'off'], default='on',
+                        help="Run (on, the default) or skip (off) the album-art pass at the end of a normal run")
     args, _ = parser.parse_known_args()
 
     if args.silence_pad is not None:
@@ -409,6 +419,7 @@ def run_integrated_renamer_cli():
 
     norm_mode = args.norm
     start_auto = args.auto
+    fetch_art = (args.fetch_art == 'on')
 
     _print_renamer_banner()
 
@@ -417,6 +428,31 @@ def run_integrated_renamer_cli():
         print(f"{Colors.GREEN}[✓] Using folder: {folder}{Colors.END}\n")
     else:
         folder = _select_renamer_folder()
+
+    if args.art:
+        # Album art, and nothing else. This is a branch of its own rather than a flag threaded through
+        # the three passes below, because what `--art` says is *do nothing else*: no renames, no tags,
+        # no loudness, no trim, no questions - and a flag threaded through three passes is three chances
+        # to do something else. The pre-tagged snapshot is not taken, normalization is never offered, and
+        # the counts the pass returns are the whole of what this run did. Art goes last in an ordinary
+        # run for the same reason it is the only thing here: nothing after it may re-encode the picture.
+        print(f"{Colors.BOLD}Album Art Pass{Colors.END}  {Colors.DIM}(pictures only - no renames, no tags, no loudness){Colors.END}\n")
+        try:
+            art_counts = run_art_pass(folder)
+        except KeyboardInterrupt:
+            print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
+            sys.exit(0)
+        print(f"\n{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}  SESSION SUMMARY{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"  {Colors.GREEN}{art_summary_line(art_counts)}{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"\n{Colors.CYAN}{Colors.BOLD}All processes complete.{Colors.END}")
+        try:
+            input(f"\n{Colors.DIM}Press ENTER to exit...{Colors.END}")
+        except (KeyboardInterrupt, EOFError):
+            pass
+        return
 
     # Snapshot which files already have both artist+title tags BEFORE renaming writes new tags
     _ext = TAGGABLE_EXTENSIONS
@@ -448,6 +484,19 @@ def run_integrated_renamer_cli():
         print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
         sys.exit(0)
 
+    # Album art, last of the passes that touch a file - and deliberately after the loudness pass rather
+    # than inside it. Measured with ffmpeg 8.1: a picture written before normalization is destroyed
+    # outright in an .m4a and transcoded to a PNG six times its size in an .mp3, and a picture written
+    # after is untouched, because nothing later in this program ever opens the file again. A "do you want
+    # normalization" answer of `n` does not skip this pass: they are two different questions.
+    art_counts = None
+    if fetch_art:
+        try:
+            art_counts = run_art_pass(folder)
+        except KeyboardInterrupt:
+            print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
+            sys.exit(0)
+
     print(f"\n{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
     print(f"{Colors.CYAN}{Colors.BOLD}  SESSION SUMMARY{Colors.END}")
     print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
@@ -458,6 +507,8 @@ def run_integrated_renamer_cli():
     if norm_completed or norm_failed:
         print(f"  {Colors.GREEN}Volume-equalized:           {Colors.END} {norm_completed}  "
               f"{Colors.RED}(failed: {norm_failed}){Colors.END}")
+    if art_counts is not None:
+        print(f"  {Colors.GREEN}{art_summary_line(art_counts)}{Colors.END}")
     print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
     print(f"\n{Colors.CYAN}{Colors.BOLD}All processes complete.{Colors.END}")
 

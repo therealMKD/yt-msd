@@ -216,6 +216,25 @@ class SettingsDialog(QDialog):
                                       "untagged, so the renamer and the volume pass still take it",
                                       font=QFont("Segoe UI", 8)))
 
+        # Album art, in the same block of naming decisions: what the file is called, what is written in
+        # it, and now the picture of it. Asked of Apple, Deezer and MusicBrainz by artist and title - the
+        # two names the renamer has just settled - and never of a file that already carries a picture,
+        # which is the half a person most needs told before they tick anything.
+        self.album_art_cb = QCheckBox("Fetch album art for files that have none")
+        self.album_art_cb.setToolTip(
+            "A cover is looked up by the artist and title in the file, in that order from\n"
+            "Apple, Deezer and MusicBrainz - the same three the phone app asks.\n"
+            "It is only ever taken when the answer is about that recording, so a wrong\n"
+            "cover is never written into a file to be found there later.\n"
+            "A file that already carries a picture is never opened, and never rewritten.\n"
+            "Covers are kept under ~/.yt-msd/artwork, so the next run costs nothing.")
+        self.album_art_cb.setChecked(getattr(parent, 'fetch_album_art', True))
+        self.album_art_cb.toggled.connect(self._toggle_album_art)
+        right_layout.addWidget(self.album_art_cb)
+        right_layout.addWidget(QLabel("Found by artist and title  |  "
+                                      "never touches a file that already carries a picture",
+                                      font=QFont("Segoe UI", 8)))
+
         # Silence pad duration
         pad_h = QHBoxLayout()
         pad_h.addWidget(QLabel("Silence padded at end of file (seconds):"))
@@ -469,6 +488,13 @@ class SettingsDialog(QDialog):
 
     def _toggle_channel_prefix(self, state):
         self.main_app.channel_prefix_rename = state
+        self.main_app.save_config()
+
+    def _toggle_album_art(self, state):
+        """The box's own write-back, the same shape as its neighbour's: the value lands on MainApp and
+        the settings are saved at once, so a window closed without touching anything else is a window
+        that kept what it was shown."""
+        self.main_app.fetch_album_art = state
         self.main_app.save_config()
 
     def _update_silence_pad(self, text):

@@ -50,10 +50,15 @@ from yt_msd.constants import (
     UPDATE_MODE_SWAP,
     UPDATE_REPO,
 )
-# The one name this program takes from its own constants that is a question and not a value:
-# whether one command-line word means "the renamer on its own, not the player". See
-# RENAMER_ONLY_FLAGS for the flags, and is_renamer_only_arg for every shape one arrives in.
-from yt_msd.constants import is_renamer_only_arg
+# The two names this program takes from its own constants that are questions and not values:
+# whether one command-line word means "the renamer on its own, not the player", and whether it
+# means "print the flags and stop". See RENAMER_ONLY_FLAGS and HELP_FLAGS for the flags, and
+# is_renamer_only_arg / is_help_arg for every shape one of them arrives in.
+from yt_msd.constants import is_help_arg, is_renamer_only_arg
+# The flag list itself - the words, and the two functions that print them. Asked for here, ahead of
+# everything else, because the entry block answers `--help` before it decides what kind of program
+# this copy is, and the launcher calls cli_help_text() for the same words from the compiled module.
+from yt_msd.cli_help import cli_help_text, print_cli_help
 from yt_msd.deps import (
     Observer,
     _VLC_MODULE_AVAILABLE,
@@ -2136,6 +2141,9 @@ class MainApp(BootstrapMixin,
                     # that the result row already showed, and the box below is how that is turned
                     # off for someone who names files himself.
                     self.channel_prefix_rename = bool(c.get('channel_prefix_rename', True))
+                    # Default on, matching the constructor and the box: a person who never opened
+                    # Settings gets covers, and the one who turned them off has a box that says so.
+                    self.fetch_album_art = bool(c.get('fetch_album_art', True))
                     self.silence_pad_dur = c.get('silence_pad_dur', 2.0)
                     self.silence_trim = bool(c.get('silence_trim', True))
                     self.use_custom_norm_cmd = c.get('use_custom_norm_cmd', False)
@@ -2219,6 +2227,7 @@ class MainApp(BootstrapMixin,
             'normalization_mode': self.normalization_mode,
             'auto_rename': self.auto_rename,
             'channel_prefix_rename': getattr(self, 'channel_prefix_rename', True),
+            'fetch_album_art': getattr(self, 'fetch_album_art', True),
             'silence_pad_dur': self.silence_pad_dur,
             'silence_trim': self.silence_trim,
             'use_custom_norm_cmd': self.use_custom_norm_cmd,
@@ -2928,6 +2937,15 @@ class MainApp(BootstrapMixin,
                 self.channel_prefix_cb.blockSignals(True)
                 self.channel_prefix_cb.setChecked(self.channel_prefix_rename)
                 self.channel_prefix_cb.blockSignals(False)
+        if 'fetch_album_art' in cfg:
+            self.fetch_album_art = bool(cfg.get('fetch_album_art'))
+            if hasattr(self, 'album_art_cb'):
+                # Outside the blockSignals dance above, and held through it for the same reason: a box
+                # that shows one thing while the value says another is the bug that made an imported
+                # setting look like it had been ignored.
+                self.album_art_cb.blockSignals(True)
+                self.album_art_cb.setChecked(self.fetch_album_art)
+                self.album_art_cb.blockSignals(False)
         if 'silence_pad_dur' in cfg:
             try:
                 self.silence_pad_dur = float(cfg.get('silence_pad_dur'))
@@ -3212,6 +3230,10 @@ class MainApp(BootstrapMixin,
             self.channel_prefix_cb.blockSignals(True)
             self.channel_prefix_cb.setChecked(bool(getattr(self, 'channel_prefix_rename', True)))
             self.channel_prefix_cb.blockSignals(False)
+        if hasattr(self, 'album_art_cb'):
+            self.album_art_cb.blockSignals(True)
+            self.album_art_cb.setChecked(bool(getattr(self, 'fetch_album_art', True)))
+            self.album_art_cb.blockSignals(False)
         if (hasattr(self, 'main_splitter') and hasattr(self, 'content_splitter')
                 and len(self.splitter_sizes) == 3):
             self.main_splitter.setSizes([self.splitter_sizes[0],
@@ -5118,6 +5140,11 @@ class MainApp(BootstrapMixin,
         args.append(f'--silence-pad={str(self.silence_pad_dur)}')
         args.append(f'--norm-threads={self.normalization_threads}')
         args.append(f'--silence-trim={"on" if self.silence_trim else "off"}')
+        # The renamer runs as a second copy of this exe and never reads gui_config.json, so a setting
+        # the window does not forward is a setting the renamer does not have. One or the other is always
+        # sent, which is also what makes `--fetch-art=off` from a terminal mean the same thing it means
+        # in the box.
+        args.append(f'--fetch-art={"on" if getattr(self, "fetch_album_art", True) else "off"}')
         if self.use_custom_norm_cmd and self.custom_norm_cmd.strip():
             args.append(f'--custom-norm-cmd={self.custom_norm_cmd.strip()}')
         if trace.enabled():
@@ -6922,6 +6949,16 @@ if __name__ == "__main__":
     # in the launcher); for the .pyw the terminal is already there. Either way the
     # flag is dropped here, so Qt is not handed an option that is ours, not Qt's.
     sys.argv = [a for a in sys.argv if a != "--console"]
+    # "--help", "-help" and "-h" print the flag list and end here: no window, no tray icon, no
+    # watchers, no single-instance conversation and no crash-log writing. Asking how a program is
+    # spelled is neither an error nor a request to start it, which is why this exits 0. It sits ahead of
+    # the renamer branch for a reason: `--renameronly --art --help` asks what the flags are, and the
+    # answer is the list - not a console asking which folder it meant. Run from a terminal this prints in
+    # that terminal; packaged, the launcher has already answered the same flag from its own copy of the
+    # rule (see build_gui_exe.py), because a windowed exe has no stream for this print to reach.
+    if len(sys.argv) > 1 and any(is_help_arg(a) for a in sys.argv[1:]):
+        print_cli_help()
+        sys.exit(0)
     # The renamer on its own: --renamer, -r, and "renameronly" in any dash-shape it is typed in, and with
     # any of them this branch is the whole of the run - no window, no single-instance name, no
     # watchers, no tray icon. Packaged, the launcher has already given the copy a console to print
