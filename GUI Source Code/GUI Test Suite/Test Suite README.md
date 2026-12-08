@@ -13,13 +13,13 @@ as the program.
 From `GUI Source Code`:
 
 ```powershell
-python "GUI Test Suite\probe_playback.py"      # 588 playback / search / search-row / seam checks. No visible window, no network, no library writes. AM is the thumbnail a row asks for and no other row asks for twice: the claim that keeps one fetch per video, the tries a failed download gets before the row rests, the cancel that gives the place back without marking the video failed, and the sweep that asks for visible rows before any prefetch. AN is a stream fetch a dead wire interrupted: which errors mean try again in a moment and which mean this video has nothing to give, and the shorter timeout the second attempt is handed, and the second ask that asks a different YouTube player when the first player had nothing to offer.
+python "GUI Test Suite\probe_playback.py"      # 593 playback / search / search-row / seam checks. No visible window, no network, no library writes. AM is the thumbnail a row asks for and no other row asks for twice: the claim that keeps one fetch per video, the tries a failed download gets before the row rests, the cancel that gives the place back without marking the video failed, and the sweep that asks for visible rows before any prefetch. AN is a stream resolution that failed: which errors mean ask again after a wait and which mean ask again after a beat and which mean do not ask again, the ladder of YouTube clients the asks work down, and the ranged fetch every stream link has to pass before the player is handed it.
 python "GUI Test Suite\probe_sync.py"          # 257 sync-chain checks. Loopback sockets only, fixture folders only, no LAN broadcast and no removable device; the Restore Host exchange runs as a real client socket against a real host server over two fixture folders.
 python "GUI Test Suite\probe_phone_wire.py"    # 57 sync-protocol checks for a client that is not this program: the Qt-free wire layer driven against a real host over a real loopback socket - discovery, the whole offline-playback session, the refusals at the door, a keepalive, a Restore Host rebuild, a coded push and a code-free one, and the recorded session compared with `fixtures/protocol/phone_session.json`. `PW51`-`PW57` is how long a small copy lives: the half-hour idle window, the sweep that takes an idle entry and the `.part` a killed conversion left, the touch a cache hit writes, and the names a sweep may delete.
 python "GUI Test Suite\probe_windows.py"       # 371 window checks: the settings window, the three chain builders, the sync manager and the visibility badge on a hosted card, the tray bubble, the three update windows, the rename window, the two promises made to the machine - which file Windows starts, which yt-dlp is looked for - what MainApp is assembled from since wave 6, the question a sync asks before it deletes, the window that searches the network for a host and how big it makes itself, and the main window's own start when there is a saved search and no saved session to go with it, and the three windows the Restore Host answer puts on screen and the main-window handlers that drive them, and the filters the Import button opens with - which is what puts a gui_config.json in the list without touching a dropdown. `WN-P` is the phone-copy cache: the start that clears it before the host takes a connection, the close that clears it through the window's whole shutdown, and the sweep an open window runs on a worker.
 python "GUI Test Suite\probe_shell.py"         # 79 single-instance and crash-reporting checks. The crash log these checks write lands in their own fixture folder, never in the log a user reads. `SH-D16`-`SH-D18` read the shutdown's own lines for where the phone-copy cache clear sits: after the LAN services that served those copies out, on the thread that is closing the window, with the sweep's timer in the list of timers that get stopped. `SH-D19` reads the entry block's renamer-only branch instead, which folds the flag's dashes so that every way of typing `renameronly` opens the renamer and none of them opens the window.
 python "GUI Test Suite\probe_export.py"        # 70 export-package checks. Fixture folders only; every archive built is read back and deleted.
-python "GUI Test Suite\probe_trace.py"         # 43 command-trace checks. Fake yt-dlp, ffmpeg, ffprobe and winget stand in for the real ones: no network, no audio touched, nothing installed.
+python "GUI Test Suite\probe_trace.py"         # 45 command-trace checks. Fake yt-dlp, ffmpeg, ffprobe and winget stand in for the real ones: no network, no audio touched, nothing installed.
 python "GUI Test Suite\probe_local_pane.py"    # 16 local-folder-pane checks: how a folder is filled in chunks, whose number decides each chunk's size, and which module builds the app that fills it.
 python "GUI Test Suite\check_glyphs.py"        # 22 icon-caption checks. Paints into bitmaps, never shows a window, writes captions.png. G13 is the transport row painted filled - play, prev and next solid, not the chart hollow play - and the grey ground an armed "stop after current once" wears, which must not be the accent, because a red accent made it read as armed always.
 python "GUI Test Suite\probe_tuning_seam.py"   # 14 checks that the settings seam carries across module boundaries.
@@ -66,7 +66,7 @@ went away with the serial loop, because nothing runs before a probe any more.
 
 
 Every regression script prints one line per check and a final `N / N checks passed`, and exits 1 when
-anything fails, so they are safe to chain. Those ten are the gate - 1517 checks, measured on 7 Dec 2026 -
+anything fails, so they are safe to chain. Those ten are the gate - 1524 checks, measured on 8 Dec 2026 -
 and they are what a
 wave is measured against before it is accepted. `probe_playback.py` is the one to run after any edit to
 the `.pyw` or to `yt_msd/`; `probe_sync.py` is the one to run after anything in the sync chains - the
@@ -141,7 +141,7 @@ on the class itself.
 | `probe_windows.py` | The windows harness, sections `WN-A`-`WN-P`: the settings window and where each of its controls writes, the three windows that build a chain, the sync manager that lists and pauses and removes them, the playlist picker, the tray progress bubble, the three update windows, the rename-from-metadata window and the names it writes onto files, and `WN-G` - the two promises the program makes to Windows: the startup entry it registers names the file the program was started as rather than the module that asked for it, a `yt-dlp.exe` placed beside the program is looked for beside the program rather than inside `yt_msd/`, and no module under the package reads its own `__file__` for a location; `WN-I` the question a sync asks the user before it deletes more than its chain allows, and since Restore Host the three windows that answer puts on screen and the main-window handlers that drive them - the gate that parks a worker until a window has answered, and which window a question is asked of (`WN-I9b`-`WN-I15`), the window that asks a person for a code and the one that shows it on the host's own screen with its countdown and its refusal to cancel itself twice (`WN-I16`-`WN-I27`), and the handlers that keep an offer alive while the sync manager is open, settle the four host events into one outcome, and keep a folder change arriving mid-rebuild off the notice (`WN-I28`-`WN-I35b`); `WN-J` the window that searches the network for a host - what a found host fills in, the port it remembers, the thread it will not let outlive the window - and the once-only notice a Host is given about chains that were already visible before the visible/private choice existed; `WN-L` the size *Connect To Remote Chain* gives itself - measured off the widgets rather than off a screenshot, because the window used to be `setFixedSize(520, 640)` and its own rows did not fit in it once a search had put a host list inside - and the name a host gives its own chain arriving on the client: two chains on one host being two rows, the row picked filling the name the local folder is made from, a name typed at the box outranking it, and the host's name kept beside it in the record and on the card; and `WN-K` the main window's own start, run by lifting the restore half of `setup_ui` out of `yt_msd/ui/layout.py` and running it over a stub holding only the attributes it asks for - a saved search with the session option off, which is how every new install starts and which used to end in an `UnboundLocalError` before the window was drawn, with the saved-session and saved-playlist starts checked alongside it, and the rename pass asked not to clean a name its prompt never settled on, `WN-M` the box a copy puts on screen the first time it starts as a version it has not reported before - which version counts as news and which is silence, the record that keeps it a once-only box written into the same `gui_config.json` before the window is ever answered and read back by the next start, including a settings file written by a build that kept no such record, and the release page the box links to, named the way every release in this repository is named - along with what a host says to the clients of its chains when it comes up: which chains it names, that a private chain is named in nothing, that a machine with no host server running says nothing either, what Force Sync All adds to the network beside the message it has always sent, and what a client that follows one of the chains named starts - the ordinary auto-sync pass, the same call its own timer makes. `winreg` is replaced with a recorder for the length of those checks, so the real HKCU startup entry is neither read nor changed; `WN-P` the phone-copy cache - the small copies a host converts for phones are thrown away on the way into a session before the host takes a connection, on the way out through the window's whole shutdown, and swept while the window is open on a worker thread at an interval inside the idle window it measures, driven on the window's own handlers with a stand-in holding only the folder its host was told to use. Fixture folders only, under `copy/windows_fixture/`. |
 | `probe_shell.py` | The shell harness, sections `SH-A`-`SH-E`: the local name that keeps a second copy from starting and what the first copy does when asked, which folders a crash log may live in, what an entry says, how the log is kept from growing without bound, the throttle that logs a repeating fault instead of dialoguing it, the guards that keep a dialog from being raised where no window can raise it, the three roads an unhandled error takes - the interpreter hook, the thread hook and the unraisable hook - and everything handed back afterwards. Its `QLocalServer` / `QLocalSocket` pair is the program's own mechanism driven for real on a named local pipe, and the crash log these checks write goes to `copy/shell_fixture/`, never to the log a user reads. `SH-D16`-`SH-D18` read the lines of the window's own shutdown for where the phone-copy cache clear sits - after the LAN services that served those copies out, on the thread closing the window rather than on a daemon thread the interpreter exit would kill, and with the sweep's timer in the list of timers that are stopped. |
 | `probe_export.py` | The export harness, sections `EX-A`-`EX-H`: the vocabulary a package is known by, the three cases `build_exported_config` answers, `export.yaml` written by hand and read back by the program, the name a folder takes inside the archive, the walk that copies a music folder into it, a package built by these functions and read back by them, the window that asks for a package, and the seam again. Everything it writes lands under `copy/export_fixture/` and is deleted at the end. |
-| `probe_trace.py` | The trace harness, checks `TR1`-`TR43`: that `--trace`, `-v` and `--trace=all` are read and then dropped before Qt or the renamer's own argparse can mistake one for something else; that off means not one character printed and nothing buffered for later; that turning the gate on changes nothing about the call being watched - same returned path, same progress-callback count, same exception raised; and that what is printed is the whole command, including which program was resolved to run it. `TR11`-`TR13` are why the trace never prints a resolved stream URL: the formats offered, the host they come from and the size are printed, the signed query never is, and the player still gets the URL whole. `TR16` and `TR17` hold the feature's one performance promise - sixty progress lines from yt-dlp come out as one line of chatter while every line that names something (a destination, a conversion, an error) passes through. `TR21`-`TR25` are the renamer's half of it: the ffmpeg command as actually built, the silence-trim filter intact through the wrapping, the codec chosen for the suffix, and the per-file ffprobe question kept out of level 1 because a library folder of a few thousand songs is a few thousand lines answering nobody's question. `TR28b`-`TR28d` are winget installing yt-dlp - the command, the last thing winget said, and a machine with no winget saying so. `TR29`-`TR31` cover where the lines can go - dropped rather than raised when there is no console, kept when the console cannot take the box-drawing characters, and eight background threads producing eight whole commands rather than one interleaved mess. Fake yt-dlp, ffmpeg, ffprobe and winget are written into `copy/trace_fixtures/` and stood in through the same seams the program uses to find the real ones, so no request leaves the machine, no real audio is touched and nothing is installed. `TR38` reads `build_gui_exe.py` itself: the launcher folds the renamer flag's dashes the same way the program does, because the launcher is what decides whether a packaged start gets a console at all, and it decides before anything of the program has been read. |
+| `probe_trace.py` | The trace harness, checks `TR1`-`TR45`: that `--trace`, `-v` and `--trace=all` are read and then dropped before Qt or the renamer's own argparse can mistake one for something else; that off means not one character printed and nothing buffered for later; that turning the gate on changes nothing about the call being watched - same returned path, same progress-callback count, same exception raised; and that what is printed is the whole command, including which program was resolved to run it. `TR11`-`TR13` are why the trace never prints a resolved stream URL: the formats offered, the host they come from and the size are printed, the signed query never is, and the player still gets the URL whole. `TR16` and `TR17` hold the feature's one performance promise - sixty progress lines from yt-dlp come out as one line of chatter while every line that names something (a destination, a conversion, an error) passes through. `TR21`-`TR25` are the renamer's half of it: the ffmpeg command as actually built, the silence-trim filter intact through the wrapping, the codec chosen for the suffix, and the per-file ffprobe question kept out of level 1 because a library folder of a few thousand songs is a few thousand lines answering nobody's question. `TR28b`-`TR28d` are winget installing yt-dlp - the command, the last thing winget said, and a machine with no winget saying so. `TR29`-`TR31` cover where the lines can go - dropped rather than raised when there is no console, kept when the console cannot take the box-drawing characters, and eight background threads producing eight whole commands rather than one interleaved mess. Fake yt-dlp, ffmpeg, ffprobe and winget are written into `copy/trace_fixtures/` and stood in through the same seams the program uses to find the real ones, so no request leaves the machine, no real audio is touched and nothing is installed. `TR39`-`TR40` are the stream ladder on the account: that a link which refuses the one header the player is given is printed as the player that minted it having failed, naming the player asked next, and that a ladder with nothing left to ask ends with a line saying so. `TR38` reads `build_gui_exe.py` itself: the launcher folds the renamer flag's dashes the same way the program does, because the launcher is what decides whether a packaged start gets a console at all, and it decides before anything of the program has been read. |
 | `probe_local_pane.py` | Written for wave 5g, which moved the five `LOCAL_RENDER_*` constants into `yt_msd.ui.render` - nothing in this suite touched the local folder pane before it. `LP1`-`LP12` drive `_local_screenful_rows` and `_fill_local_chunk` against a pane stand-in that holds a viewport height and a minimum height it was told, and check each constant by moving it through the seam and watching the next chunk change size: the screenful floor, the budget a chunk is measured against, the ceiling over it, the floor under it, and the height the pane is handed while only its first chunk exists. No folder is scanned, nothing is written, no window is shown. |
 | `probe_tuning_seam.py` | The 14 checks on the one seam the split has introduced that had no coverage of any kind before it: `yt_msd.audio.tuning.TUNING`, the object that replaced the four module globals the settings dialog used to write. It proves a write made from the entry point is visible to the module that reads it, that `from_settings()` decides the way the three call sites used to, and that a settings value survives into a subprocess. |
 | `probe_phone_wire.py` | The phone harness, checks `PW1`-`PW57`: the Qt-free wire layer (`yt_msd/sync/wire.py`) driven against a real `SyncHostServer` over a real loopback socket, exactly as a client that is not this program drives it - that the wire layer and the protocol module import no Qt and load none, that every command and status `protocol.py` names is a word `host.py` really says, the `HELLO` discovery a phone runs and what a private chain may be told to a machine that has its code, the whole offline-playback session (`AUTH` with the protocol version, `GET_INDEX`, two `PULL_FILE`s verified by the announced hash, a re-pull, `GET_CONFIG`, `PING`), the refusals at the door read as refusals, a keepalive that hands the socket back clean, the whole Restore Host exchange - requested, taken away mid-read, code mistyped, given up, rebuilt with nothing deleted - and a Push with a code and a Push from a trusted address, with the host keeping its own copy of a name it holds. It is the only suite here that does not import the entry point, because a phone speaks to the package. Loopback sockets on port 0 and `copy/phone_wire_fixture/` only. `PW51`-`PW57` is how long a small copy lives - the half-hour idle window, a sweep that takes an idle entry and the `.part` a killed conversion left behind while leaving a conversion made minutes ago of a recording dated months ago, the touch a cache hit writes so a phone working through a library keeps the entry under it, and the name test that keeps a sweep of derived audio from taking a file the cache never wrote. It needs no conversion and no ffmpeg: an entry is a file with the name `cache_path_for` writes. |
@@ -648,7 +648,8 @@ One label moved rather than being re-pointed, and it is called out below.
   `stream_failure_wants_another_client` against the answers that name the player and against the ones that name the track or
   the wire; `AN9` pins that each ask names the player it is made as out of a constant, and that the fast player is the first
   ask. `tv` was measured too - none of 6, every one of them "The page needs to be reloaded" - and is not in the program;
-  `default` answered 6 of 6 at about twice the delay, which is what the retry asks for.
+  `default` answered 6 of 6 at about twice the delay, which is what the retry asked for - and which turned out to be the
+  wrong answer entirely, for a reason the following section is the record of.
 - `AN3` is the label that moved. It asked about `Requested format is not available`, which the program no longer accepts the
   first time round, so it asks now about "Video unavailable" - an answer that genuinely does come back the same twice, which
   is what the check was always about. `AN1` and `AN6` were left alone: `stream_failure_is_transient` still says no to that
@@ -664,4 +665,123 @@ One label moved rather than being re-pointed, and it is called out below.
   twice.
 - Nothing in this batch draws, so the manual checklist did not grow: the filled transport captions, the grey "once", the
   thumbnails and the dead-row message from the earlier batch of the same day still want their pass on the packaged build.
+
+
+
+
+## A stream URL that resolves is not a stream: the player ladder, and the fetch that proves it (8 Dec 2026)
+
+**Superseded the same day by the section after this one.** The ladder and the retry client both
+changed again; the measurement below is kept because it is what killed `default` as a retry, and
+because the preflight it records survives. Read the next section before repeating any of it.
+
+`probe_playback.py` went 588 to **593** and `probe_trace.py` 43 to **45**; the gate is now **1524 checks** -
+593 + 257 + 57 + 371 + 79 + 70 + 45 + 16 + 22 + 14 - and `run_suite.py`'s expected counts moved with them.
+
+The previous day's fix made this failure **more** common, and measuring the asks instead of reading them said why. The
+report was that streams which used to need a second click now needed more. `STREAM_RETRY_PLAYER_CLIENT = "default"`
+asked yt-dlp to pick its own set of players the second time round, and that set does resolve more tracks than the android
+family - but every link it handed back answered **403** to a ranged GET made with the one header the player is given
+(`:http-user-agent=`, which is all libVLC is ever handed). The ask was a success as far as `resolve_stream_url` could
+see, the player was handed a dead link, and the listener watched a status line reading "Playing" in front of silence.
+Five tracks - three out of the listener's own list, two well-known - twice each, this machine's yt-dlp 2026.12.06, every
+returned link fetched with the player's own header:
+
+| asked | asks answered | links that answer that GET |
+| --- | --- | --- |
+| `android_vr` | 10 / 10 (2.0-4.2 s) | 6 of 10 |
+| `android` | 6 / 10 (2.2-3.3 s) | 6 of 6 - every link it gave |
+| `ios` | 0 / 10 | never got that far |
+| `mweb` | 3 / 3 | 0 of 3 |
+| `web` | crashed: `cannot access local variable 'new_player_ytcfg'` | - |
+| `default` | 3 / 3 | 0 of 3 |
+
+- `STREAM_PLAYER_CLIENTS = ("android_vr", "android", "android_vr")` is the ladder, and `STREAM_FETCH_ATTEMPTS` is now its
+  length rather than a number of its own. It is the android family because those are the clients whose links answer a
+  User-Agent, and the first of them appears twice because a `Requested format is not available` refusal is a flap rather
+  than a verdict - a track refused three times over was asked again three times and answered 3 of 3.
+- `stream_url_answers()` is what the old code was missing: every answer is fetched once - the first
+  `STREAM_PREFLIGHT_BYTES` of it, carrying the one header the player will carry - before it is believed. `True` for a
+  2xx/3xx, `False` for an HTTP refusal, `None` when the request itself never got an answer, and `None` is played, because
+  no answer is not a refusal. It is not extra traffic: it is the request a player makes first anyway, made one step
+  earlier, where a 403 still leaves players left to ask.
+- End to end against YouTube, on those five tracks: three were resolved by the first ask in 2.5-3.6 s, the two whose
+  `android_vr` links answer 403 recovered on the second ask in 7.6-8.2 s, and **5 of 5 ended with a link the player can
+  actually open** - which is the claim the whole batch exists to keep.
+- `AN9` is re-pointed rather than re-pointed-away: it used to pin `STREAM_PLAYER_CLIENT` and `STREAM_RETRY_PLAYER_CLIENT`
+  as named constants, and both went out with the wrong answer. It now pins the ladder - that it is a constant, that every
+  member of it is one of the two clients measured to answer a User-Agent, that `android_vr` is the first ask, and that
+  every ask names the player it is made as.
+- `AN2` moved because it had to. It asserted that the number of asks equals `STREAM_FETCH_ATTEMPTS`, which was only ever
+  true while the ladder was two asks long and its fixture happened to run out after two; it now asserts the count its own
+  fixture can produce, and `AN5` - a wire that stays down - is the check that walks the whole ladder.
+- `AN10`-`AN13` are new and are the point of the change: `AN10` refuses to play a link that will not answer the player's
+  own header and requires the next player to be asked and its link to be the one played; `AN11` plays a link that could
+  not be reached at all; `AN12` is the three verdicts themselves (answered, refused, silent); `AN13` pins what is asked
+  of a link - one ranged GET, the one header, the constant timeout.
+- `TR39` and `TR40` put the same behaviour on the trace account: which player was asked, that it is the link rather than
+  the track that failed, which player is asked next, and a line when the ladder has nothing left to ask.
+- `probe_trace.py` now answers the preflight on behalf of its fake stream host, whose link does not exist and must not be
+  looked up; the checks that a link is asked at all are `AN10`-`AN13`'s.
+- Nothing in this batch draws, so the manual checklist did not grow.
+
+
+
+
+## libVLC is the only judge: which client actually plays, and what an ask is allowed to cost (8 Dec 2026, later)
+
+`probe_playback.py` is **593** - one check added, `AN9b` - and `probe_trace.py` stays **45**; the gate is **1524 checks** -
+593 + 257 + 57 + 371 + 79 + 70 + 45 + 16 + 22 + 14.
+
+The report on the section above was that streams still failed, and now took longer. Both halves were true, and the reason
+was the method: every number in that section came from what a returned link answers to a `urllib` GET. That is a proxy for
+the player, not the player. This time every answer was **opened in this machine's own libVLC**, with the one media option
+the play path sets (`:http-user-agent=`), over eight rows out of the kind of list the listener listens to - NewJeans,
+YOASOBI, Blackpink - and the two judges disagreed about everything that mattered.
+
+| client | resolves | playable by libVLC | mean resolve | what it hands over |
+| --- | --- | --- | --- | --- |
+| `android` | ~1 ask in 2 | **every answer it gives** | 2.7 s (opens in 122-491 ms) | plays |
+| `web_embedded` | 8 / 8 | **8 / 8** | 4.4 s (opens in 306-408 ms) | plays, slowly to fetch |
+| `android_vr` | 8 / 8 | **0 / 8** | - | format 18, a 360p mp4, link answers 403 |
+| `ios`, `tv`, `tv_embedded`, `tv_simply`, `web_safari`, `web` | rare | 0 | - | `web` crashes this yt-dlp build |
+| `mweb` | 3 / 3 | 1 / 4 | 7.2 s | mostly links that answer 403 |
+| `default` (yt-dlp's own choice) | 3 / 3 | 0 / 3 | - | every link answers 403 |
+
+Two things fell out of that table, and both were missed by the earlier method:
+
+- **`android_vr` resolves everything and plays nothing.** `bestaudio/best` has nothing audio to select from that client, so
+  it falls through to `best` - a video container - and googlevideo will not serve that link here. It was the ladder's
+  *first* ask, so every play spent an ask, a preflight and a pause before anything playable was even asked for. That is the
+  "way longer" the listener felt, and the fix is not in the ladder's retries but in its ordering.
+- **The preflight is a faithful stand-in, and only for that one question.** Over the fourteen answers that were both
+  preflighted and opened, it agreed with libVLC every single time: the links that answered are the links that played
+  (122-491 ms to first audio), and the links that answered 403 never played. So `stream_url_answers()` stays exactly as it
+  is - cheap, and correct - and the client choice is the thing that had to change.
+
+The ladder is therefore `("android", "android", "web_embedded")`: the client that plays, given two independent draws at a
+flap that is not the track's fault, closing on the one client that did not miss a row. End to end through
+`resolve_stream_url()` on those same eight rows, twice: **16 of 16 picks ended in libVLC playing**, median 3.6 s, the two
+slowest (12.5 s and 14.1 s) being the rows where both fast draws refused and the closer had to be asked - and asked, they
+played. Prefetch runs the same ladder off the GUI thread thirty seconds ahead, so in ordinary sequential listening none of
+that time is in front of the listener at all.
+
+- **A pause is now chosen by what went wrong, which is `AN9b`.** A failure of the wire is waited on
+  (`STREAM_RETRY_SECONDS`, 1.2 s) because the wire is what needs the moment. An answer that simply had nothing to give is
+  re-asked after `STREAM_REASK_SECONDS` (0.4 s) - it is a fresh request either way, and every second spent there is a
+  second the listener watches a status line. `stream_failure_wants_another_client()` became
+  `stream_failure_wants_another_ask()`, because there is no longer more than one client to want.
+- `AN7`, `AN8`, `AN9` and `AN10` were re-pointed at what the ladder is now rather than at what was guessed yesterday: the
+  first two asks are the same client, so `AN10` no longer requires the args to differ - it requires that a refused link is
+  not played and that the track is asked again until a link that answers turns up. `AN9` pins the shape rather than the
+  count: opens on `android`, closes on `web_embedded`, `android` at least twice, never more than four asks.
+- `TR39` reads the new line, which names the *ask* rather than the player: `ask 1/3 as android gave a link that refuses
+  the player's own headers (...) - asking again in 0.4s`.
+- The measurement tools are throwaway and live in `tmp/` (gitignored), but they are the reason any of this is worth
+  believing: `probe_vlc.py` (does libVLC open it, old behaviour vs new), `probe_clients.py` (the same client asked twice,
+  plus a client known not to work), `probe_sweep.py` (the tv/embedded/safari family), `probe_we.py` (`web_embedded` over
+  the full sample), `probe_shipped.py` (the shipped ladder end to end). None of them belong to the gate, because none of
+  them can run without a network and a real YouTube.
+- Nothing in this batch draws, so the manual checklist did not grow.
+
 

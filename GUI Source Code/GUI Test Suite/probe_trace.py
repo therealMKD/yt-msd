@@ -229,6 +229,10 @@ path_lines = [line for line in out.splitlines() if FAKE_YTDLP in line]
 check("TR7b an argument containing a space is quoted and never wrapped in half",
       len(path_lines) == 1 and ('"%s"' % FAKE_YTDLP) in path_lines[0], repr(out)[:220])
 
+# The stream link in the fake answer is not a link that exists, so the preflight that would normally
+# fetch it once before the player is asked is answered here. What it asks, and what it does with the
+# answer, is probe_playback.py's AN10-AN13; these checks are about what a resolution prints.
+runner_mod.stream_url_answers = lambda url, user_agent, timeout=None: True
 out, played = run_captured(trace.WORK_LEVEL, lambda: runner_mod.resolve_stream_url("vid1"))
 check("TR10 a stream resolution prints the command that produced the answer",
       "-J" in out and "--format bestaudio/best" in out and "watch?v=vid1" in out, repr(out))
@@ -414,6 +418,24 @@ trace_src = open(os.path.join(SRC_DIR, "yt_msd", "util", "trace.py"), encoding="
 check("TR38 the trace opens no file, holds nothing back and touches no Qt object",
       "open(" not in trace_src and "PySide6" not in trace_src
       and "QApplication" not in trace_src and "deque" not in trace_src, "")
+
+# A link that resolves is not a stream. When the one header the player is given is refused, the
+# account has to say which ask brought the bad link, that it is the link rather than the track that
+# failed, and that another ask is coming - that is the difference between this failure and a wire
+# one, and it is the difference the listener used to have to guess at.
+_saved_check, _saved_wait = runner_mod.stream_url_answers, runner_mod.STREAM_REASK_SECONDS
+runner_mod.stream_url_answers = lambda url, user_agent, timeout=None: False
+runner_mod.STREAM_REASK_SECONDS = 0.01
+try:
+    out, walked = run_captured(trace.WORK_LEVEL, lambda: runner_mod.resolve_stream_url("vid1"))
+finally:
+    runner_mod.stream_url_answers, runner_mod.STREAM_REASK_SECONDS = _saved_check, _saved_wait
+check("TR39 a link the player cannot fetch is printed as the ask that brought it, with which ask is next and how long it waits",
+      "ask 1/3 as android gave a link that refuses the player's own headers" in out
+      and "asking again in" in out, repr(out)[:400])
+check("TR40 and a resolution with nothing left to ask says it stopped, with the reason it stopped on",
+      "no playable audio stream URL found" in out and isinstance(walked, RuntimeError),
+      repr(out)[-220:])
 
 print()
 print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))

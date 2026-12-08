@@ -4414,21 +4414,24 @@ check("AM8 the tries, the wait and the rest are constants the program holds, not
       (_AM_ATTEMPTS, _AM_WAIT, _AM_REST))
 
 # ---------------------------------------------------------------------------
-# AN. the second ask a stream resolution that failed for the wire is given. The
-#     report is "check your internet connection" over a video that plays fine the
-#     second time it is clicked. Two things made that: one yt-dlp run was all a
-#     resolution ever got, and the reason yt-dlp gave was thrown away. So the reason
-#     decides - a failure of the wire between this machine and YouTube is asked again
-#     after a short wait, a failure of the track is not, because it answers the same
-#     way twice and an ask costs seconds - and a row that has no stream stopped being
-#     reported as a failed search (AH6a, AH11a, AH16).
-#     A second cause turned up from measuring the asks instead of reading them: the player the
-#     ask is made against answers with nothing to select now and then, and a different player,
-#     asked about the same track a second later, has it. So the second ask changes player as
-#     well as waiting (AN7, AN8, AN9) rather than only being a repeat of the first.
+# AN. the asks a stream resolution is given, and what an answer has to pass before
+#     it is played. The report is "check your internet connection" over a video that
+#     plays fine the second time it is clicked. Two things made that: one yt-dlp run
+#     was all a resolution ever got, and the reason yt-dlp gave was thrown away. So the
+#     reason decides - a failure of the wire between this machine and YouTube is asked
+#     again after a short wait, a failure of the answer is asked again after a beat
+#     because it is a fresh request either way, and a failure of the track is not asked
+#     again at all - and a row that has no stream stopped being reported as a failed
+#     search (AH6a, AH11a, AH16).
+#     Which asks are worth making was measured by opening the answers in libVLC itself,
+#     which is the only judge that matters (AN7-AN9b): a client that resolves every row
+#     and plays none of them, and a client that plays every row it resolves, turned out
+#     to be different clients. That is also why nothing is handed to the player until it
+#     has been fetched once with the one header the player will carry (AN10-AN13) - a
+#     dead link looks like a success to everything upstream of the speaker.
 # ---------------------------------------------------------------------------
 print("=" * 72)
-print("AN. the second ask a stream resolution that failed for the wire is given")
+print("AN. the asks a stream resolution is given, and what an answer has to pass first")
 
 import yt_msd.ytdlp.runner as _AN_runner
 
@@ -4450,21 +4453,43 @@ class _AN_FakeRun:
 
 
 _AN_STREAM = {"url": "https://video.invalid/stream.m4a", "http_headers": {"User-Agent": "yt-msd/1"}}
+_AN_STREAM2 = {"url": "https://video.invalid/asked-again.m4a", "http_headers": {"User-Agent": "yt-msd/2"}}
 
 
-def _an_resolve(answers):
-    """What resolve_stream_url makes of a run that answered like `answers`, with the wait between
-    asks shortened to the fact of a wait rather than the length of one."""
-    _fake = _AN_FakeRun(answers)
-    _saved_run, _saved_wait = _AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS
-    _AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS = _fake, 0.01
+class _AN_FakeCheck:
+    """The preflight a stream URL is given, answered from a list of verdicts and recorded.
+
+    Each call records the link and the User-Agent it was asked about, which is how the checks know
+    the answer was fetched with the same header the player is going to be handed and not with
+    something more flattering.
+    """
+
+    def __init__(self, verdicts):
+        self.verdicts, self.checked = list(verdicts), []
+
+    def __call__(self, url, user_agent, timeout=None):
+        self.checked.append((url, user_agent))
+        return self.verdicts.pop(0) if self.verdicts else True
+
+
+def _an_resolve(answers, verdicts=None):
+    """What resolve_stream_url makes of a run that answered like `answers` and links that answered
+    the preflight like `verdicts`, with the wait between asks shortened to the fact of a wait rather
+    than the length of one. The fourth thing it hands back is what was preflighted, in order."""
+    _fake, _check = _AN_FakeRun(answers), _AN_FakeCheck(verdicts or [])
+    _saved = (_AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS,
+              _AN_runner.stream_url_answers)
+    _AN_runner.run_yt_dlp_json = _fake
+    _AN_runner.STREAM_RETRY_SECONDS = 0.01
+    _AN_runner.stream_url_answers = _check
     try:
         _raised, _result = None, _AN_runner.resolve_stream_url("anVid")
     except Exception as _exc:
         _raised, _result = _exc, None
     finally:
-        _AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS = _saved_run, _saved_wait
-    return _fake, _result, _raised
+        (_AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS,
+         _AN_runner.stream_url_answers) = _saved
+    return _fake, _result, _raised, _check.checked
 
 
 _AN_WIRE = ["<urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>",
@@ -4489,8 +4514,7 @@ check("AN1 a failure of the wire is read as the wire's, and a failure of the tra
 
 _an_wire = _an_resolve([OSError(_AN_WIRE[0]), _AN_STREAM])
 check("AN2 a resolution the wire let down is asked for again, and the second answer is the one played",
-      len(_an_wire[0].timeouts) == _AN_runner.STREAM_FETCH_ATTEMPTS
-      and _an_wire[1] == (_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"])
+      len(_an_wire[0].timeouts) == 2 and _an_wire[1] == (_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"])
       and _an_wire[2] is None,
       (_an_wire[0].timeouts, _an_wire[1], str(_an_wire[2])))
 _an_no = _an_resolve([RuntimeError(_AN_TRACK[1])])
@@ -4502,50 +4526,139 @@ check("AN4 a resolution a newer pick took over is never asked again - the newer 
       len(_an_late_pick[0].timeouts) == 1
       and isinstance(_an_late_pick[2], _AN_runner.StreamFetchSupersededError),
       (_an_late_pick[0].timeouts, type(_an_late_pick[2]).__name__))
-_an_down = _an_resolve([OSError(_AN_WIRE[2]), OSError(_AN_WIRE[0])])
-check("AN5 a wire that stays down gives up with the reason it gave last, rather than looping",
+_an_down = _an_resolve([OSError(_AN_WIRE[2]), OSError(_AN_WIRE[0]), OSError(_AN_WIRE[1])])
+check("AN5 a wire that stays down works the whole ladder and gives up with the reason it gave last, rather than looping",
       len(_an_down[0].timeouts) == _AN_runner.STREAM_FETCH_ATTEMPTS
       and _an_down[1] is None and isinstance(_an_down[2], OSError),
       (_an_down[0].timeouts, str(_an_down[2])))
-check("AN6 the second ask is given a shorter patience than the first, so a dead connection costs one pause",
+check("AN6 every ask after the first is given a shorter patience, so a dead connection costs one pause",
       _an_wire[0].timeouts == [_AN_runner.YTDLP_EXTRACT_TIMEOUT, _AN_runner.STREAM_RETRY_TIMEOUT]
       and 0 < _AN_runner.STREAM_RETRY_TIMEOUT < _AN_runner.YTDLP_EXTRACT_TIMEOUT
-      and f"STREAM_FETCH_ATTEMPTS = {_AN_runner.STREAM_FETCH_ATTEMPTS}" in _source
-      and _AN_runner.STREAM_FETCH_ATTEMPTS == 2,
+      and "STREAM_FETCH_ATTEMPTS = len(STREAM_PLAYER_CLIENTS)" in _source
+      and _AN_runner.STREAM_FETCH_ATTEMPTS == len(_AN_runner.STREAM_PLAYER_CLIENTS) >= 2,
       (_an_wire[0].timeouts, _AN_runner.STREAM_RETRY_TIMEOUT, _AN_runner.YTDLP_EXTRACT_TIMEOUT))
 
 # `Requested format is not available` is not the wire and not the track's own fault either: it is the
-# player that was asked having nothing to hand over, and it is measured (see STREAM_PLAYER_CLIENT in
-# the runner) as the answer behind most of the "it failed, I clicked it again and it played" reports.
-# The other half of the second ask is therefore asked as a different player, and it is asked for the
-# same track - so the ask that gets played is the one that came back with something.
-_AN_PLAYER_ANSWERS = [_AN_TRACK[0],
-                      "ERROR: [youtube] anVid: The page needs to be reloaded.",
-                      "ERROR: [youtube] anVid: no formats found"]
+# ask having nothing to hand over, and it is measured (see STREAM_PLAYER_CLIENTS in the runner) as the
+# answer behind most of the "it failed, I clicked it again and it played" reports. So one track is
+# asked about more than once, and the ask that gets played is the one that came back with something
+# the player is allowed to fetch.
+_AN_ASK_ANSWERS = [_AN_TRACK[0],
+                   "ERROR: [youtube] anVid: The page needs to be reloaded.",
+                   "ERROR: [youtube] anVid: no formats found"]
 _an_client = _an_resolve([RuntimeError(_AN_TRACK[0]), _AN_STREAM])
-check("AN7 a stream the first player had nothing to offer is asked for again, and the second ask is made as the other player",
-      len(_an_client[0].args) == _AN_runner.STREAM_FETCH_ATTEMPTS
-      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENT in " ".join(_an_client[0].args[0])
-      and "youtube:player_client=%s" % _AN_runner.STREAM_RETRY_PLAYER_CLIENT in " ".join(_an_client[0].args[1])
+check("AN7 a stream the first ask had nothing to offer is asked for again, and the second answer is the one played",
+      len(_an_client[0].args) == 2
+      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENTS[0]
+          in " ".join(_an_client[0].args[0])
+      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENTS[1]
+          in " ".join(_an_client[0].args[1])
       and _an_client[1] == (_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"])
       and _an_client[2] is None,
       (" | ".join(" ".join(_a) for _a in _an_client[0].args), _an_client[1], str(_an_client[2])))
-check("AN8 an answer that names the player is read as the player's, and an answer that names the track or the wire is not",
-      all(_AN_runner.stream_failure_wants_another_client(_m) for _m in _AN_PLAYER_ANSWERS)
-      and not any(_AN_runner.stream_failure_wants_another_client(_m) for _m in _AN_TRACK[1:])
-      and not any(_AN_runner.stream_failure_wants_another_client(_m) for _m in _AN_WIRE),
-      ([_m for _m in _AN_PLAYER_ANSWERS if not _AN_runner.stream_failure_wants_another_client(_m)],
-       [_m for _m in _AN_TRACK[1:] + _AN_WIRE if _AN_runner.stream_failure_wants_another_client(_m)]))
-check("AN9 each ask names the player it is made as, out of a constant, and the fast player is the first ask",
-      all(f'{_name} = "{_value}"' in _source for _name, _value in
-          (("STREAM_PLAYER_CLIENT", _AN_runner.STREAM_PLAYER_CLIENT),
-           ("STREAM_RETRY_PLAYER_CLIENT", _AN_runner.STREAM_RETRY_PLAYER_CLIENT)))
-      and _AN_runner.STREAM_PLAYER_CLIENT != _AN_runner.STREAM_RETRY_PLAYER_CLIENT
-      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENT
-          in " ".join(_AN_runner.stream_cli_args())
-      and "youtube:player_client=%s" % "web_safari" in " ".join(_AN_runner.stream_cli_args("web_safari")),
-      (" ".join(_AN_runner.stream_cli_args()), _AN_runner.STREAM_PLAYER_CLIENT,
-       _AN_runner.STREAM_RETRY_PLAYER_CLIENT))
+check("AN8 an answer that indicts the ask is read as the ask's, and an answer that names the track or the wire is not",
+      all(_AN_runner.stream_failure_wants_another_ask(_m) for _m in _AN_ASK_ANSWERS)
+      and not any(_AN_runner.stream_failure_wants_another_ask(_m) for _m in _AN_TRACK[1:])
+      and not any(_AN_runner.stream_failure_wants_another_ask(_m) for _m in _AN_WIRE),
+      ([_m for _m in _AN_ASK_ANSWERS if not _AN_runner.stream_failure_wants_another_ask(_m)],
+       [_m for _m in _AN_TRACK[1:] + _AN_WIRE if _AN_runner.stream_failure_wants_another_ask(_m)]))
+check("AN9 the ladder is a constant of clients measured to play, opening with the fast one and closing on the one that does not miss",
+      "STREAM_PLAYER_CLIENTS = (" in _source
+      and set(_AN_runner.STREAM_PLAYER_CLIENTS) <= {"android", "web_embedded"}
+      and _AN_runner.STREAM_PLAYER_CLIENTS[0] == "android"
+      and _AN_runner.STREAM_PLAYER_CLIENTS[-1] == "web_embedded"
+      and _AN_runner.STREAM_PLAYER_CLIENTS.count("android") >= 2
+      and len(_AN_runner.STREAM_PLAYER_CLIENTS) <= 4
+      and all("youtube:player_client=%s" % _c in " ".join(_AN_runner.stream_cli_args(_c))
+              for _c in set(_AN_runner.STREAM_PLAYER_CLIENTS))
+      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENTS[0]
+          in " ".join(_AN_runner.stream_cli_args()),
+      (" ".join(_AN_runner.stream_cli_args()), _AN_runner.STREAM_PLAYER_CLIENTS))
+check("AN9b an answer with nothing to give is re-asked sooner than a failure of the wire, because only the wire needs the wait",
+      "STREAM_REASK_SECONDS = " in _source
+      and 0 < _AN_runner.STREAM_REASK_SECONDS < _AN_runner.STREAM_RETRY_SECONDS
+      and "STREAM_RETRY_SECONDS if for_the_wire else STREAM_REASK_SECONDS" in _source,
+      (_AN_runner.STREAM_REASK_SECONDS, _AN_runner.STREAM_RETRY_SECONDS))
+
+# A link that resolves is not the same thing as a stream. Measured: `android_vr` answers every row and
+# plays none of them, because what it offers is a video container whose link googlevideo serves to no
+# one else - 403 to the one header the player is given, and 403 to yt-dlp's own header set as well. An
+# answer like that is worse than a refusal, because the app believes it, so no answer is played until
+# it has been fetched with the header the player will carry.
+_an_dead = _an_resolve([_AN_STREAM, _AN_STREAM2], verdicts=[False, True])
+check("AN10 a stream URL that will not answer the player's own header is not played - the track is asked again, and the second link is",
+      len(_an_dead[0].args) == 2
+      and _an_dead[1] == (_AN_STREAM2["url"], _AN_STREAM2["http_headers"]["User-Agent"])
+      and _an_dead[3] == [(_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"]),
+                          (_AN_STREAM2["url"], _AN_STREAM2["http_headers"]["User-Agent"])]
+      and _an_dead[2] is None,
+      (_an_dead[0].args, _an_dead[1], _an_dead[3], str(_an_dead[2])))
+_an_unheard = _an_resolve([_AN_STREAM], verdicts=[None])
+check("AN11 a stream URL that could not be asked at all is still played, because no answer is not a refusal",
+      _an_unheard[1] == (_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"])
+      and len(_an_unheard[0].args) == 1 and _an_unheard[2] is None,
+      (_an_unheard[0].args, _an_unheard[1], str(_an_unheard[2])))
+
+
+class _AN_Response:
+    """What a stream link answers a ranged GET, good for one use and then gone."""
+
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _AN_Urlopen:
+    """The answer urllib gives the preflight, and the request it was asked with."""
+
+    def __init__(self, outcome):
+        self.outcome, self.asks = outcome, []
+
+    def __call__(self, request, timeout=None):
+        self.asks.append((request.full_url,
+                          {_k.lower(): _k_v for _k, _k_v in request.headers.items()}, timeout))
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+import urllib.error      # the 403 a link that will not serve this machine answers with
+
+_AN_LINK = "https://video.invalid/stream.m4a"
+_AN_VERDICTS = {}
+_saved_urlopen = _AN_runner.urllib.request.urlopen
+for _what, _outcome, _believed in (
+        ("serves bytes", _AN_Response(206), True),
+        ("refuses the player", urllib.error.HTTPError(_AN_LINK, 403, "Forbidden", None, None), False),
+        ("objects to the range only",
+         urllib.error.HTTPError(_AN_LINK, 416, "Range Not Satisfiable", None, None), None),
+        ("says nothing at all", OSError(_AN_WIRE[0]), None)):
+    _spy = _AN_Urlopen(_outcome)
+    _AN_runner.urllib.request.urlopen = _spy
+    try:
+        _AN_VERDICTS[_what] = (_AN_runner.stream_url_answers(_AN_LINK, "yt-msd/1"), _spy.asks[0])
+    finally:
+        _AN_runner.urllib.request.urlopen = _saved_urlopen
+check("AN12 a stream link is believed when it answers, refused when it refuses, and neither when it says nothing or only objects to the range",
+      all(_AN_VERDICTS[_what][0] is _believed
+          for _what, _believed in (("serves bytes", True), ("refuses the player", False),
+                                   ("objects to the range only", None),
+                                   ("says nothing at all", None))),
+      {_what: _v[0] for _what, _v in _AN_VERDICTS.items()})
+check("AN13 what a link is asked is one ranged GET, carrying the one header the player will carry",
+      all(_v[1][0] == _AN_LINK
+          and _v[1][1].get("user-agent") == "yt-msd/1"
+          and _v[1][1].get("range") == "bytes=0-%d" % _AN_runner.STREAM_PREFLIGHT_BYTES
+          and _v[1][2] == _AN_runner.STREAM_PREFLIGHT_TIMEOUT
+          for _v in _AN_VERDICTS.values())
+      and f"STREAM_PREFLIGHT_TIMEOUT = {_AN_runner.STREAM_PREFLIGHT_TIMEOUT}" in _source
+      and f"STREAM_PREFLIGHT_BYTES = {_AN_runner.STREAM_PREFLIGHT_BYTES}" in _source,
+      {_what: _v[1] for _what, _v in _AN_VERDICTS.items()})
 
 print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:

@@ -8,6 +8,8 @@ import time
 import threading
 import subprocess
 import shutil
+import urllib.error
+import urllib.request
 from yt_msd.subproc import _child_utf8_env, _hidden_window_kwargs
 from yt_msd.util import trace
 from yt_msd.ytdlp.install import YTDLP_EXTRACT_TIMEOUT, YtDlpMissingError, _yt_dlp_lookup_paths
@@ -457,33 +459,55 @@ def run_yt_dlp_text_search(query, status_cb=None, retries=SEARCH_CHANNEL_RETRIES
     return rows_from_further_down(query, best, status_cb)
 
 
-# Which of YouTube's own players each ask is made against, and why they are not the same player.
-# `android` is asked first: it answers in two or three seconds and hands back a stream the player can
-# take on a User-Agent alone, which matters because a User-Agent is the only header the player is
-# given (the entry point passes `:http-user-agent=` and nothing else). It is also the player YouTube
-# has been steadily turning off, and it now and then answers an ask with nothing to select at all -
-# "Requested format is not available" - which is the report this whole block exists to answer: a
-# track that failed and played the second time it was clicked.
+# Which of YouTube's own players a stream URL is asked of, in the order they are asked, and what
+# makes an answer worth playing.
 #
-# Measured with this machine's own yt-dlp against two tracks out of the listener's saved session,
-# three asks each: `android` resolved 4 of 6 and both refusals said "Requested format is not
-# available"; asking for `default` instead resolved 6 of 6, roughly twice as slowly, with the same
-# kind of headerless googlevideo URL; `tv` resolved none of 6 and said "The page needs to be
-# reloaded", which is YouTube asking for a proof-of-origin this program does not have. So the first
-# ask keeps the fast player and a second ask, when the first one came back with nothing, asks a
-# slower player that is still answering.
-STREAM_PLAYER_CLIENT = "android"
+# A stream URL is only worth what the player can do with it, and the player is handed one header and
+# one only: the entry point gives libVLC `:http-user-agent=<the User-Agent the answer names>` and
+# nothing else. googlevideo serves a link to the client that minted it and to nothing else, so a
+# player that answers with a link this machine is not allowed to fetch is worse than a player that
+# refuses outright: the ask is a success as far as this file can see, the player is handed a dead
+# link, and the listener watches a status line reading "Playing" in front of silence.
+#
+# Measured by opening the answers in this machine's own libVLC - the same single media option the
+# play path sets - over eight rows out of the kind of list the listener actually listens to:
+#
+#   android       every link it gives plays, in 122-491ms, and it resolves in about 2.7s. It answers
+#                 about one ask in two, refusing the rest with "Requested format is not available" -
+#                 a flap and not a verdict, because asking the same row again a moment later
+#                 answered. That re-ask is the whole of what the listener has been doing by hand with
+#                 a second click, and it is what the repetition at the front of the ladder is for.
+#   web_embedded  answered and played 8 of 8 rows - the only client here that never missed - in about
+#                 4.4s. Slow, and therefore the closer rather than the opener: nothing playable should
+#                 wait for it while a two-and-a-half-second answer is still on offer.
+#   android_vr    answered 8 of 8 rows and played 0 of 8. It has no adaptive audio, so
+#                 `bestaudio/best` falls through to `best` - format 18, a 360p mp4 - and googlevideo
+#                 will not serve that link to this machine at all. Putting it first in the ladder (a
+#                 change made on which client *resolves* rather than which one *plays*) spent an ask,
+#                 a check and a wait before anything playable was asked, and is what the "it takes way
+#                 longer now" report is about.
+#   ios, tv, tv_embedded, tv_simply, web_safari and web: none played a single row. `web` crashes this
+#                 yt-dlp build: "cannot access local variable 'new_player_ytcfg'".
+#   mweb, default resolve sometimes and mostly hand out links googlevideo refuses.
+#
+# So the ladder is the fast client twice and the reliable client once. A stream is asked for
+# STREAM_FETCH_ATTEMPTS times, because every ask is an independent draw at the flap, the ask that
+# answers plays in the time an ask has always taken, and the last one is the answer that does not
+# miss. A bad link is the other thing an ask can do wrong, and that is what stream_url_answers() is
+# for: it fetches the link once, with that one header, before the player is asked to open it. Over
+# the fourteen answers that were both checked and opened here it agreed with libVLC every time - the
+# links that answered are the links that played, and the links that answered 403 never played - which
+# is why the check stays and why it is kept to two kilobytes.
+STREAM_PLAYER_CLIENTS = ("android", "android", "web_embedded")
 
-STREAM_RETRY_PLAYER_CLIENT = "default"
 
-
-def stream_cli_args(player_client=STREAM_PLAYER_CLIENT):
+def stream_cli_args(player_client=STREAM_PLAYER_CLIENTS[0]):
     """The yt-dlp arguments that turn one video id into a playable stream URL.
 
     Shared by the play path and by the prefetch thread so the two never resolve a
     track differently - the prefetched URL is the URL the player would have found.
-    `player_client` is the YouTube player to ask as; see STREAM_PLAYER_CLIENT for why one
-    particular player is asked first and STREAM_RETRY_PLAYER_CLIENT for the one asked second.
+    `player_client` is the YouTube player to ask as; resolve_stream_url() works down
+    STREAM_PLAYER_CLIENTS, which says the order and why it is that order.
     """
     cli_args = [
         "-J",
@@ -496,25 +520,39 @@ def stream_cli_args(player_client=STREAM_PLAYER_CLIENT):
     return cli_args
 
 
-
-# The second ask a stream resolution that came back broken is given, and what it waits first.
-# YouTube answers a stream request with a hiccup now and then - the page it extracts from 500s, a
-# connection is cut partway through the handshake, a request outstays its timeout - and the second
-# ask answers, which is the thing the listener has worked out for themselves and pays for with a
-# second click. Retrying every failure would be as much of a mistake as retrying none of them: a
-# withdrawn upload answers the same way to everything that asks about it, and an ask costs seconds.
-# So the reason yt-dlp gave decides. The failures that belong to the wire between this machine and
-# YouTube are asked again, and so are the ones that mean the player this program asked had nothing to
-# offer - which the second ask answers as a different player, since that is the part that failed
-# (STREAM_PLAYER_CLIENT, STREAM_RETRY_PLAYER_CLIENT).
-STREAM_FETCH_ATTEMPTS = 2
+# How many asks one stream resolution gets, and what each of them waits. YouTube answers a stream
+# request with a hiccup now and then - the page it extracts from 500s, a connection is cut partway
+# through the handshake, a request outstays its timeout - and the next ask answers, which is the
+# thing the listener has worked out for themselves and pays for with a second click. Retrying every
+# failure would be as much of a mistake as retrying none of them, so the reason yt-dlp gave
+# decides: the failures that belong to the wire between this machine and YouTube are asked again,
+# and so are the ones that mean the player that was asked had nothing to hand over. What settles the
+# count is that an answer is only as good as the player's ability to fetch it, so an ask also moves
+# on when the link it brought back refuses the player's own headers (see stream_url_answers). That
+# is why the count is the length of the player ladder rather than a number of its own.
+STREAM_FETCH_ATTEMPTS = len(STREAM_PLAYER_CLIENTS)
 
 # A retry is a bonus on top of the ask that just failed, so it is not waited on as long as that ask
-# was: the first gets the program's whole patience (YTDLP_EXTRACT_TIMEOUT) and a second gets its own,
-# so a connection that is genuinely gone costs one pause rather than two five-minute waits.
+# was: the first gets the program's whole patience (YTDLP_EXTRACT_TIMEOUT) and the ones after it get
+# their own, so a connection that is genuinely gone costs one pause rather than four five-minute
+# waits.
 STREAM_RETRY_TIMEOUT = 90
 
-STREAM_RETRY_SECONDS = 1.2        # given before the second ask is made, to the wire and to the new player
+# Two different waits, because two different things can have just gone wrong. A failure of the wire
+# is asked again after a moment because the wire is what needs the moment. An answer that simply had
+# nothing to give - a refusal, or a link googlevideo will not serve - needs no moment at all: the
+# next ask is a fresh request either way, and every second spent waiting here is a second the
+# listener spends watching a status line. It gets a beat, so the asks are not literally simultaneous.
+STREAM_RETRY_SECONDS = 1.2
+STREAM_REASK_SECONDS = 0.4
+
+# What it takes to believe a stream URL before the player is asked to open it: one ranged GET of
+# the first bytes of it, carrying the same single header the player is about to carry. This is not
+# extra traffic - it is the request a player makes first anyway, made one step earlier, where a 403
+# still leaves asks left to make. The bytes are few on purpose: enough to see that googlevideo is
+# serving this link to this machine, and nothing more.
+STREAM_PREFLIGHT_TIMEOUT = 8      # seconds the ranged GET is given
+STREAM_PREFLIGHT_BYTES = 2048     # how much of the stream it asks for
 
 
 # The answers worth asking about again that are not an HTTP status code: the socket-level ways a
@@ -547,9 +585,8 @@ def stream_failure_is_transient(message):
 
     yt-dlp reports a failed run as the last line of what it printed, and that line is what this reads
     - "Unable to download JSON metadata: HTTP Error 503: Service Unavailable" is the wire, "Video
-    unavailable" and "Requested format is not available" are the track. A named status code decides
-    on its own: it is the more specific thing yt-dlp could have said, and a 404 wrapped in "unable to
-    download" is still a video that is gone.
+    unavailable" is the track. A named status code decides on its own: it is the more specific thing
+    yt-dlp could have said, and a 404 wrapped in "unable to download" is still a video that is gone.
     """
     text = str(message or "")
     code = _HTTP_ERROR_CODE.search(text)
@@ -560,11 +597,12 @@ def stream_failure_is_transient(message):
 
 
 # The answers that mean "the player I asked has nothing for you" rather than "this track has nothing
-# for you". They are worth a second ask because the second ask is made as somebody else: an upload
-# YouTube withdrew says the same thing to every player, while a player it has stopped serving answers
-# with no formats at all - and another player, asked about the same track a second later, has them.
-# Compared against the whole lower-cased report, not just its last line, because "Requested format is
-# not available" is yt-dlp's own conclusion rather than a line YouTube's page ever said.
+# for you". They are worth another ask because the next ask is a fresh request to a YouTube that has
+# since changed its mind - measured: the same row that refused three asks in a row also gave a
+# stream on another ask of the same minute - while an upload YouTube withdrew says the same thing to
+# every player that ever asks about it. Compared against the whole lower-cased report, not just its
+# last line, because "Requested format is not available" is yt-dlp's own conclusion rather than a
+# line YouTube's page ever said.
 _NOT_THIS_CLIENT_MARKERS = (
     "requested format is not available",
     "format not available",
@@ -573,15 +611,89 @@ _NOT_THIS_CLIENT_MARKERS = (
 )
 
 
-def stream_failure_wants_another_client(message):
-    """Whether the reason a stream URL resolution failed is the player it asked, not the track.
+def stream_failure_wants_another_ask(message):
+    """Whether the reason a stream URL resolution failed indicts the ask, not the track.
 
     Read after stream_failure_is_transient, which owns the failures of the wire: a track that came
     back through a working connection with nothing to play is this question's to answer, and a track
-    the wire never delivered an answer about is not an ask to anybody else either.
+    the wire never delivered an answer about is not worth another ask either.
     """
     lowered = str(message or "").lower()
     return any(marker in lowered for marker in _NOT_THIS_CLIENT_MARKERS)
+
+
+def stream_url_answers(url, user_agent, timeout=STREAM_PREFLIGHT_TIMEOUT):
+    """Whether a stream URL serves bytes to the one header the player is about to be handed.
+
+    True for any 2xx/3xx, False for a definite HTTP refusal, and None when the request itself got
+    no answer at all. None is not False: a GET that died on the way to googlevideo says nothing
+    about whether the link is any good, and the wrong answer here costs the listener a stream they
+    could have had. What this is for is the other case - a link minted for a client whose proof of
+    origin this machine does not have, which yt-dlp resolves happily and googlevideo answers 403.
+    Measured against libVLC on fourteen answers, it agreed every time: the ones that answered are
+    the ones that played, and the one that answered 403 never did.
+    """
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent or ""})
+    request.add_header("Range", "bytes=0-%d" % STREAM_PREFLIGHT_BYTES)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            code = getattr(response, "status", None) or response.getcode()
+            return 200 <= int(code) < 400
+    except urllib.error.HTTPError as refused:
+        if refused.code == 416:
+            # An objection to the range, not to the player: a link that answers is a link the
+            # player can have, so this is "no answer", not "refused".
+            return None
+        trace.result("the stream URL it gave refuses the headers the player will carry: HTTP %d"
+                     % refused.code)
+        return False
+    except Exception as unanswered:
+        trace.result("the stream URL could not be checked before playing it (%s) - played as given"
+                     % type(unanswered).__name__)
+        return None
+
+
+def _chosen_stream(info):
+    """(stream url, user agent) out of a stream answer, with no URL for it when it has none.
+
+    A stream answer is usually one format with the link at the top of it. When it is a list of
+    formats instead, the last one of them that carries audio is the best, which is the format the
+    selector was asked for - and the User-Agent that goes with it is the one named by the client
+    that minted that particular link, which is not necessarily the one named for the answer as a
+    whole.
+    """
+    url = info.get('url') if info else None
+    format_headers = {}
+    if not url and info and 'formats' in info:
+        for f in reversed(info['formats']):
+            if f.get('url') and (f.get('acodec') != 'none' or f.get('vcodec') == 'none'):
+                url = f['url']
+                format_headers = f.get('http_headers') or {}
+                break
+        if not url and info['formats']:
+            url = info['formats'][-1].get('url')
+            format_headers = info['formats'][-1].get('http_headers') or {}
+    headers = format_headers or (info.get('http_headers', {}) if info else {})
+    user_agent = headers.get('User-Agent', 'com.google.android.youtube/19.29.37 (Linux; U; Android 11)')
+    return url, user_agent
+
+
+def _why_it_failed(exc):
+    """The one line of yt-dlp's report worth putting in a trace."""
+    text = str(exc).strip()
+    return text.splitlines()[-1][:110] if text else "?"
+
+
+def _pause_before_another_ask(seconds, what, asked_as, attempt, detail):
+    """Say which ask is being given up on and how long the next one waits, then wait.
+
+    Returns True when a newer pick took the player over during the wait, which is the one thing not
+    to sleep through: the track being resolved has stopped being anybody's track.
+    """
+    trace.result("ask %d/%d as %s %s (%s) - asking again in %.1fs"
+                 % (attempt, STREAM_FETCH_ATTEMPTS, asked_as, what, detail, seconds))
+    time.sleep(seconds)
+    return stream_fetch_was_superseded()
 
 
 def resolve_stream_url(vid_id):
@@ -591,54 +703,68 @@ def resolve_stream_url(vid_id):
     search can stop it; that raises StreamFetchSupersededError instead of handing back a URL
     nobody is going to play.
 
-    A failure that reads as the wire between here and YouTube is asked once more, after
-    STREAM_RETRY_SECONDS (see STREAM_FETCH_ATTEMPTS), and a failure that reads as the fast player
-    having nothing to give is asked once more as a player that is still answering (see
-    STREAM_RETRY_PLAYER_CLIENT). Being superseded is never retried: a newer pick owns the player, and
-    asking again only spends the seconds the newer pick is waiting in.
+    The ask is made STREAM_FETCH_ATTEMPTS times down STREAM_PLAYER_CLIENTS - a beat apart when an
+    answer had nothing to give, the longer STREAM_RETRY_SECONDS when the wire let the ask down - and
+    it moves on for three reasons: the wire, an answer with nothing to select, or a link that
+    refuses the headers the player is about to be given (see stream_url_answers). YouTube's own
+    verdict about the track stops it early, because every ask repeats that one. Being superseded is
+    never retried: a newer pick owns the player, and asking again only spends the seconds the newer
+    pick is waiting in.
+
+    Nothing is handed to the player that has not answered a request of its own first. That is the
+    difference between a link that resolves and a stream that plays, and it is the whole reason this
+    function is longer than one yt-dlp run.
     """
     begin_stream_fetch(vid_id)
     watch_url = f"https://www.youtube.com/watch?v={vid_id}"
+    last_error = None
     try:
-        info = None
-        for attempt in range(1, STREAM_FETCH_ATTEMPTS + 1):
-            player_client = STREAM_PLAYER_CLIENT if attempt == 1 else STREAM_RETRY_PLAYER_CLIENT
+        for attempt, player_client in enumerate(STREAM_PLAYER_CLIENTS, start=1):
+            another = attempt < STREAM_FETCH_ATTEMPTS
             try:
                 info = run_yt_dlp_json(stream_cli_args(player_client) + [watch_url],
                                        timeout=YTDLP_EXTRACT_TIMEOUT if attempt == 1
                                        else STREAM_RETRY_TIMEOUT)
-                break
             except StreamFetchSupersededError:
                 raise
             except Exception as exc:
-                for_the_wire = stream_failure_is_transient(exc)
-                if (attempt >= STREAM_FETCH_ATTEMPTS
-                        or not (for_the_wire or stream_failure_wants_another_client(exc))):
+                last_error = exc
+                if not another:
                     raise
-                if stream_fetch_was_superseded():
+                for_the_wire = stream_failure_is_transient(exc)
+                if not (for_the_wire or stream_failure_wants_another_ask(exc)):
+                    raise         # YouTube's verdict about the track, and every ask repeats it
+                if _pause_before_another_ask(
+                        STREAM_RETRY_SECONDS if for_the_wire else STREAM_REASK_SECONDS,
+                        "the wire let it down" if for_the_wire else "came back with nothing",
+                        player_client, attempt, _why_it_failed(exc)):
                     raise StreamFetchSupersededError("Stream URL fetch superseded by a newer pick")
-                trace.result("asked %s for the stream and %s (%s) - asking again as %s in %.1fs"
-                             % (player_client,
-                                "the wire let it down" if for_the_wire else "it came back with nothing",
-                                str(exc).strip().splitlines()[-1][:110] if str(exc).strip() else "?",
-                                STREAM_RETRY_PLAYER_CLIENT, STREAM_RETRY_SECONDS))
-                time.sleep(STREAM_RETRY_SECONDS)
-                if stream_fetch_was_superseded():
+                continue
+
+            url, user_agent = _chosen_stream(info)
+            if not url:
+                last_error = RuntimeError("No playable audio stream URL found")
+                if not another:
+                    break
+                if _pause_before_another_ask(STREAM_REASK_SECONDS,
+                                             "handed over no stream URL at all",
+                                             player_client, attempt, ""):
                     raise StreamFetchSupersededError("Stream URL fetch superseded by a newer pick")
+                continue
+
+            if stream_url_answers(url, user_agent) is not False:
+                trace.result("the stream the player gets comes from %s"
+                             % (trace.url_host(url) or "an unnamed host"))
+                return url, user_agent
+            last_error = RuntimeError("YouTube handed over a stream URL that refuses the player's "
+                                      "own headers")
+            if not another:
+                break
+            if _pause_before_another_ask(STREAM_REASK_SECONDS,
+                                         "gave a link that refuses the player's own headers",
+                                         player_client, attempt, ""):
+                raise StreamFetchSupersededError("Stream URL fetch superseded by a newer pick")
     finally:
         end_stream_fetch()
-    url = info.get('url') if info else None
-    if not url and info and 'formats' in info:
-        for f in reversed(info['formats']):
-            if f.get('url') and (f.get('acodec') != 'none' or f.get('vcodec') == 'none'):
-                url = f['url']
-                break
-        if not url and info['formats']:
-            url = info['formats'][-1].get('url')
-    if not url:
-        trace.result("no playable audio stream URL found")
-        raise RuntimeError("No playable audio stream URL found")
-    headers = info.get('http_headers', {}) if info else {}
-    user_agent = headers.get('User-Agent', 'com.google.android.youtube/19.29.37 (Linux; U; Android 11)')
-    trace.result("the stream the player gets comes from %s" % (trace.url_host(url) or "an unnamed host"))
-    return url, user_agent
+    trace.result("no playable audio stream URL found")
+    raise last_error or RuntimeError("No playable audio stream URL found")
