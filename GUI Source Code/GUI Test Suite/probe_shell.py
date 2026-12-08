@@ -780,6 +780,23 @@ check("SH-D18 the cache sweep's timer is stopped with every other timer, so a sw
       and any("phone_copy_sweep_timer" in line for _offset, line in _shutdown_body),
       [line.strip() for _offset, line in _shutdown_body if "timer" in line][:6])
 
+# The renamer-only flag is typed by a hand, and a hand does not choose between one dash and two. The
+# mistake is not a typo's usual nothing either: the copy opens the player instead, finds a copy of
+# itself already open, hands its words to it and quits as if it had done the job - so the entry block
+# folds the word's dashes before it decides, and drops the flag with the same question.
+_renamer_flag_at = next((i for i, line in enumerate(_entry_lines)
+                         if "any(is_renamer_only_arg(a) for a in sys.argv[1:])" in line), None)
+_renamer_drop_at = next((i for i, line in enumerate(_entry_lines)
+                         if "sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]" in line), None)
+check("SH-D19 the renamer-only branch folds the flag's dashes, so --renameronly and -renameronly and --Renamer_Only every open the renamer and none of them opens the window",
+      _renamer_flag_at is not None and _renamer_drop_at is not None
+      and _renamer_flag_at < _renamer_drop_at < min(_builds)
+      and all(mod.is_renamer_only_arg(_flag) for _flag in
+              mod.RENAMER_ONLY_FLAGS + ("--Renamer_Only", "--renamer-only", "-RenamerOnly"))
+      and not any(mod.is_renamer_only_arg(_word) for _word in
+                  ("--console", "--trace=all", "", None, "C:\\Music\\My renamer only songs")),
+      (_renamer_flag_at, _renamer_drop_at, min(_builds), mod.RENAMER_ONLY_FLAGS))
+
 # ===========================================================================
 # SH-E: the seams these checks reach, and everything handed back
 # ===========================================================================

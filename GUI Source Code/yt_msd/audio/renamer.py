@@ -26,16 +26,49 @@ def _print_renamer_banner():
     print(f"{Colors.GREEN}[✓] Mutagen library active. Automatic metadata tagging is enabled.{Colors.END}\n")
 
 
+def _saved_renamer_folder():
+    """The folder the renamer worked on last, from the settings beside the program - '' if none.
+
+    Only ever used so the picker opens where the last run left off, which makes the ordinary case one
+    Enter. It is read here rather than handed in because the renamer also runs on its own, with the
+    window never built at all - see run_integrated_renamer_cli and the --renameronly flag.
+    """
+    try:
+        import json
+        from yt_msd.paths import program_folder
+        with open(os.path.join(program_folder(), "gui_config.json"), encoding="utf-8") as fh:
+            return str(json.load(fh).get("renamer_path") or "")
+    except Exception:
+        return ""
+
+
 def _select_renamer_folder():
+    """Ask which folder to work on: a picker first, then a path typed at the console.
+
+    The picker is given an owner and put on top deliberately. A Tk dialog opened by a copy that owns
+    no window - the renamer from a console, packaged or from source - arrives wherever the window
+    manager fancies, which on a full desktop is behind the terminal that is sitting there waiting for
+    it, and nobody can tell that apart from a program that did nothing because the console has no
+    prompt left to read. So the dialog is raised, said out loud before it opens, and started in the
+    folder the last run used; Cancel or Esc gives the typed path.
+    """
     print(f"{Colors.BLUE}Please select the folder containing your audio files...{Colors.END}")
+    print(f"{Colors.DIM}A folder picker is opening - if you cannot see it, press Esc or Cancel and type the path below.{Colors.END}")
     folder_path = ""
+    picker_args = {"title": "Select Audio Folder (MP3/M4A)", "mustexist": True}
+    started_in = _saved_renamer_folder()
+    if started_in and Path(started_in).is_dir():
+        picker_args["initialdir"] = started_in
     try:
         import tkinter as tk
         from tkinter import filedialog
         root = tk.Tk()
         root.withdraw()
+        root.attributes("-topmost", True)     # so the dialog this copy owns is not buried under a terminal
+        root.lift()
         root.focus_force()
-        folder_path = filedialog.askdirectory(title="Select Audio Folder (MP3/M4A)")
+        folder_path = filedialog.askdirectory(parent=root, **picker_args)
+        root.attributes("-topmost", False)
         root.destroy()
     except Exception:
         pass

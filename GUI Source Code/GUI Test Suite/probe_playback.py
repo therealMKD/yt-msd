@@ -4422,6 +4422,10 @@ check("AM8 the tries, the wait and the rest are constants the program holds, not
 #     after a short wait, a failure of the track is not, because it answers the same
 #     way twice and an ask costs seconds - and a row that has no stream stopped being
 #     reported as a failed search (AH6a, AH11a, AH16).
+#     A second cause turned up from measuring the asks instead of reading them: the player the
+#     ask is made against answers with nothing to select now and then, and a different player,
+#     asked about the same track a second later, has it. So the second ask changes player as
+#     well as waiting (AN7, AN8, AN9) rather than only being a repeat of the first.
 # ---------------------------------------------------------------------------
 print("=" * 72)
 print("AN. the second ask a stream resolution that failed for the wire is given")
@@ -4431,13 +4435,14 @@ import yt_msd.ytdlp.runner as _AN_runner
 
 class _AN_FakeRun:
     """The yt-dlp run, answered from a list of what it would hand back or raise, and counted -
-    each answer records the timeout that ask was given."""
+    each answer records the timeout that ask was given and the arguments it was asked with."""
 
     def __init__(self, answers):
-        self.answers, self.timeouts = list(answers), []
+        self.answers, self.timeouts, self.args = list(answers), [], []
 
     def __call__(self, args, timeout=None):
         self.timeouts.append(timeout)
+        self.args.append(list(args))
         _answer = self.answers.pop(0)
         if isinstance(_answer, BaseException):
             raise _answer
@@ -4488,7 +4493,7 @@ check("AN2 a resolution the wire let down is asked for again, and the second ans
       and _an_wire[1] == (_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"])
       and _an_wire[2] is None,
       (_an_wire[0].timeouts, _an_wire[1], str(_an_wire[2])))
-_an_no = _an_resolve([RuntimeError(_AN_TRACK[0])])
+_an_no = _an_resolve([RuntimeError(_AN_TRACK[1])])
 check("AN3 a resolution YouTube answered no to is asked once, because it answers the same way twice",
       len(_an_no[0].timeouts) == 1 and isinstance(_an_no[2], RuntimeError),
       (_an_no[0].timeouts, str(_an_no[2])))
@@ -4508,6 +4513,39 @@ check("AN6 the second ask is given a shorter patience than the first, so a dead 
       and f"STREAM_FETCH_ATTEMPTS = {_AN_runner.STREAM_FETCH_ATTEMPTS}" in _source
       and _AN_runner.STREAM_FETCH_ATTEMPTS == 2,
       (_an_wire[0].timeouts, _AN_runner.STREAM_RETRY_TIMEOUT, _AN_runner.YTDLP_EXTRACT_TIMEOUT))
+
+# `Requested format is not available` is not the wire and not the track's own fault either: it is the
+# player that was asked having nothing to hand over, and it is measured (see STREAM_PLAYER_CLIENT in
+# the runner) as the answer behind most of the "it failed, I clicked it again and it played" reports.
+# The other half of the second ask is therefore asked as a different player, and it is asked for the
+# same track - so the ask that gets played is the one that came back with something.
+_AN_PLAYER_ANSWERS = [_AN_TRACK[0],
+                      "ERROR: [youtube] anVid: The page needs to be reloaded.",
+                      "ERROR: [youtube] anVid: no formats found"]
+_an_client = _an_resolve([RuntimeError(_AN_TRACK[0]), _AN_STREAM])
+check("AN7 a stream the first player had nothing to offer is asked for again, and the second ask is made as the other player",
+      len(_an_client[0].args) == _AN_runner.STREAM_FETCH_ATTEMPTS
+      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENT in " ".join(_an_client[0].args[0])
+      and "youtube:player_client=%s" % _AN_runner.STREAM_RETRY_PLAYER_CLIENT in " ".join(_an_client[0].args[1])
+      and _an_client[1] == (_AN_STREAM["url"], _AN_STREAM["http_headers"]["User-Agent"])
+      and _an_client[2] is None,
+      (" | ".join(" ".join(_a) for _a in _an_client[0].args), _an_client[1], str(_an_client[2])))
+check("AN8 an answer that names the player is read as the player's, and an answer that names the track or the wire is not",
+      all(_AN_runner.stream_failure_wants_another_client(_m) for _m in _AN_PLAYER_ANSWERS)
+      and not any(_AN_runner.stream_failure_wants_another_client(_m) for _m in _AN_TRACK[1:])
+      and not any(_AN_runner.stream_failure_wants_another_client(_m) for _m in _AN_WIRE),
+      ([_m for _m in _AN_PLAYER_ANSWERS if not _AN_runner.stream_failure_wants_another_client(_m)],
+       [_m for _m in _AN_TRACK[1:] + _AN_WIRE if _AN_runner.stream_failure_wants_another_client(_m)]))
+check("AN9 each ask names the player it is made as, out of a constant, and the fast player is the first ask",
+      all(f'{_name} = "{_value}"' in _source for _name, _value in
+          (("STREAM_PLAYER_CLIENT", _AN_runner.STREAM_PLAYER_CLIENT),
+           ("STREAM_RETRY_PLAYER_CLIENT", _AN_runner.STREAM_RETRY_PLAYER_CLIENT)))
+      and _AN_runner.STREAM_PLAYER_CLIENT != _AN_runner.STREAM_RETRY_PLAYER_CLIENT
+      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENT
+          in " ".join(_AN_runner.stream_cli_args())
+      and "youtube:player_client=%s" % "web_safari" in " ".join(_AN_runner.stream_cli_args("web_safari")),
+      (" ".join(_AN_runner.stream_cli_args()), _AN_runner.STREAM_PLAYER_CLIENT,
+       _AN_runner.STREAM_RETRY_PLAYER_CLIENT))
 
 print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:

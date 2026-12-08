@@ -17,7 +17,8 @@
 # One exe, three starts. The GUI is windowed and must not drag a console window
 # along with it, while the MP3 renamer IS a console program (banner, colours,
 # input() prompts). So the exe decides at startup what it is: with no flag it
-# opens the Qt window; with --renamer (or -r, or -renameronly) it allocates a console window
+# opens the Qt window; with --renamer, -r, or "renameronly" spelled with any number of dashes it
+# allocates a console window
 # for itself and runs the renamer CLI in it. The GUI reaches that half by starting a
 # second copy of itself - see run_mp3_renamer in the .pyw - and so can you, from
 # a terminal or from a shortcut that adds the flag. With --console it opens the
@@ -279,7 +280,21 @@ import {module}
 # yt_msd.constants.RENAMER_ONLY_FLAGS, spelled out here because the launcher decides which job this
 # copy has before it has read anything of the program's own arguments, and a launcher that cannot
 # start is worse than one that repeats three words.
-RENAMER_FLAGS = ("--renamer", "-r", "-renameronly")
+RENAMER_FLAGS = ("--renamer", "-r", "-renameronly", "--renameronly")
+
+
+def is_renamer_only_arg(arg):
+    """Whether one word on the command line asks for the renamer, however it is spelled.
+
+    The same question yt_msd.constants.is_renamer_only_arg asks of the same words, written out
+    here for the same reason as the tuple above: this copy decides which job it has before it has
+    read anything of the program, and a launcher that cannot start is worse than one that repeats
+    a rule. Every dash-shape of the spelled-out word counts, because a flag that reaches the
+    player instead of the renamer looks exactly like a flag that was ignored.
+    """
+    if arg in ("--renamer", "-r"):
+        return True
+    return str(arg or "").lower().lstrip("-").replace("-", "").replace("_", "") == "renameronly"
 
 
 def attach_console():
@@ -340,13 +355,14 @@ def run_renamer():
     # either job. Everything else - the folder, --norm, --auto, --silence-pad,
     # --norm-threads, --eq, --custom-norm-cmd - is read by the CLI's own argparse,
     # which is the same code the .pyw runs for "yt-msd-gui.pyw --renamer".
-    sys.argv = [a for a in sys.argv if a not in RENAMER_FLAGS]
+    sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]
     {module}.run_integrated_renamer_cli()
 
 ENTRY_BLOCK = r\'\'\'
 {entry}\'\'\'
 # One exe, three starts: the flags decide what this copy of the program does. Run as
-# it is and it opens the GUI window; with --renamer (or -r, or -renameronly) it opens a
+# it is and it opens the GUI window; with --renamer, -r, or "renameronly" spelled with any number
+# of dashes it opens a
 # console and runs the renamer CLI in it; with --console it opens the GUI window and takes a
 # console along with it, which is how an error in the installed program is read the
 # way it is read when the .pyw is run from a terminal. --trace (or -v, or --trace=all)
@@ -354,7 +370,7 @@ ENTRY_BLOCK = r\'\'\'
 # asking for the account of every command is also asking for somewhere to print it.
 # The entry block - the .pyw's own, copied here - is what drops these flags from the
 # arguments.
-if any(arg in RENAMER_FLAGS for arg in sys.argv[1:]):
+if any(is_renamer_only_arg(arg) for arg in sys.argv[1:]):
     run_renamer()
 else:
     if any(arg in ("--console", "--trace", "-v") or arg.startswith("--trace=") for arg in sys.argv[1:]):
@@ -1108,8 +1124,9 @@ USAGE = """usage: python build_gui_exe.py <command>
   all        pyd + launcher + exe + installer
 
 That one exe is two programs: run it as it is and it opens the GUI window; run
-it with --renamer (or -r) and it opens a console and runs the MP3 renamer CLI.
-The GUI reaches its own renamer half the same way, by re-running itself. Run it
+it with --renamer, -r, or "renameronly" spelled with any number of dashes and it
+opens a console and runs the MP3 renamer CLI. The GUI reaches its own renamer
+half the same way, by re-running itself. Run it
 with --console and it opens the window with a console along with it, so an error
 can be read in the terminal - every unhandled error is written to yt-msd-crash.log
 beside the exe too, and shown in a dialog while the window is open. Run it with

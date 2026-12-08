@@ -75,10 +75,27 @@ NEXT_GLYPH = "\uF8AD"
 #                    with "run the renamer" (see run_mp3_renamer), and the ones a terminal has
 #                    always been able to ask for.
 #   -renameronly     the same job spelled out, for a shortcut or a command line that wants a name
-#                    saying exactly what it opens.
+#                    saying exactly what it opens. Every dash-and-hyphen shape of that word is
+#                    taken - `--renameronly`, `-renameronly`, `--Renamer_Only` - because a hand
+#                    typing a flag it half-remembers is not choosing between one dash and two, and
+#                    the mistake it produces looks nothing like a typo: the copy opens the player
+#                    instead, finds a copy already open, and exits as if it had done something.
 # The folder to work on is the argument after the flag. Left out, the renamer's own prompt asks for
 # it - a folder picker first, and a path typed in if that picker is declined.
-RENAMER_ONLY_FLAGS = ("--renamer", "-r", "-renameronly")
+RENAMER_ONLY_FLAGS = ("--renamer", "-r", "-renameronly", "--renameronly")
+
+
+def is_renamer_only_arg(arg):
+    """Whether one command-line word asks for the renamer on its own, however it is spelled.
+
+    `--renamer` and `-r` are matched exactly: that pair is what the GUI puts on a second copy of
+    itself when a batch ends (see run_mp3_renamer), written by code rather than typed by a hand. The
+    spelled-out word is folded - leading dashes, inner hyphens, underscores and case all off - so
+    it works whichever way it arrives. See RENAMER_ONLY_FLAGS for what a match is worth.
+    """
+    if arg in ("--renamer", "-r"):
+        return True
+    return str(arg or "").lower().lstrip("-").replace("-", "").replace("_", "") == "renameronly"
 
 
 # "Stop after current", cycled one state per click: off -> once -> always -> off.

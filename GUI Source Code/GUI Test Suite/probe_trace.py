@@ -403,6 +403,12 @@ launcher_src = open(os.path.join(REPO, "build_gui_exe.py"), encoding="utf-8").re
 check("TR37 the launcher build_gui_exe.py writes gives a --trace run the console it needs",
       '"--console", "--trace", "-v"' in launcher_src
       and 'arg.startswith("--trace=")' in launcher_src, "")
+check("TR38 and the same launcher takes the renamer from every dash-shape of the word, asking the folded question the program itself asks of its arguments",
+      "def is_renamer_only_arg(arg):" in launcher_src
+      and "if any(is_renamer_only_arg(arg) for arg in sys.argv[1:]):" in launcher_src
+      and "sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]" in launcher_src
+      and '"--renamer", "-r"' in launcher_src,
+      [_line.strip() for _line in launcher_src.splitlines() if "renamer_only" in _line][:4])
 
 trace_src = open(os.path.join(SRC_DIR, "yt_msd", "util", "trace.py"), encoding="utf-8").read()
 check("TR38 the trace opens no file, holds nothing back and touches no Qt object",

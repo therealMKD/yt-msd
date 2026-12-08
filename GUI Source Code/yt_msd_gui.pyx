@@ -72,6 +72,10 @@ from yt_msd.constants import (
     UPDATE_MODE_SWAP,
     UPDATE_REPO,
 )
+# The one name this program takes from its own constants that is a question and not a value:
+# whether one command-line word means "the renamer on its own, not the player". See
+# RENAMER_ONLY_FLAGS for the flags, and is_renamer_only_arg for every shape one arrives in.
+from yt_msd.constants import is_renamer_only_arg
 from yt_msd.deps import (
     Observer,
     _VLC_MODULE_AVAILABLE,
@@ -6940,14 +6944,14 @@ if __name__ == "__main__":
     # in the launcher); for the .pyw the terminal is already there. Either way the
     # flag is dropped here, so Qt is not handed an option that is ours, not Qt's.
     sys.argv = [a for a in sys.argv if a != "--console"]
-    # The renamer on its own: RENAMER_ONLY_FLAGS is "--renamer", "-r" and "-renameronly", and with
+    # The renamer on its own: --renamer, -r, and "renameronly" in any dash-shape it is typed in, and with
     # any of them this branch is the whole of the run - no window, no single-instance name, no
     # watchers, no tray icon. Packaged, the launcher has already given the copy a console to print
     # into (see run_renamer in build_gui_exe.py); run from source, the terminal it was started from
     # is that console. The folder it works on is the argument that follows the flag, and left out,
     # the renamer's own prompt asks for it - a folder picker first, a typed path if that is declined.
-    if len(sys.argv) > 1 and any(a in RENAMER_ONLY_FLAGS for a in sys.argv[1:]):
-        sys.argv = [a for a in sys.argv if a not in RENAMER_ONLY_FLAGS]
+    if len(sys.argv) > 1 and any(is_renamer_only_arg(a) for a in sys.argv[1:]):
+        sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]
         install_crash_reporting()
         run_integrated_renamer_cli()
     else:

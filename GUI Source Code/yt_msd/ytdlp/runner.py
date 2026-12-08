@@ -457,16 +457,38 @@ def run_yt_dlp_text_search(query, status_cb=None, retries=SEARCH_CHANNEL_RETRIES
     return rows_from_further_down(query, best, status_cb)
 
 
-def stream_cli_args():
+# Which of YouTube's own players each ask is made against, and why they are not the same player.
+# `android` is asked first: it answers in two or three seconds and hands back a stream the player can
+# take on a User-Agent alone, which matters because a User-Agent is the only header the player is
+# given (the entry point passes `:http-user-agent=` and nothing else). It is also the player YouTube
+# has been steadily turning off, and it now and then answers an ask with nothing to select at all -
+# "Requested format is not available" - which is the report this whole block exists to answer: a
+# track that failed and played the second time it was clicked.
+#
+# Measured with this machine's own yt-dlp against two tracks out of the listener's saved session,
+# three asks each: `android` resolved 4 of 6 and both refusals said "Requested format is not
+# available"; asking for `default` instead resolved 6 of 6, roughly twice as slowly, with the same
+# kind of headerless googlevideo URL; `tv` resolved none of 6 and said "The page needs to be
+# reloaded", which is YouTube asking for a proof-of-origin this program does not have. So the first
+# ask keeps the fast player and a second ask, when the first one came back with nothing, asks a
+# slower player that is still answering.
+STREAM_PLAYER_CLIENT = "android"
+
+STREAM_RETRY_PLAYER_CLIENT = "default"
+
+
+def stream_cli_args(player_client=STREAM_PLAYER_CLIENT):
     """The yt-dlp arguments that turn one video id into a playable stream URL.
 
     Shared by the play path and by the prefetch thread so the two never resolve a
     track differently - the prefetched URL is the URL the player would have found.
+    `player_client` is the YouTube player to ask as; see STREAM_PLAYER_CLIENT for why one
+    particular player is asked first and STREAM_RETRY_PLAYER_CLIENT for the one asked second.
     """
     cli_args = [
         "-J",
         "--format", "bestaudio/best",
-        "--extractor-args", "youtube:player_client=android",
+        "--extractor-args", "youtube:player_client=%s" % player_client,
         "--no-playlist",
     ]
     if getattr(sys, 'frozen', False):
@@ -480,9 +502,11 @@ def stream_cli_args():
 # connection is cut partway through the handshake, a request outstays its timeout - and the second
 # ask answers, which is the thing the listener has worked out for themselves and pays for with a
 # second click. Retrying every failure would be as much of a mistake as retrying none of them: a
-# withdrawn upload and a video YouTube refuses this client both answer the same way twice, and an
-# ask costs seconds. So the reason yt-dlp gave decides, and only the reasons that belong to the
-# wire between this machine and YouTube are asked again.
+# withdrawn upload answers the same way to everything that asks about it, and an ask costs seconds.
+# So the reason yt-dlp gave decides. The failures that belong to the wire between this machine and
+# YouTube are asked again, and so are the ones that mean the player this program asked had nothing to
+# offer - which the second ask answers as a different player, since that is the part that failed
+# (STREAM_PLAYER_CLIENT, STREAM_RETRY_PLAYER_CLIENT).
 STREAM_FETCH_ATTEMPTS = 2
 
 # A retry is a bonus on top of the ask that just failed, so it is not waited on as long as that ask
@@ -490,7 +514,7 @@ STREAM_FETCH_ATTEMPTS = 2
 # so a connection that is genuinely gone costs one pause rather than two five-minute waits.
 STREAM_RETRY_TIMEOUT = 90
 
-STREAM_RETRY_SECONDS = 1.2        # given to the connection before the second ask is made
+STREAM_RETRY_SECONDS = 1.2        # given before the second ask is made, to the wire and to the new player
 
 
 # The answers worth asking about again that are not an HTTP status code: the socket-level ways a
@@ -535,6 +559,31 @@ def stream_failure_is_transient(message):
     return any(marker in lowered for marker in _TRANSIENT_STREAM_MARKERS)
 
 
+# The answers that mean "the player I asked has nothing for you" rather than "this track has nothing
+# for you". They are worth a second ask because the second ask is made as somebody else: an upload
+# YouTube withdrew says the same thing to every player, while a player it has stopped serving answers
+# with no formats at all - and another player, asked about the same track a second later, has them.
+# Compared against the whole lower-cased report, not just its last line, because "Requested format is
+# not available" is yt-dlp's own conclusion rather than a line YouTube's page ever said.
+_NOT_THIS_CLIENT_MARKERS = (
+    "requested format is not available",
+    "format not available",
+    "no formats found",
+    "the page needs to be reloaded",
+)
+
+
+def stream_failure_wants_another_client(message):
+    """Whether the reason a stream URL resolution failed is the player it asked, not the track.
+
+    Read after stream_failure_is_transient, which owns the failures of the wire: a track that came
+    back through a working connection with nothing to play is this question's to answer, and a track
+    the wire never delivered an answer about is not an ask to anybody else either.
+    """
+    lowered = str(message or "").lower()
+    return any(marker in lowered for marker in _NOT_THIS_CLIENT_MARKERS)
+
+
 def resolve_stream_url(vid_id):
     """(stream url, user agent) for a video id, or raises when there is no stream.
 
@@ -543,28 +592,36 @@ def resolve_stream_url(vid_id):
     nobody is going to play.
 
     A failure that reads as the wire between here and YouTube is asked once more, after
-    STREAM_RETRY_SECONDS (see STREAM_FETCH_ATTEMPTS). Being superseded is never retried: a newer
-    pick owns the player, and asking again only spends the seconds the newer pick is waiting in.
+    STREAM_RETRY_SECONDS (see STREAM_FETCH_ATTEMPTS), and a failure that reads as the fast player
+    having nothing to give is asked once more as a player that is still answering (see
+    STREAM_RETRY_PLAYER_CLIENT). Being superseded is never retried: a newer pick owns the player, and
+    asking again only spends the seconds the newer pick is waiting in.
     """
     begin_stream_fetch(vid_id)
+    watch_url = f"https://www.youtube.com/watch?v={vid_id}"
     try:
         info = None
         for attempt in range(1, STREAM_FETCH_ATTEMPTS + 1):
+            player_client = STREAM_PLAYER_CLIENT if attempt == 1 else STREAM_RETRY_PLAYER_CLIENT
             try:
-                info = run_yt_dlp_json(stream_cli_args() + [f"https://www.youtube.com/watch?v={vid_id}"],
+                info = run_yt_dlp_json(stream_cli_args(player_client) + [watch_url],
                                        timeout=YTDLP_EXTRACT_TIMEOUT if attempt == 1
                                        else STREAM_RETRY_TIMEOUT)
                 break
             except StreamFetchSupersededError:
                 raise
             except Exception as exc:
-                if attempt >= STREAM_FETCH_ATTEMPTS or not stream_failure_is_transient(exc):
+                for_the_wire = stream_failure_is_transient(exc)
+                if (attempt >= STREAM_FETCH_ATTEMPTS
+                        or not (for_the_wire or stream_failure_wants_another_client(exc))):
                     raise
                 if stream_fetch_was_superseded():
                     raise StreamFetchSupersededError("Stream URL fetch superseded by a newer pick")
-                trace.result("asked for the stream and the wire let it down (%s) - asking again in %.1fs"
-                             % (str(exc).strip().splitlines()[-1][:120] if str(exc).strip() else "?",
-                                STREAM_RETRY_SECONDS))
+                trace.result("asked %s for the stream and %s (%s) - asking again as %s in %.1fs"
+                             % (player_client,
+                                "the wire let it down" if for_the_wire else "it came back with nothing",
+                                str(exc).strip().splitlines()[-1][:110] if str(exc).strip() else "?",
+                                STREAM_RETRY_PLAYER_CLIENT, STREAM_RETRY_SECONDS))
                 time.sleep(STREAM_RETRY_SECONDS)
                 if stream_fetch_was_superseded():
                     raise StreamFetchSupersededError("Stream URL fetch superseded by a newer pick")
