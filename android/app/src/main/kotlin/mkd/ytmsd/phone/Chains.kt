@@ -210,8 +210,14 @@ class ChainStore(context: Context) {
     }
 
     /**
-     * Cross a chain off. The files it pulled stay on the phone - the desktop's `_delete_chain` says the
-     * same in its own confirmation - and the phone is left with no reason to ask that host again.
+     * Cross a chain off. The record goes, and the phone is left with no reason to ask that host again.
+     *
+     * The files it pulled are not this function's business - they are the view model's, and they go with
+     * the chain (see `SyncViewModel.deleteChain` and `PhoneSync.deleteChainFiles`). A desktop that stops
+     * following a PC still has the folder it copied open in front of it in File Explorer; a phone that
+     * stops following one has its copy inside the app's own storage, where only the player lists files and
+     * the player lists the chains still on the cards. A chain that took nothing with it would leave those
+     * files on the phone with no door in the app left to reach them.
      */
     fun remove(key: String): List<PhoneChain> {
         val records = read().filterNot { it.key == key }

@@ -1329,18 +1329,21 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     }
 
     /**
-     * Letting a chain go, with the sentence the desktop's own confirmation says.
+     * Letting a chain go, with the files said out loud in the question.
      *
-     * The files are named, because the question a person is answering is about the files: the desktop's
-     * `_delete_chain` confirmation says the chain's folder is left where it is, and the phone's card says
-     * the same thing before it asks.
+     * The files are named and counted because the question a person is answering is about them: crossing
+     * the chain off takes its folder off the phone with it, and there is no other door in the app to that
+     * folder afterwards. A desktop's confirmation can promise a folder left in place, because a person with
+     * a PC has File Explorer; a phone's confirmation has to say what it is going to delete, because the
+     * delete is the only way the room comes back.
      */
     private fun confirmDelete(chain: PhoneChain) {
         val files = model.filesForChain(chain).size
+        val bytes = model.bytesForChain(chain)
         AlertDialog.Builder(this)
             .setTitle("Delete chain " + chain.name.ifEmpty { chain.code } + "?")
-            .setMessage("The chain stops syncing and comes off this list. Its $files file(s) stay on the " +
-                "phone - take them off the player first if you want them gone.")
+            .setMessage("The chain stops syncing, comes off this list, and its $files file(s) " +
+                "(" + FileSize.words(bytes) + ") are deleted from this phone. This cannot be undone.")
             .setPositiveButton("Delete") { _, _ -> model.deleteChain(chain) }
             .setNegativeButton("Cancel", null)
             .show()
@@ -2620,6 +2623,11 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         paintYtChecked()
         finishedHit = false
         playingTrack = null
+        // A search row is not the recording the bar is wearing. The album cover of the chain file that
+        // just stopped says something about this video that is not true, and the video's own picture has
+        // an id to be fetched by - which the phone only has once the stream resolves. The bar is emptied
+        // here, on the press, and painted again when the frame arrives.
+        model.clearCover()
         playbar.showProgress(0L, 0L)
         // The session has moved onto a search row, so the sheet's two lines name the search rows: the file
         // itself has no tags to read and its name is the title the search answered with.
@@ -3228,6 +3236,14 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      * lecture that ends with the phone in a pocket is the reason the search tab exists.
      */
     private fun playYouTubeStream(request: StreamPlay) {
+        // The video's own frame, on the sheet's square: fetched by the id the play order carries, because
+        // a video needs no search to find its picture (see [SyncViewModel.requestVideoCover] and
+        // [YouTubeThumbs]). Asked for before the player is handed the signed URL: the frame comes off a
+        // picture server that answers while the stream is still being pulled, so the sheet is wearing the
+        // video before its first second is heard. The square keeps its shape and the picture is fitted
+        // inside it, so a 16:9 frame arrives whole - a bar of the sheet's own above it and a bar below it -
+        // rather than with its sides cut off (see [SquareImageView] and the cover pane's `FIT_CENTER`).
+        model.requestVideoCover(request.videoId, request.title)
         player.playStream(request.url, request.headers, request.type)
         playerLine.text = request.title
         PhonePlayback.soundStarted()

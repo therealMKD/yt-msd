@@ -32,6 +32,11 @@
 //   W19  the chain stops at the first service that has the picture
 //   W20  a service that throws does not stop the chain
 //   W21  the phone's own chain is Apple, Deezer, and MusicBrainz in that order
+//   W22  the cover inside a file is the cover answered, read from the file the query names
+//   W23  a source with no picture says so in the way that lets the ask go on
+//   W24  a file that carries its cover is never asked of a storefront
+//   W25  a video's picture is its own thumbnail, at the two sizes that are the video's shape
+//   W26  a video with no frame at the best size falls to the next, and a silent web is asked once
 package mkd.ytmsd.phone
 
 import java.net.HttpURLConnection
@@ -415,6 +420,116 @@ class ArtworkTest {
             "the order is the order of the answer, and MusicBrainz stays the last resort it always was",
             listOf("apple", "deezer", "musicbrainz"),
             CoverSources.phoneSources().sources.map { source -> source.name },
+        )
+    }
+
+    // -- W22 to W25: the picture inside the file, and the picture of a video ---------------------
+
+    @Test
+    fun `the cover inside a file is the cover that is answered, read from the file the query names`() {
+        var askedPath = ""
+        val source = EmbeddedCoverSource { path ->
+            askedPath = path
+            picture
+        }
+        val file = CoverQuery("Adele", "Rolling in the Deep", "/storage/emulated/0/track.mp3")
+        assertArrayEquals("the file's own picture did not arrive", picture, source.coverFor(file))
+        assertEquals("a different file was read than the query named", file.path, askedPath)
+        assertEquals("embedded", source.name)
+        assertEquals(CoverOutcome.FOUND, source.outcomeForChecks)
+    }
+
+    @Test
+    fun `a source with no picture is a source that says so and lets the ask go on`() {
+        var reads = 0
+        val noFile = EmbeddedCoverSource { reads++; picture }
+        assertNull("a query naming no file has no file to read", noFile.coverFor(query))
+        assertEquals("and it read nothing", 0, reads)
+        assertEquals(CoverOutcome.NOT_ASKABLE, noFile.outcomeForChecks)
+
+        val noPicture = EmbeddedCoverSource { null }
+        assertNull(noPicture.coverFor(CoverQuery("Adele", "Rolling in the Deep", "/track.mp3")))
+        assertEquals("a file with no art is not a failure, it is the reason the web is asked",
+            CoverOutcome.NONE, noPicture.outcomeForChecks)
+
+        val emptyPicture = EmbeddedCoverSource { ByteArray(0) }
+        assertNull(emptyPicture.coverFor(CoverQuery("Adele", "Rolling in the Deep", "/track.mp3")))
+        assertEquals(CoverOutcome.NONE, emptyPicture.outcomeForChecks)
+
+        val unreadable = EmbeddedCoverSource { throw IllegalStateException("the file went away") }
+        assertNull("a file that cannot be read is a missing picture and nothing worse",
+            unreadable.coverFor(CoverQuery("Adele", "Rolling in the Deep", "/track.mp3")))
+        assertEquals(CoverOutcome.NONE, unreadable.outcomeForChecks)
+    }
+
+    @Test
+    fun `a file that carries its cover is never asked of a storefront, and a file that does not is asked anyway`() {
+        val file = CoverQuery("Adele", "Rolling in the Deep", "/track.mp3")
+        val carriesIt = ChainOfCoverSources(
+            listOf(EmbeddedCoverSource { picture }, apple(FakeWeb()), deezer(FakeWeb())),
+        )
+        assertArrayEquals(picture, carriesIt.coverFor(file))
+        assertEquals("the storefronts were not asked at all", "embedded=found", carriesIt.reportForChecks)
+
+        val web = FakeWeb(
+            mutableMapOf(
+                Deezer.searchUrlFor(query) to ok(
+                    deezerBody(Triple("Adele", "Rolling in the Deep", "https://cdn.example/front.jpg")),
+                ),
+                "https://cdn.example/front.jpg" to bytesAnswer(picture),
+            ),
+        )
+        val carriesNone = ChainOfCoverSources(
+            listOf(EmbeddedCoverSource { null }, apple(FakeWeb()), deezer(web)),
+        )
+        assertArrayEquals("the file's own answer came back empty, so the web is asked as it always was",
+            picture, carriesNone.coverFor(file))
+        assertEquals("embedded=none apple=none deezer=found", carriesNone.reportForChecks)
+    }
+
+    @Test
+    fun `a video's picture is its own thumbnail, asked only at the sizes that are the video's shape`() {
+        val urls = YouTubeThumbs.pictureUrlsFor("dQw4w9WgXcQ")
+        assertEquals(2, urls.size)
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", urls[0])
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", urls[1])
+        // The 4:3 sizes are the same frame with black bars already painted across the top and bottom of
+        // it, and the sheet draws a bar of its own when a picture is wider than the room it is given - so
+        // `hqdefault` and `sddefault` would be bars inside bars, and a smaller picture for it.
+        assertEquals(
+            "only the video's own shape is asked for",
+            listOf("maxresdefault.jpg", "mqdefault.jpg"),
+            urls.map { url -> url.substringAfterLast('/') },
+        )
+        assertTrue("the id is trimmed before it is put in an address", YouTubeThumbs.pictureUrlsFor("  vid  ")[0].endsWith("/vid/maxresdefault.jpg"))
+    }
+
+    @Test
+    fun `a video with no frame at the best size is asked at the next, and a web that will not answer is asked once`() {
+        val urls = YouTubeThumbs.pictureUrlsFor("vid")
+        val asked = mutableListOf<String>()
+        val table = mapOf(
+            urls[0] to CoverAnswer(HttpURLConnection.HTTP_NOT_FOUND, null, null),
+            urls[1] to CoverAnswer(HttpURLConnection.HTTP_OK, picture, null),
+        )
+        val source = YouTubeThumbSource { url ->
+            asked += url
+            table[url]
+        }
+        assertArrayEquals("the smaller frame did not arrive", picture, source.pictureFor("vid"))
+        assertEquals("both sizes were asked, in order", urls, asked)
+
+        val silent = mutableListOf<String>()
+        assertNull(YouTubeThumbSource { url -> silent += url; null }.pictureFor("vid"))
+        assertEquals("one ask of a web that is not there is enough", 1, silent.size)
+
+        assertNull(
+            "no address is asked for a video with no id",
+            YouTubeThumbSource { throw AssertionError("asked about nothing") }.pictureFor(""),
+        )
+        assertNull(
+            "and a frame that is not bytes is not a picture",
+            YouTubeThumbSource { CoverAnswer(HttpURLConnection.HTTP_OK, ByteArray(0), null) }.pictureFor("vid"),
         )
     }
 }

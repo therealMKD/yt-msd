@@ -32,7 +32,9 @@ package mkd.ytmsd.phone
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
 import android.view.MotionEvent
@@ -126,10 +128,21 @@ class NowPlayingTest {
         
     }
 
+    /** The player a check plays through: it takes what the window hands it and makes no sound. */
+    private class SilentPlayer(context: Context) : PhonePlayer(context) {
+        var streams = 0
+        override fun play(file: File) { streams++ }
+        override fun playStream(url: String, headers: Map<String, String>, type: String) { streams++ }
+        override fun pause() {}
+        override fun stop() {}
+    }
+
     /** The window, open, on a view-model of its own: no sound, no network, covers from a stub. */
     private fun opened(): Scene {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = SilentPlayer(context)
         val model = SyncViewModel().apply {
+            playerFactoryForChecks = { player }
             extractorForChecks = CannedExtractor(context)
             coverSourceForChecks = object : CoverSource {
                 override fun coverFor(query: CoverQuery): ByteArray? =
@@ -378,8 +391,89 @@ class NowPlayingTest {
         assertNull("and paint nothing on the square", (scene.coverSquare().drawable as? BitmapDrawable)?.bitmap)
     }
 
-    // -- N9, N10: the Settings page's switch and the words beside it ---------------------
+    // -- N8c, N8d: the picture of a YouTube video, and the bars it comes with ---------------
 
+    /** A video's frame: 16:9, which is the shape no square pane can be filled with. */
+    private fun widePicture(): ByteArray {
+        val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(30, 120, 200))
+        val out = ByteArrayOutputStream()
+        assertTrue("the frame was made", bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `a picture wider than the square is fitted into it whole, with a bar above it and a bar below it`() {
+        // A YouTube video's thumbnail is the video's own frame, and the frame is 16:9 while the sheet's
+        // square is a square. Filling the square from a wide picture would cut the left and right of the
+        // video off and call it a fit; stretching it would make the singer wide. So the picture is placed
+        // inside the square at its own shape - edge to edge across the width it can pay for, and the sheet
+        // keeps the left-over room itself, as a bar of its own above the picture and one below it.
+        val scene = opened()
+        scene.bar().showCover(widePicture())
+        assertTrue("the frame is on the square", awaitWindow { scene.coverSquare().drawable is BitmapDrawable })
+        val square = scene.coverSquare()
+        val exactly = View.MeasureSpec::makeMeasureSpec
+        square.measure(exactly(1000, View.MeasureSpec.EXACTLY), exactly(1000, View.MeasureSpec.EXACTLY))
+        square.layout(0, 0, 1000, 1000)
+        // Where the picture lands is the view's own scaling of the picture's rectangle - the framework leaves
+        // the drawable at its own size and hands the canvas a matrix, so the rectangle the matrix moves is the
+        // place a person sees the video, and the air the matrix leaves out is the two bars.
+        val landed = RectF(0f, 0f, 320f, 180f)
+        square.imageMatrix.mapRect(landed)
+        assertEquals("the whole frame is drawn from the left edge of the square: nothing was cut off",
+            0.0, landed.left.toDouble(), 0.5)
+        assertEquals("and across the square's whole width", 1000.0, landed.right.toDouble(), 0.5)
+        val tall = landed.height().toDouble()
+        assertTrue("the frame keeps its own shape instead of filling the height it was offered: $tall",
+            tall in 560.0..565.0)
+        assertTrue("so the sheet keeps a bar above the picture: ${landed.top}", landed.top > 1.0)
+        assertEquals("and a bar the same size below it",
+            landed.top.toDouble(), 1000.0 - landed.bottom.toDouble(), 0.5)
+        // And the air is the sheet's, not a stretched part of the picture: the frame's own colour is only where
+        // the frame was put.
+        val painted = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888)
+        square.draw(Canvas(painted))
+        // `getPixel` hands back the colour with the alpha the drawing put on it, and `Color.rgb` hands back the
+        // colour with an alpha of its own: what is compared is the colour, which is the bottom three bytes.
+        val frame = Color.rgb(30, 120, 200) and 0xFFFFFF
+        assertEquals("the middle of the square is the frame", frame, painted.getPixel(500, 500) and 0xFFFFFF)
+        assertTrue("the air above it is not the frame, but the sheet's own bar",
+            painted.getPixel(500, 60) and 0xFFFFFF != frame)
+        assertTrue("and the air below it is another", painted.getPixel(500, 940) and 0xFFFFFF != frame)
+    }
+
+    @Test
+    fun `a YouTube row that starts is played with its own thumbnail on the square, not a record's cover`() {
+        // The row a person pressed has no file and no tags, so it has nothing to look a cover up by - but
+        // it has an id, and the id is the address of the video's own frame. The play order carries the id
+        // to the window, and the window asks for the picture with it.
+        val scene = opened()
+        val thumb = widePicture()
+        val askedIds = mutableListOf<String>()
+        scene.model.thumbSourceForChecks = ThumbSource { id ->
+            askedIds += id
+            thumb
+        }
+        scene.bar().showCover(picture())
+        assertTrue("a record's cover is on the square first",
+            awaitWindow { scene.coverSquare().drawable is BitmapDrawable })
+
+        scene.window.showSearchHitsForTest(listOf("Hit one", "Hit two"))
+        settleWindow()
+        scene.model.selectTab(PlayerTabs.SEARCH_KEY)
+        settleWindow()
+        scene.model.playSearchResult(1)
+
+        assertTrue("the video's own frame never reached the square", awaitWindow {
+            (scene.coverSquare().drawable as? BitmapDrawable)?.bitmap?.width == 320
+        })
+        assertEquals("the row pressed is not the video asked about", listOf("test-1"), askedIds)
+        assertEquals("and the two words are out of the way under a picture",
+            View.GONE, scene.coverNote().visibility)
+    }
+
+    // -- N9, N10: the Settings page's switch and the words beside it ---------------------
     @Test
     fun `the settings page shows the switch and the words beside it, as the view model publishes them`() {
         val scene = opened()

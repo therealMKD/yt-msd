@@ -288,3 +288,166 @@ class TagCache(private val sourceOf: () -> TagSource, private val limit: Int = L
         const val LIMIT = 4_000
     }
 }
+
+// -- the picture inside a file -----------------------------------------------------------------
+//
+// The person's own file is the one cover source that cannot be wrong about its own recording. A web
+// search answers the two names a file carries and can answer with somebody else's album, and the bar
+// paints what it is given; the bytes inside the file are the album the person bought. So they are read
+// first, before the phone's cover cache is consulted and before anything is asked of the web, and the
+// chain never runs for a file that already carries its cover (see `EmbeddedCoverSource` in Artwork.kt).
+
+/** The largest ID3v2 block a picture is looked for in. A front cover is a megabyte and more. */
+private const val MAX_PICTURE_BYTES = 16 * 1024 * 1024
+
+/** `APIC`'s own number for the front of the cover, which is the picture of an album. */
+private const val FRONT_COVER_TYPE = 3
+
+/** Asking a file for the picture it carries inside it. `null` when it carries none, or will not read. */
+fun interface PictureSource {
+    fun read(file: File): ByteArray?
+}
+
+/**
+ * The picture one `APIC` frame (a v2.2 `PIC` frame) carries: the kind of picture it says it is, and
+ * the image bytes that follow its header.
+ *
+ * The header is four fields of three different shapes, which is why this counts them rather than
+ * splitting on a byte it hopes is a separator: an encoding byte, the MIME type - Latin-1 in v2.3/v2.4
+ * whatever the encoding byte says, and three bare letters (`JPG`, `PNG`) with no terminator at all in
+ * v2.2 - the picture type, and a description written in the encoding the frame declares. That
+ * description is the only field with an encoding of its own, and a UTF-16 one ends in two null bytes
+ * instead of one, so it is walked in code units and not bytes. Everything past it is the picture, to
+ * the end of the frame.
+ */
+private fun pictureFrame(version: Int, body: ByteArray): Pair<Int, ByteArray>? {
+    if (body.size < 5) return null
+    var at = 0
+    var encoding = 0
+    if (version == 2) {
+        at = 3
+    } else {
+        encoding = body[0].toInt() and 0xFF
+        var end = 1
+        while (end < body.size && body[end] != 0.toByte()) end++
+        if (end >= body.size) return null
+        at = end + 1
+    }
+    if (at >= body.size) return null
+    val pictureType = body[at].toInt() and 0xFF
+    at += 1
+    if (encoding == 1 || encoding == 2) {
+        while (at + 1 < body.size) {
+            if (body[at] == 0.toByte() && body[at + 1] == 0.toByte()) {
+                at += 2
+                break
+            }
+            at += 2
+        }
+    } else {
+        while (at < body.size && body[at] != 0.toByte()) at++
+        at++
+    }
+    if (at >= body.size) return null
+    return pictureType to body.copyOfRange(at, body.size)
+}
+
+/**
+ * The cover a file carries inside it, read out of its own ID3v2 tag.
+ *
+ * This walks the same tag [id3TextTags] walks, and does not share its loop for two reasons that are
+ * each worth more than the forty lines they cost: a cover is read out of a block thirty-two times the
+ * size the words reader will read, and a picture's body is kept whole rather than decoded to words -
+ * two functions with a lambda between them would have to pass the version, the flags and the frame
+ * sizes around to say what one local walk already knows.
+ *
+ * A front cover wins when a file carries more than one picture, because the other kinds `APIC` names
+ * are the band's logo and a screenshot of a video.
+ *
+ * `null` when the file carries no tag or no picture - an MP4, a FLAC, an OGG, an MP3 tagged without art
+ * - and the caller keeps [mediaPictureSource]'s framework answer for those containers.
+ */
+internal fun id3Picture(file: File): ByteArray? = runCatching {
+    if (!file.isFile) return@runCatching null
+    java.io.FileInputStream(file).use { input ->
+        val head = ByteArray(10)
+        if (!readFully(input, head)) return@use null
+        if (head[0] != 'I'.code.toByte() || head[1] != 'D'.code.toByte() || head[2] != '3'.code.toByte()) {
+            return@use null
+        }
+        val version = head[3].toInt() and 0xFF
+        if (version !in 2..4) return@use null
+        val flags = head[5].toInt() and 0xFF
+        val declared = if (version == 2) (head[6].toInt() and 0xFF).coerceAtLeast(1024) else synchsafe(head, 6)
+        val block = ByteArray(declared.coerceAtMost(MAX_PICTURE_BYTES))
+        var got = 0
+        while (got < block.size) {
+            val n = input.read(block, got, block.size - got)
+            if (n < 0) break
+            got += n
+        }
+        val frames = block.copyOf(got)
+        val filled = version >= 3 && flags and 0x80 != 0
+        val short = version == 2
+        var at = 0
+        if (!short && flags and 0x40 != 0) {
+            at = if (version == 4) synchsafe(frames, 0) else synchsafe(frames, 0) + 4
+        }
+        var front: ByteArray? = null
+        var other: ByteArray? = null
+        while (at + (if (short) 6 else 12) <= frames.size) {
+            val id = String(frames, at, if (short) 3 else 4, Charsets.US_ASCII)
+            if (id[0] !in 'A'..'Z') break
+            val size = when {
+                short -> ((frames[at + 3].toInt() and 0xFF) shl 16) or
+                    ((frames[at + 4].toInt() and 0xFF) shl 8) or (frames[at + 5].toInt() and 0xFF)
+                version == 4 -> synchsafe(frames, at + 4)
+                else -> plainInt(frames, at + 4)
+            }
+            val frameFlags = if (short) 0
+            else ((frames[at + 8].toInt() and 0xFF) shl 8) or (frames[at + 9].toInt() and 0xFF)
+            val wordsAt = at + (if (short) 6 else 10)
+            if (size < 1 || wordsAt + size > frames.size) break
+            var body = frames.copyOfRange(wordsAt, wordsAt + size)
+            if (version == 4 && frameFlags and 0x1000 != 0 && body.size >= 4) body = body.copyOfRange(4, body.size)
+            if (filled || (version == 3 && frameFlags and 0x0080 != 0)) body = unfiltered(body)
+            if (id == "APIC" || id == "PIC") {
+                pictureFrame(version, body)?.let { picture ->
+                    if (other == null) other = picture.second
+                    if (picture.first == FRONT_COVER_TYPE) front = picture.second
+                }
+            }
+            at = wordsAt + size
+        }
+        front ?: other
+    }
+}.getOrNull()
+
+/**
+ * The picture a file carries, out of whichever reader answers for that container.
+ *
+ * An ID3v2 tag is read from the file's own bytes first, for the words reader's own reason - and
+ * everything else is the framework's, because `getEmbeddedPicture` answers an MP4's `covr` atom, a FLAC
+ * `PICTURE` block and an OGG `METADATA_BLOCK_PICTURE`, none of which is an ID3 frame. A file carrying
+ * no picture anywhere answers with nothing, which is the answer that lets the phone go and ask the web.
+ *
+ * The framework half is not there on a desktop JVM under Robolectric, where its native calls do not
+ * exist, so a check that wants the framework's answer names its own reader (see
+ * [SyncViewModel.embeddedSourceForChecks]) and a check that wants the ID3 half proved writes an `APIC`
+ * frame into its own fixture file.
+ */
+val mediaPictureSource: PictureSource = PictureSource { file ->
+    id3Picture(file) ?: runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.embeddedPicture?.takeIf { it.isNotEmpty() }
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+}
+
+/** The picture inside the file at [path]. Nothing at all when the path names nothing. */
+internal fun embeddedPictureOf(path: String): ByteArray? =
+    if (path.isBlank()) null else mediaPictureSource.read(File(path))

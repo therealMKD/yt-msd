@@ -35,8 +35,8 @@ import java.net.URLEncoder
 import org.json.JSONException
 import org.json.JSONObject
 
-/** What the phone asks a cover for: the artist and the title it knows the recording by. */
-class CoverQuery(val artist: String, val title: String) {
+/** What the phone asks a cover for: the two names it knows the recording by, and the file it is the cover of. */
+class CoverQuery(val artist: String, val title: String, val path: String = "") {
 
     /**
      * The title is the ask. A cover is best found by two names, and a good many of the files this phone plays
@@ -45,6 +45,15 @@ class CoverQuery(val artist: String, val title: String) {
      * `recording:` search on its own, so the name that is there is asked, and the name that is not is left out.
      */
     val isAskable: Boolean get() = title.isNotBlank()
+
+    /**
+     * Whether a source can be answered from the file itself rather than from the two names.
+     *
+     * Only the phone's own file knows its own bytes: a search service is asked about a recording by its
+     * names and cannot be asked about a file at all, so a source that reads the file has nothing to do
+     * when no file was named ([EmbeddedCoverSource]).
+     */
+    val namesAFile: Boolean get() = path.isNotBlank()
 }
 
 /**
@@ -98,6 +107,14 @@ object MusicBrainz {
         "$TAG: ${artist.trim()} - ${title.trim()}: ${if (found) "cover" else "no cover"}"
 
     fun logLine(query: CoverQuery, found: Boolean): String = logLine(query.artist, query.title, found)
+
+    /**
+     * The line the phone writes about the picture of a video: the video, and whether its thumbnail
+     * arrived. Named apart from [logLine] because a video is not a recording with two names to write:
+     * its picture is its own frame, fetched by its own id (see [YouTubeThumbs]).
+     */
+    fun videoLogLine(videoId: String, found: Boolean): String =
+        "$TAG: video $videoId: ${if (found) "thumbnail" else "no thumbnail"}"
 
     /** The tag a cover answer is written as, in the words the phone writes its tags in. */
     fun tagWords(artist: String, title: String, found: Boolean): String =
@@ -275,6 +292,33 @@ internal fun openOnTheWeb(url: String, userAgent: String, connectMs: Int, readMs
     conn.setRequestProperty("User-Agent", userAgent)
     conn.setRequestProperty("Accept", "application/json")
     conn.instanceFollowRedirects = false
+    conn.connectTimeout = connectMs
+    conn.readTimeout = readMs
+    val code = conn.responseCode
+    val payload = if (code in 300..399) null else runCatching { conn.inputStream.readBytes() }.getOrNull()
+    val location = conn.getHeaderField("Location")
+    conn.disconnect()
+    CoverAnswer(code, payload, location)
+} catch (web: Exception) {
+    null
+}
+
+/**
+ * One ask of the web for a picture rather than for words.
+ *
+ * [openOnTheWeb] asks to be answered with json, which is the right thing to say to a search service and
+ * the wrong thing to say to a picture CDN. The timeouts and the named User-Agent are the same. The one
+ * difference beyond the `Accept` line is that redirects are followed: a thumbnail is served from a CDN
+ * that moves its hosts about behind one address, and a picture answer that arrives at a different
+ * address is still the same picture - unlike a Cover Art Archive front address, whose hop is read by
+ * hand because it hops between two schemes a connection will not follow itself.
+ */
+internal fun openImageOnTheWeb(url: String, connectMs: Int, readMs: Int): CoverAnswer? = try {
+    val conn = URL(url).openConnection() as HttpURLConnection
+    conn.requestMethod = "GET"
+    conn.setRequestProperty("User-Agent", MusicBrainz.USER_AGENT)
+    conn.setRequestProperty("Accept", "image/*")
+    conn.instanceFollowRedirects = true
     conn.connectTimeout = connectMs
     conn.readTimeout = readMs
     val code = conn.responseCode

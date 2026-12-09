@@ -9,7 +9,7 @@ from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import LOUDNESS_RANGE, SILENCE_DURATION, SILENCE_KEEP, SILENCE_THRESHOLD, TARGET_LUFS, TRUE_PEAK, TUNING
 from yt_msd.constants import APP_VERSION, INSTALLER_ASSET, SOURCE_ASSET, UPDATE_MODE_INSTALLER, UPDATE_MODE_REPLACE, UPDATE_MODE_SWAP
 from yt_msd.export import ExportDialog
-from yt_msd.paths import is_packaged_build, program_folder
+from yt_msd.paths import is_packaged_build
 from yt_msd.sync.startup import is_run_on_startup_enabled, set_run_on_startup
 from yt_msd.ui.theme import THEME_COLORS, get_accent_color, get_system_accent_color, get_system_appearance_mode
 from yt_msd.util.text import _sanitize_filename, _split_artist_title
@@ -162,30 +162,12 @@ class SettingsDialog(QDialog):
         left_layout.addLayout(rescan_h)
 
         # ON THIS MACHINE
-        # Where this copy of yt-msd lives, and the words it starts another copy of itself with.
-        # Both are things a person needs once and cannot otherwise find: gui_config.json, a bundled
-        # yt-dlp, icon-256x256.ico and yt-msd-crash.log all sit in the folder named below (see
-        # yt_msd.paths.program_folder for why that is the file the program was started as rather
-        # than any folder inside the package), and the tags are the only way into the startup flags
-        # that have no checkbox of their own.
+        # The words this copy starts another copy of itself with. A flag with no checkbox of its own has
+        # no other way in (see cli_help for the list), and the folder this program lives in is no longer
+        # written on the page: the tags box above it is where a person who needs a folder types one, and
+        # the settings file, the icon, a bundled yt-dlp and the crash log have always sat beside the exe
+        # that a person already double-clicks.
         left_layout.addWidget(QLabel("ON THIS MACHINE", font=QFont("Segoe UI Semibold", 10)))
-        folder_h = QHBoxLayout()
-        started_in = program_folder()
-        self.program_folder_lbl = QLabel(started_in if started_in else "unknown")
-        self.program_folder_lbl.setFont(QFont("Segoe UI", 8))
-        self.program_folder_lbl.setWordWrap(True)
-        self.program_folder_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.program_folder_lbl.setToolTip(
-            "The folder yt-msd was started from - the one holding this program's own file.\n"
-            "The settings file (gui_config.json), the icon, a bundled yt-dlp.exe and\n"
-            "yt-msd-crash.log are all kept beside it.")
-        folder_h.addWidget(self.program_folder_lbl, 1)
-        self.open_folder_btn = QPushButton("Open Folder")
-        self.open_folder_btn.setObjectName("topIconBtn")
-        self.open_folder_btn.setToolTip("Show this folder in File Explorer")
-        self.open_folder_btn.clicked.connect(self._open_program_folder)
-        folder_h.addWidget(self.open_folder_btn)
-        left_layout.addLayout(folder_h)
 
         # The startup tags, written the way they would be written in a shortcut or a terminal. They
         # are kept as the person types them - see MainApp.relaunch_with_tags for why the words are
@@ -539,16 +521,7 @@ class SettingsDialog(QDialog):
         self.main_app.save_place = state
         self.main_app.save_config()
 
-    # --- On this machine: where it lives, and the tags a relaunch carries ---
-    def _open_program_folder(self):
-        """Show the folder named by the label beside this button.
-
-        The asking is MainApp's, for the same reason the two folder buttons on the main window ask
-        the window: the answer is where the program was started from, and the compiled copy keeps
-        that answer in one place rather than in whatever folder a dialog module happens to sit in.
-        """
-        self.main_app.open_program_folder()
-
+    # --- On this machine: the tags a relaunch carries ---
     def _update_relaunch_tags(self, text):
         """The tags a relaunch carries, saved exactly as they were typed.
 

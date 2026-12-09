@@ -69,6 +69,12 @@ data class StreamPlay(
     val headers: Map<String, String>,
     val type: String = "progressive",
     val order: Long = 0L,
+    /**
+     * The video this stream is the audio of, and the whole address of its picture: the thumbnail of a
+     * video is served at an address made of its id and nothing else (see [YouTubeThumbs]). The row press
+     * knows the id, the player does not, and the now-playing page is the one that has to paint something.
+     */
+    val videoId: String = "",
 )
 
 private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }

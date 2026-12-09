@@ -10,6 +10,7 @@ package mkd.ytmsd.phone
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -187,5 +188,113 @@ class TagsTest {
         assertEquals("ADÉLA - Ain't In LA", tags.label("ADÉLA - Ain't In LA.mp3"))
         // What the framework's Latin-1 answer would have shown on the row, from these very bytes.
         assertEquals("ADÃ‰LA - Ain't In LA", FileTags("ADÃ‰LA", "Ain't In LA").label("ADÉLA - Ain't In LA.mp3"))
+    }
+
+    // -- The picture inside the file, which is the cover the phone uses before it asks anyone ------
+
+    /** The bytes a cover is written as in these checks: any bytes at all, since nothing decodes them. */
+    private val cover: ByteArray = ByteArray(400) { (it % 251).toByte() }
+
+    /**
+     * An `APIC` frame's body: the encoding the description is written in, the MIME type, the kind of
+     * picture, the description, and then the picture itself to the end of the frame.
+     */
+    private fun apic(
+        kind: Int,
+        bytes: ByteArray = cover,
+        mime: String = "image/jpeg",
+        description: String = "",
+        encoding: Int = 0,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(encoding)
+        out.write(mime.toByteArray(Charsets.ISO_8859_1))
+        out.write(0)
+        out.write(kind)
+        if (encoding == 1 || encoding == 2) {
+            out.write(description.toByteArray(Charsets.UTF_16LE))
+            out.write(byteArrayOf(0, 0))
+        } else {
+            out.write(description.toByteArray(Charsets.ISO_8859_1))
+            out.write(0)
+        }
+        out.write(bytes)
+        return out.toByteArray()
+    }
+
+    /** A v2.2 `PIC` frame's body: three letters of image format, the kind, a Latin-1 description, the bytes. */
+    private fun pic(kind: Int, bytes: ByteArray = cover, description: String = ""): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write("JPG".toByteArray(Charsets.US_ASCII))
+        out.write(kind)
+        out.write(description.toByteArray(Charsets.ISO_8859_1))
+        out.write(0)
+        out.write(bytes)
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `a cover written into a tag is read out of it, whole and unchanged`() {
+        val file = fileOf(
+            "with-art.mp3",
+            tag(3, listOf(Triple("TPE1", latin1("ADÉLA"), 0), Triple("APIC", apic(3), 0))),
+        )
+        assertArrayEquals("the picture the file carries is not the picture that came back", cover, id3Picture(file))
+    }
+
+    @Test
+    fun `the front of the cover is the picture taken when a tag carries more than one`() {
+        // A band's logo and a screenshot of a video are pictures too, and `APIC` says which is which:
+        // 3 is the front of the cover, which is the picture of an album, and the bar paints that one.
+        val front = ByteArray(300) { (it % 97).toByte() }
+        val logo = ByteArray(220) { (it % 31).toByte() }
+        val file = fileOf(
+            "two-pictures.mp3",
+            tag(4, listOf(Triple("APIC", apic(6, logo), 0), Triple("APIC", apic(3, front), 0))),
+        )
+        assertArrayEquals("a kind that is not the front was taken instead", front, id3Picture(file))
+    }
+
+    @Test
+    fun `a UTF-16 description is walked past, and not painted as the top of the picture`() {
+        // Two null bytes end a UTF-16 description and one ends a Latin-1 one, which is why the reader
+        // counts code units here instead of bytes: cut one byte short, and the picture starts a byte late.
+        val file = fileOf(
+            "described.mp3",
+            tag(4, listOf(Triple("APIC", apic(3, description = "The front", encoding = 1), 0))),
+        )
+        assertArrayEquals(cover, id3Picture(file))
+    }
+
+    @Test
+    fun `a v22 PIC frame names its image format in three letters and stops there`() {
+        val file = fileOf("old-tag.mp3", tag22(listOf("PIC" to pic(3, description = "Front"))))
+        assertArrayEquals(cover, id3Picture(file))
+    }
+
+    @Test
+    fun `a tagged file with no picture has no picture of its own, and a file with no tag has none`() {
+        val words = fileOf("words-only.mp3", tag(4, listOf(Triple("TIT2", utf8("Yesterday"), 0))))
+        assertNull("a tag of words alone is not a picture", id3Picture(words))
+        val bare = fileOf("plain.mp3", byteArrayOf(0xFF.toByte(), 0xFB.toByte()) + ByteArray(64))
+        assertNull("a file with no tag at all is not a picture either", id3Picture(bare))
+        assertNull("and no file, at no path, answers with a picture", id3Picture(File(files.root, "nope.mp3")))
+    }
+
+    @Test
+    fun `the picture inside a file is asked of the reader that answers for that container`() {
+        // The ID3 half is read from the bytes here; an MP4, a FLAC or an OGG is the framework's, and its
+        // native calls do not exist on this machine's JVM - which is exactly the case the phone's own
+        // chain steps over, and the reason a check names its own source (see SyncViewModel).
+        val file = fileOf(
+            "with-art.mp3",
+            tag(4, listOf(Triple("APIC", apic(3), 0), Triple("TIT2", utf8("Yesterday"), 0))),
+        )
+        assertArrayEquals("the framework was asked first for a file this reader knows", cover, mediaPictureSource.read(file))
+        assertNull(
+            "a file with nothing in it answers with nothing, which is what sends the phone to the web",
+            mediaPictureSource.read(fileOf("bare.mp3", tag(4, listOf(Triple("TIT2", utf8("Yesterday"), 0))))),
+        )
+        assertNull("and a path that names nothing is not read at all", embeddedPictureOf(""))
     }
 }

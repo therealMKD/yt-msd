@@ -81,16 +81,52 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
      * Every folder under the chains root - the folders the phone's chains have files in, whether or not the
      * phone still follows the chain that made them.
      *
-     * A chain crossed off its card leaves its files on the phone on purpose (see `ChainStore.remove`), and those
-     * files are still taking up the phone's room whether or not anything still calls them playable. A total that
-     * read only the chains still on the cards would be a total a person could not square with what the phone's
-     * own storage screen says.
+     * A crossed-off chain takes its folder with it (see [deleteChainFiles]), so in the ordinary case these
+     * are the folders of the chains still on the cards. They are still read off the disk rather than off the
+     * chain list because the number they answer is the phone's own room: a folder a killed delete left
+     * behind, or a folder an older build left behind when leaving files behind was the rule, is taking that
+     * room up whether or not anything still calls it playable. A total that read only the chains still on the
+     * cards would be a total a person could not square with what the phone's own storage screen says.
      */
     fun chainFolders(): List<File> =
         chainsRootFolder.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: emptyList()
 
     /** The music files one folder holds - the same list a chain's card counts its files off. */
     fun filesIn(folder: File): List<File> = dev.ytmsd.protocol.Transfer.audioFiles(folder)
+
+    /**
+     * Take a crossed-off chain's files off the phone, and say how many files came off.
+     *
+     * A chain's folder is the app's own folder, under the app's own files, made for that chain's files and
+     * holding nothing the app has any other use for. So a chain crossed off and its recordings left behind
+     * is not a keeping, it is a leak: the player lists the chains still on the cards, and a folder whose
+     * chain is gone has no door left in this app through which its files could be played or cleared.
+     * Deleting the chain is the door.
+     *
+     * The folder is named for the chain's *name*, though, and not for the chain: two chains that carry the
+     * same name are filed in one folder, and the recordings of a chain this phone still follows are not
+     * this one's to take. So the folder is only touched when no chain still on the cards claims it, and the
+     * chain's own folder is never the chains root itself - which a chain named `.` would otherwise be, and
+     * which would be every chain's folder at once.
+     *
+     * Everything under that folder goes with it, and nothing above it: the chains root keeps its own
+     * contents, and every other chain keeps whatever it is holding.
+     */
+    fun deleteChainFiles(chain: PhoneChain, stillFollowing: List<PhoneChain>): Int {
+        val root = chainsRootFolder
+        val folder = folderFor(chain)
+        val folderIsAnotherChains = stillFollowing.any { folderFor(it).absolutePath == folder.absolutePath }
+        if (folderIsAnotherChains || !folder.isDirectory) return 0
+        if (folder.absolutePath == root.absolutePath || folder.parentFile?.absolutePath != root.absolutePath) {
+            return 0
+        }
+        val gone = folder.walkTopDown().filter { it.isFile }.count { it.delete() }
+        // The folders the files lived in, now empty, and the chain's own folder with them. A file that
+        // refused to be deleted keeps its folder standing, which is the truth about a half-cleared folder
+        // and not a folder the app pretends is gone.
+        folder.deleteRecursively()
+        return gone
+    }
 
     /**
      * The network this phone is on, as a chain's Wi-Fi binding can be compared with it.

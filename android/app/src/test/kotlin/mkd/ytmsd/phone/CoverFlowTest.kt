@@ -417,6 +417,109 @@ class CoverFlowTest {
         assertEquals("and the recording it moved away from never painted the bar", "Three", published()?.title)
     }
 
+    // -- W22 to W26: the picture inside the file, and the picture of a video ---------------------
+
+    @Test
+    fun `the cover inside the file is the cover the bar is told, and the web is never asked for it`() {
+        // The person's own file is asked first, and the asking is the whole of the point: a storefront
+        // answers the two names a file carries and can answer with a different pressing, while the bytes
+        // inside the file are the cover of the thing being heard.
+        val own = ByteArray(900) { (it % 199).toByte() }
+        var askedOfTheFile = listOf<CoverQuery>()
+        model.embeddedSourceForChecks = object : CoverSource {
+            override val name: String get() = "embedded"
+            override fun coverFor(query: CoverQuery): ByteArray? {
+                askedOfTheFile += query
+                return own
+            }
+        }
+        val file = track("01 - Yesterday.mp3")
+        val cover = coverOf(file)
+        assertArrayEquals("the file's own cover did not reach the bar", own, cover!!.bytes)
+        assertEquals("the bar names the recording the file's cover belongs to", "Yesterday", cover.title)
+        assertEquals(DEFAULT_ARTIST, cover.artist)
+        assertEquals("the file the person is hearing is the file that was read", file.absolutePath,
+            askedOfTheFile.single().path)
+        assertEquals("a file that carries its cover is never asked of the web", 0, web.asks.get())
+    }
+
+    @Test
+    fun `a file's own cover is not kept in the cover cache, and does not move the number beside the switch`() {
+        // The cache and its number are the web pictures this phone fetched for a recording. A file's own
+        // cover is already kept - inside the file - and counting it beside a switch about fetching covers
+        // off the web would be a number that does not answer the question the switch asks.
+        val own = ByteArray(300) { (it % 71).toByte() }
+        model.embeddedSourceForChecks = object : CoverSource {
+            override fun coverFor(query: CoverQuery): ByteArray? = own
+        }
+        coverOf(track("01 - Yesterday.mp3"))
+        assertEquals("nothing was kept", 0, cache().coverCount())
+        assertEquals("No covers cached.", model.albumArtWordsForChecks())
+    }
+
+    @Test
+    fun `a file that carries no cover is cached and fetched exactly as it always was`() {
+        // The file's own picture is asked *before* the cache, so every file without one walks the road it
+        // walked before this existed: the cache answers the second play, and the web answers the first.
+        model.embeddedSourceForChecks = object : CoverSource {
+            override fun coverFor(query: CoverQuery): ByteArray? = null
+        }
+        val first = coverOf(track("01 - Yesterday.mp3"))
+        val second = coverOf(track("Yesterday.mp3"))
+        assertEquals("the same cover, the second time over", first, second)
+        assertEquals("the cache answered, so the web was asked once", 1, web.asks.get())
+        assertEquals("one cover, kept as always", 1, cache().coverCount())
+    }
+
+    @Test
+    fun `the picture of a video is the thumbnail fetched for it, and no recording's cover is kept for it`() {
+        val thumb = ByteArray(600) { (it % 151).toByte() }
+        val askedIds = mutableListOf<String>()
+        model.thumbSourceForChecks = ThumbSource { id ->
+            askedIds += id
+            thumb
+        }
+        val before = model.coverPublishesForChecks.size
+        model.requestVideoCover("dQw4w9WgXcQ", "Never Gonna Give You Up")
+        awaits("the video's frame reaches the bar", true) { model.coverPublishesForChecks.size > before }
+        val cover = model.coverPublishesForChecks.last()
+        assertArrayEquals("the video's own frame did not arrive", thumb, cover.bytes)
+        assertEquals("Never Gonna Give You Up", cover.title)
+        assertEquals(listOf("dQw4w9WgXcQ"), askedIds)
+        assertEquals("a video's frame is not a recording's cover, so nothing is kept", 0, cache().coverCount())
+    }
+
+    @Test
+    fun `a video starting takes the last recording's cover off the bar, and a cover still on its way never arrives`() {
+        // The bar is emptied on the press and not on the answer, and the number moves with it: an ask that
+        // is already in the web's hands carries the picture of the recording it was made for, and a bar
+        // standing on a video must not be moved onto it.
+        val thumb = ByteArray(420) { (it % 131).toByte() }
+        model.thumbSourceForChecks = ThumbSource { thumb }
+        val inTheWebsHands = CountDownLatch(1)
+        val letThrough = CountDownLatch(1)
+        web.picture = { query ->
+            if (query.title == "Two") {
+                inTheWebsHands.countDown()
+                letThrough.await(10, TimeUnit.SECONDS)
+            }
+            PICTURE
+        }
+        val before = model.coverPublishesForChecks.size
+        model.requestCover(track("02 - Two.mp3", title = "Two"))
+        assertTrue("the recording's ask is in the web's hands", inTheWebsHands.await(10, TimeUnit.SECONDS))
+        model.requestVideoCover("vid", "A row")
+        assertNull("the bar was emptied as the video started", published())
+        letThrough.countDown()
+        // The thumbnail's ask is queued behind the recording's on the cover thread, so when the first of
+        // the two reaches the bar, the other one has already made its own mind up about the bar.
+        awaits("the video's frame reaches the bar", true) { model.coverPublishesForChecks.size > before }
+        assertEquals("and the recording the phone moved away from never painted it", 1,
+            model.coverPublishesForChecks.size - before)
+        assertArrayEquals(thumb, published()?.bytes)
+        assertEquals("A row", published()?.title)
+    }
+
     /** Wait for the view model's own thread to bring [of] to [expected]. */
 
     private fun <T> awaits(what: String, expected: T, of: () -> T): T {

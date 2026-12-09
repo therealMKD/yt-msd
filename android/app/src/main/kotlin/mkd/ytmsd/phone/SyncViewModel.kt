@@ -416,6 +416,19 @@ class SyncViewModel : ViewModel() {
     internal var coverSourceForChecks: CoverSource? = null
 
     /**
+     * The source of a file's own picture that a check injects, so the cover inside a file can be proved
+     * with bytes a check handed over rather than with a container this machine's framework cannot read.
+     * Set it before [requestCover].
+     */
+    internal var embeddedSourceForChecks: CoverSource? = null
+
+    /**
+     * Where the picture of a video comes from. A check names one that answers from bytes it kept, which
+     * is the only way the now-playing page's video picture can be proved without a phone asking YouTube.
+     */
+    internal var thumbSourceForChecks: ThumbSource? = null
+
+    /**
      * Every cover the bar was told to paint, in the order the bar was told.
      *
      * The flow is the bar's answer and cannot tell a check that a second request was answered at all: a cover
@@ -740,6 +753,9 @@ class SyncViewModel : ViewModel() {
                 stream.url, hit.title, stream.headers, stream.type,
                 // The number is what a window plays this one by, once. See [StreamPlay.order].
                 ++streamOrder,
+                // And the id travels with the order, because the video's picture is fetched by it and the
+                // window is the half that stands the sheet on the stream (see [requestVideoCover]).
+                hit.id,
             )
         }
     }
@@ -953,6 +969,58 @@ class SyncViewModel : ViewModel() {
     fun prefetchCover(track: File) = coverAsk(track, publish = false, token = coverToken.get())
 
     /**
+     * Take the bar's picture away, and stop an ask already on its way from painting over what comes next.
+     *
+     * The number is moved first and the bar emptied second, for [requestCover]'s reason in the same order:
+     * an ask that is already running carries the picture of the recording it was made for, and a bar that
+     * is not on that recording any more must not be moved onto it.
+     */
+    fun clearCover() {
+        coverToken.incrementAndGet()
+        _cover.value = null
+    }
+
+    /**
+     * Put the picture of a YouTube video on the bar: the thumbnail YouTube is already serving for it.
+     *
+     * A search row is not a file the phone holds and has no tags to look a cover up by, so none of the
+     * three questions the chain asks apply to it. What it has is an id, and the id is the whole address of
+     * the video's own frame (see [YouTubeThumbs]) - no search to be wrong about, no gate to pass, and no
+     * pacing to keep, because the picture is not an answer to a question about the video's title.
+     *
+     * The bar is emptied on the window's thread before the ask is queued, exactly as [requestCover]
+     * empties it. A video that starts wearing the album cover of the chain file that just stopped is a
+     * wrong picture on the screen for as long as the thumbnail takes to arrive, and the sheet's words
+     * already say what is playing, so the picture is the only thing lying.
+     *
+     * A thumbnail is not kept in the cover cache, and not counted beside the album-art switch: that
+     * cache and that number are the web pictures this phone fetched for a *recording*, and a video is
+     * not a recording with a name to find its cover by.
+     */
+    fun requestVideoCover(videoId: String, title: String) {
+        val token = coverToken.incrementAndGet()
+        _cover.value = null
+        val id = videoId.trim()
+        if (id.isEmpty()) return
+        coverWork.execute {
+            if (token != coverToken.get()) return@execute
+            val source = thumbSourceForChecks ?: YouTubeThumbSource()
+            val bytes = try {
+                source.pictureFor(id)
+            } catch (broken: Throwable) {
+                // Throwable and not Exception, for the cover thread's standing reason: a missing picture
+                // is not a reason for the app a person is listening to to stop.
+                Log.w(MusicBrainz.TAG, "the thumbnail of $id failed to arrive: $broken")
+                null
+            }
+            Log.i(MusicBrainz.TAG, MusicBrainz.videoLogLine(id, bytes != null))
+            if (bytes != null && bytes.isNotEmpty() && token == coverToken.get()) {
+                publishCover(Cover(bytes, "", title))
+            }
+        }
+    }
+
+    /**
      * The ask both of the two above are: [publish] says whether the bar is told what came back, and [token] is
      * the number of the recording the ask was made for.
      *
@@ -970,6 +1038,26 @@ class SyncViewModel : ViewModel() {
             val names = coverNamesOf(track)
             val artist = names.first
             val title = names.second
+            val query = CoverQuery(artist, title, track.absolutePath)
+            // The picture inside the file itself, asked before the phone's own cache and before the web.
+            // It is the one answer that cannot be about another recording, the one that costs no radio and
+            // no second, and the one a person who bought their music already paid for - which is why a file
+            // that carries its cover is never asked of a storefront (see [EmbeddedCoverSource]).
+            //
+            // It is deliberately not kept in the cover cache. The cache is the phone's answer to "the web
+            // was asked about this recording once", its numbers are written beside the switch that says
+            // whether to keep web pictures, and a file's own cover is already kept - inside the file.
+            val own = try {
+                (embeddedSourceForChecks ?: EmbeddedCoverSource()).coverFor(query)
+            } catch (broken: Throwable) {
+                Log.w(MusicBrainz.TAG, "the cover inside ${track.name} could not be read: $broken")
+                null
+            }
+            if (own != null && own.isNotEmpty()) {
+                Log.i(MusicBrainz.TAG, MusicBrainz.logLine(query, true) + " (embedded=found)")
+                if (publish && token == coverToken.get()) publishCover(Cover(own, artist, title))
+                return@execute
+            }
             if (title.isBlank()) {
                 // The file names no recording to ask a cover about. Said out loud, because a bar that draws
                 // its placeholder and writes nothing is a bar a person has to believe.
@@ -996,7 +1084,6 @@ class SyncViewModel : ViewModel() {
             // Archive last, because that chain is four asks spaced a second apart (see [CoverSources]).
             val source = coverSourceForChecks ?: coverSources
                 ?: CoverSources.phoneSources().also { coverSources = it }
-            val query = CoverQuery(artist, title)
             val found = try {
                 source.coverFor(query)
             } catch (broken: Throwable) {
@@ -1173,6 +1260,15 @@ class SyncViewModel : ViewModel() {
 
     /** The audio files a chain's folder holds - what its card counts, and what a row's bytes are read from. */
     fun filesForChain(chain: PhoneChain): List<File> = sync?.localFiles(chain) ?: emptyList()
+
+    /**
+     * The room a chain's own files are taking up on this phone.
+     *
+     * Asked apart from the count because the card's question about deleting a chain is asked of both
+     * numbers: a chain holding three tracks of a live album and a chain holding three minutes of a ringtone
+     * are not the same thing to give back.
+     */
+    fun bytesForChain(chain: PhoneChain): Long = ChainSync.bytesOf(filesForChain(chain))
 
     /** Every file the app is holding, across every chain's folder. */
     fun filesOnPhone(): List<File> {
@@ -1650,13 +1746,27 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
-     * Cross a chain off. Its files stay on the phone, as the desktop's `_delete_chain` says in its own
-     * confirmation: a person who has changed their mind about a PC has not said anything about the
-     * recordings they are listening to.
+     * Cross a chain off, and take the files it pulled off the phone with it.
+     *
+     * The desktop's `_delete_chain` leaves its chain folders exactly where they are, and this phone used to
+     * copy that sentence word for word. It was the wrong copy. On a PC the folder a chain was copied into
+     * is a folder a person can open, play from, and delete by hand; on a phone the copy lives inside the
+     * app's own storage, the player lists the chains still on the cards and nothing else, and there is no
+     * file manager in the app - so a chain crossed off left its recordings on the phone with no door left
+     * anywhere in the app to reach them, and the only way to get the room back was to clear the app's data,
+     * every chain with every chain's. Deleting the chain is the door, and the card's confirmation says what
+     * it is about to do before it asks.
+     *
+     * The record goes at once, so the card is off the screen on the press. The folder goes on the worker,
+     * the way every folder this app touches goes on the worker: it is the app's own folder, but it can hold
+     * a person's whole chain, and a window that stops to delete it is a window that stopped. The phone's
+     * total is re-walked behind the delete, so the number the Settings page is repainted with is the number
+     * after the files came off.
      */
     fun deleteChain(chain: PhoneChain) {
         val store = store ?: return
-        _chains.value = store.remove(chain.key)
+        val remaining = store.remove(chain.key)
+        _chains.value = remaining
         _hostLists.value = _hostLists.value - chain.key
         // A chain that was waiting its turn is crossed off with the rest of them, and its turn does not run.
         _queued.value = _queued.value - chain.key
@@ -1668,12 +1778,15 @@ class SyncViewModel : ViewModel() {
         // Its tab goes with it, and the player moves to the tab at the front of the strip - which is the
         // YouTube search tab when this was the phone's only chain.
         publishTabs()
-        // Its files stay, so the phone's total does not move with it - but the folders it is made of are one
-        // fewer folder walked, and a chain whose name was another chain's name is the case where the total the
-        // page was standing was counting one folder twice.
-        measureDataOnPhone()
-        setStatus("Chain " + chain.name.ifEmpty { chain.code } + " deleted. Its files stay on the " +
-            "phone - take them off the player first if you want them gone.")
+        val words = chain.name.ifEmpty { chain.code }
+        work.submit {
+            val gone = sync?.deleteChainFiles(chain, remaining) ?: 0
+            setStatus("Chain $words deleted, and its $gone file(s) came off the phone.")
+            // Behind the delete, and so off the folders as they now are: the chain's folder is one fewer
+            // folder walked, and a chain whose name was another chain's name is the case where the folder
+            // the total was standing on belongs to a chain still on the cards and was left alone.
+            measureDataOnPhone()
+        }
     }
 
     // -- the player's list ----------------------------------------------------------------

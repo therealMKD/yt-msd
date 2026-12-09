@@ -211,9 +211,6 @@ class AppStandIn(QWidget):
     def reset_to_defaults(self):
         self._note("reset_to_defaults")
 
-    def open_program_folder(self):
-        self._note("open_program_folder")
-
     def relaunch_with_tags(self, tags=None):
         # The words are recorded rather than started: the settings dialog hands the box's own text
         # over and the window is the half that turns them into a second copy of itself.
@@ -410,28 +407,37 @@ check("WN-A25 this section left the tuning seam as it found it",
       (mod.TUNING.silence_pad_dur, mod.TUNING.silence_trim, mod.TUNING.custom_norm_cmd) == _TUNE_BEFORE,
       (mod.TUNING.silence_pad_dur, mod.TUNING.silence_trim, mod.TUNING.custom_norm_cmd))
 
-# ON THIS MACHINE: the folder this copy was started from, the words the next copy is started
-# with, and the two buttons that act on them. Both are things a person could otherwise neither
-# find nor use - the settings file and the crash log live in that folder, and a flag with no
-# checkbox of its own has no other way in - and neither is allowed to be corrected, folded or
-# filtered between the keyboard and the settings file. `program_folder` is replaced for the
-# length of these checks only: a suite must never open a real folder in File Explorer.
-_MACHINE_FOLDER = "R:\\yt-msd fixture, started from"
+# ON THIS MACHINE: the words the next copy is started with, and the button that uses them. A flag
+# with no checkbox of its own has no other way in, and neither those words nor a folder path typed
+# among them is allowed to be corrected, folded or filtered between the keyboard and the settings
+# file. The folder this copy was started from is off the page now - the tags box beside Relaunch Now
+# is where a person names a folder for the next copy - so these checks ask that the page carries no
+# path of its own, that the heading still heads the box, and that the dialog module has stopped
+# asking where the program lives now that it has nothing to show the answer in.
 _MACHINE_TAGS = "  -art  --console  D:\\Music\\h  "
-_real_program_folder = seam.original("program_folder")
-seam.patch("program_folder", lambda: _MACHINE_FOLDER)
 _machine_app = AppStandIn(relaunch_tags=_MACHINE_TAGS)
 _machine_w = mod.SettingsDialog(_machine_app)
-check("WN-A26 the settings window names the folder this copy was started from, asked of the one function that answers it, and offers to open that folder",
-      _machine_w.program_folder_lbl.text() == _MACHINE_FOLDER
-      and _machine_w.open_folder_btn.text() == "Open Folder"
-      and "gui_config.json" in _machine_w.program_folder_lbl.toolTip()
-      and "yt-msd-crash.log" in _machine_w.program_folder_lbl.toolTip(),
-      (_machine_w.program_folder_lbl.text(), _machine_w.open_folder_btn.text(),
-       _machine_w.program_folder_lbl.toolTip()))
-_machine_w._open_program_folder()
-check("WN-A27 and opening it is the window's job and not the dialog's, because the window is the copy that knows how it was started",
-      _machine_app.called("open_program_folder") == 1, _machine_app.calls)
+_machine_label_widgets = _machine_w.findChildren(QLabel)
+_machine_labels = [_lbl.text() for _lbl in _machine_label_widgets]
+check("WN-A26 the settings window carries no path of its own: no folder label, no Open Folder button and no handler left behind - the tags box is the one place a path is written now",
+      not hasattr(_machine_w, "program_folder_lbl")
+      and not hasattr(_machine_w, "open_folder_btn")
+      and not hasattr(_machine_w, "_open_program_folder")
+      and not [_text for _text in _machine_labels if "started from" in _text],
+      (hasattr(_machine_w, "program_folder_lbl"), hasattr(_machine_w, "open_folder_btn"),
+       hasattr(_machine_w, "_open_program_folder"),
+       [_text for _text in _machine_labels if "started from" in _text]))
+_machine_widgets = _machine_w.findChildren(QWidget)
+_heading_widgets = [_lbl for _lbl in _machine_label_widgets if _lbl.text() == "ON THIS MACHINE"]
+check("WN-A27 and ON THIS MACHINE still heads what it heads: the heading, the tags box under it, and the button that starts a copy with what is in the box, in that order down the page",
+      len(_heading_widgets) == 1
+      and _machine_widgets.index(_heading_widgets[0])
+      < _machine_widgets.index(_machine_w.relaunch_tags_edit)
+      < _machine_widgets.index(_machine_w.relaunch_btn),
+      [len(_heading_widgets),
+       _machine_widgets.index(_heading_widgets[0]) if _heading_widgets else -1,
+       _machine_widgets.index(_machine_w.relaunch_tags_edit),
+       _machine_widgets.index(_machine_w.relaunch_btn)])
 check("WN-A28 the tags box opens with what was saved, spaces and all: it is a box to write them in, not a box that corrects them",
       _machine_w.relaunch_tags_edit.text() == _MACHINE_TAGS,
       repr(_machine_w.relaunch_tags_edit.text()))
@@ -447,16 +453,14 @@ check("WN-A29b and Relaunch Now hands over the box's own words at the moment it 
       _machine_app.relaunch_tags_asked == "--art -h"
       and _machine_app.called("relaunch_with_tags") == 1,
       (repr(_machine_app.relaunch_tags_asked), _machine_app.calls))
-_machine_labels = [_lbl.text() for _lbl in _machine_w.findChildren(QLabel)]
 check("WN-A30 the channel-prefix box keeps its worked example where it is looked for - on the box itself - rather than repeated underneath it in the small print nobody reads",
       "Looks Can Kill" in _machine_w.channel_prefix_cb.toolTip()
       and not [_text for _text in _machine_labels if "Looks Can Kill" in _text],
       [_text for _text in _machine_labels if "artist" in _text.lower()])
-seam.restore("program_folder")
-check("WN-A31 the folder this dialog was built against is handed back to every module holding it, so no later check reads a fixture path as the folder the program was started from",
-      all(getattr(_m, "program_folder") is _real_program_folder
-          for _m in seam.owners("program_folder")),
-      seam.owned_by("program_folder"))
+_dialog_text = open(Path(SRC_DIR) / "yt_msd" / "ui" / "dialogs.py", encoding="utf-8").read()
+check("WN-A31 the settings dialog module asks nothing about where this copy was started from, so the one function in yt_msd.paths stays the answer of the modules that need the folder rather than of a window with nothing left to show it in",
+      "program_folder" not in _dialog_text and "_paths_mod" not in _dialog_text,
+      (_dialog_text.count("program_folder"), _dialog_text.count("_paths_mod")))
 _w_text = open(SRC, encoding="utf-8").read()
 check("WN-A32 the tags round-trip through the settings file untouched: they are saved as the string they were given and read back as the string they were given, with no word folded, split or checked at either end",
       "'relaunch_tags': getattr(self, 'relaunch_tags', '')," in _w_text

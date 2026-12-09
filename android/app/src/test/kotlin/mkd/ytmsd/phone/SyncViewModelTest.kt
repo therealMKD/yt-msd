@@ -181,7 +181,7 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `the phone's total is every file the chain folders hold, and stays that number when a chain is crossed off`() {
+    fun `the phone's total is every file the chain folders hold, and comes down when a chain takes its files with it`() {
         val scene = hosted("ytmsd-phone-total")
         try {
             val chain = scene.connect()
@@ -194,14 +194,17 @@ class SyncViewModelTest {
                 79L, scene.model.dataBytes.value)
             assertEquals("Music on this phone: 2 file(s), 79 bytes.", scene.model.dataWords())
 
-            // A chain crossed off leaves its files on the phone, so the room they take is unchanged. The total is
-            // a number about the phone's room and is read off the folders on the disk, so it does not fall to
-            // nothing because a card came off the Sync page (see [PhoneSync.chainFolders]).
+            // A chain crossed off takes its files with it, so the room they were taking comes back. The total
+            // is still read off the folders on the disk (see [PhoneSync.chainFolders]), and the disk has one
+            // fewer folder on it - which is the whole point of the delete (see [PhoneSync.deleteChainFiles]).
             scene.model.deleteChain(chain)
             assertTrue("the chain is still on the cards: " + scene.model.chains.value,
                 await { scene.model.chains.value.isEmpty() })
-            assertTrue("the total moved off a chain whose files stayed: " + scene.model.dataWords(),
-                await { scene.model.dataFiles.value == 2 && scene.model.dataBytes.value == 79L })
+            assertTrue("the total did not come down with the chain's files: " + scene.model.dataWords(),
+                await { scene.model.dataFiles.value == 0 && scene.model.dataBytes.value == 0L })
+            assertEquals("No music on this phone yet.", scene.model.dataWords())
+            assertTrue("the phone never said what it took off the phone: " + scene.model.status.value,
+                await { scene.model.status.value.text.contains("2 file(s) came off the phone") })
 
             // A phone whose folders hold nothing says so, and says it without a zero a person has to read.
             assertEquals("No music on this phone yet.", ChainSettings.dataWords(0, 0L))
@@ -626,7 +629,7 @@ class SyncViewModelTest {
 
 
     @Test
-    fun `crossing a chain off leaves its files on the phone`() {
+    fun `crossing a chain off takes its files off the phone with it`() {
         val scene = hosted("ytmsd-phone-delete")
         try {
             val chain = scene.connect()
@@ -636,11 +639,68 @@ class SyncViewModelTest {
             scene.model.deleteChain(chain)
             assertTrue("the chain is still on the cards: " + scene.model.chains.value,
                 scene.model.chains.value.isEmpty())
-            assertTrue("crossing a chain off took its files with it", folder.listFiles().size == 2)
-            assertTrue("the phone did not say the files stay: " + scene.model.status.value,
-                scene.model.status.value.text.contains("files stay on the phone"))
+            assertTrue("crossing a chain off left its files, and its folder, on the phone",
+                await { !folder.exists() })
+            assertTrue("the phone did not say it took the files: " + scene.model.status.value,
+                await { scene.model.status.value.text.contains("2 file(s) came off the phone") })
             assertTrue("the player kept a list for a chain that is gone", scene.model.tracks.value.isEmpty())
             assertTrue("the player is still showing a chain that is gone", scene.model.playingChainOrNull() == null)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a chain crossed off takes its own folder and leaves every other chain's folder alone`() {
+        val scene = hosted("ytmsd-phone-delete-one-of-two")
+        try {
+            val front = scene.connect("Front Room")
+            scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
+            assertTrue("the second chain's first sync never finished: " + scene.model.status.value,
+                await { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > 0L })
+            val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
+            val frontFolder = scene.model.folderFor(front)
+            val kitchenFolder = scene.model.folderFor(kitchen)
+            assertTrue("the two chains are filed in one folder", frontFolder.absolutePath != kitchenFolder.absolutePath)
+            val kept = File(kitchenFolder, "keep-me.mp3")
+            kept.writeBytes(ByteArray(1_024))
+
+            scene.model.deleteChain(front)
+            assertTrue("a chain crossed off left its own folder standing: " + frontFolder.name,
+                await { !frontFolder.exists() })
+            assertTrue("and it took another chain's folder with it", kitchenFolder.isDirectory)
+            assertTrue("and the files of the chain this phone still follows", kept.isFile)
+            assertTrue("the total did not come down to what the chain still followed is holding: " + scene.model.dataWords(),
+                await { scene.model.dataFiles.value == 3 && scene.model.dataBytes.value == 1_103L })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a chain whose folder another chain still claims is left exactly where it is`() {
+        // The folder is named for the chain's own name, so two chains that carry the same name are filed in
+        // one folder - and the recordings of a chain this phone still follows are not the other one's to take.
+        val scene = hosted("ytmsd-phone-delete-shared-folder")
+        try {
+            val front = scene.connect("Shared Room")
+            scene.model.addRecordedChain("Shared Room", "5678", scene.host.port)
+            assertTrue("the second chain's first sync never finished: " + scene.model.status.value,
+                await { scene.model.chains.value.first { it.key != front.key }.lastSynced > 0L })
+            val other = scene.model.chains.value.first { it.key != front.key }
+            val folder = scene.model.folderFor(front)
+            assertEquals("the two chains are not filed in one folder",
+                folder.absolutePath, scene.model.folderFor(other).absolutePath)
+            val kept = File(folder, "one.mp3")
+            assertTrue("the folder holds nothing to be left behind", kept.isFile)
+
+            scene.model.deleteChain(front)
+            assertTrue("the crossed-off chain is still on the cards: " + scene.model.chains.value,
+                await { scene.model.chains.value.none { it.key == front.key } })
+            assertTrue("the phone still follows the other chain", scene.model.chains.value.single().key == other.key)
+            assertTrue("a folder another chain claims went with a chain that only borrowed it",
+                folder.isDirectory)
+            assertTrue("and its files went with it", kept.isFile)
         } finally {
             scene.close()
         }

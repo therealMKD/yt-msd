@@ -393,6 +393,122 @@ class DeezerCoverSource(
 }
 
 /**
+ * The picture a file carries inside itself.
+ *
+ * Every other source in this file is asked a question about a recording and answers with a picture it
+ * found somewhere else; this one is asked about a file and answers with the picture already in it. That
+ * ordering is the whole of its claim on being first: a storefront answers the two names a file carries
+ * and can answer with a different pressing, a different year, or another artist's best-of, and the bar
+ * paints whatever arrives. The bytes inside the person's own file are the cover of the thing they are
+ * listening to, they cost no radio and no second, and there is nothing to get wrong about them.
+ *
+ * The reading itself is [picture] so a check can stand a fixture file's bytes behind a path (see
+ * [embeddedPictureOf] in `Tags.kt` for the phone's own reader, which walks an ID3v2 `APIC` frame by hand
+ * and leaves the rest of the containers to the framework). A file with no picture is not a failure: it is
+ * the reason there is a web chain at all, and it is answered [CoverOutcome.NONE] so the ask goes on.
+ */
+class EmbeddedCoverSource(
+    private val picture: (path: String) -> ByteArray? = ::embeddedPictureOf,
+) : CoverSource {
+
+    override val name: String get() = "embedded"
+
+    final override var outcomeForChecks: CoverOutcome = CoverOutcome.NONE
+        private set
+
+    override fun coverFor(query: CoverQuery): ByteArray? {
+        outcomeForChecks = CoverOutcome.NONE
+        if (!query.namesAFile) {
+            // A cover looked up for two names and no file has no file to read. Every other source in the
+            // chain can answer that question of the names alone, so the ask is not refused - this one
+            // source simply has nothing to say, and says it in the phone's own cover line.
+            outcomeForChecks = CoverOutcome.NOT_ASKABLE
+            return null
+        }
+        val bytes = try {
+            picture(query.path)
+        } catch (unreadable: Exception) {
+            // A file the phone is playing is a file that can be opened, so this is a card pulled, a folder
+            // cleared from under a track, or a decoder that refused the container. It is a missing picture.
+            null
+        }
+        if (bytes == null || bytes.isEmpty()) return null
+        outcomeForChecks = CoverOutcome.FOUND
+        return bytes
+    }
+}
+
+/**
+ * The picture of a YouTube video: the thumbnail YouTube is already serving.
+ *
+ * A stream the phone plays off YouTube has a picture sitting beside it on the same content CDN, and the
+ * address of that picture is made of the video's own id and nothing else - no search to gate, no service
+ * to pace, no chance of a wrong album, because the frame is the video's own first frame and not the
+ * answer to a question about its title.
+ *
+ * Two sizes are asked, in this order, and both are the video's own 16:9 shape:
+ *
+ *   `maxresdefault` - 1280x720, the frame the video was made of, and `404` for the videos YouTube never
+ *       had a high-resolution frame for;
+ *   `mqdefault` - 320x210, which answers for every video.
+ *
+ * The 4:3 sizes are deliberately not in the list. `hqdefault` and `sddefault` are the same frame with
+ * black bars already painted across the top and bottom of it, and the phone's now-playing sheet draws
+ * its own bars when a picture is wider than the room it is given - so a 4:3 answer is bars inside bars,
+ * a smaller picture, and a frame that was not asked for.
+ */
+object YouTubeThumbs {
+
+    const val HOST = "https://i.ytimg.com/vi"
+
+    /** The sizes to ask, best first. Both are the video's own shape. */
+    private val PICTURE_SIZES = listOf("maxresdefault", "mqdefault")
+
+    /** The addresses one video's picture is served at, in the order to ask them. */
+    fun pictureUrlsFor(videoId: String): List<String> =
+        PICTURE_SIZES.map { size -> "$HOST/${videoId.trim()}/$size.jpg" }
+}
+
+/**
+ * Where the picture of a video comes from. A check names one that answers from bytes it kept.
+ */
+fun interface ThumbSource {
+    fun pictureFor(videoId: String): ByteArray?
+}
+
+/**
+ * The phone's own: the thumbnail `i.ytimg.com` serves for a video id, at the biggest size that answers.
+ *
+ * A `404` is not an error and not an end: it is YouTube saying it never had that size for that video, and
+ * the next size is asked. An ask that cannot be made at all - no signal, a CDN that will not answer -
+ * ends the search, because a phone out of range of the radio is not going to reach the next address
+ * either, and the bar draws its placeholder for a picture that is not there.
+ */
+class YouTubeThumbSource(
+    private val open: (url: String) -> CoverAnswer? = { url ->
+        openImageOnTheWeb(url, CONNECT_MS, READ_MS)
+    },
+) : ThumbSource {
+
+    override fun pictureFor(videoId: String): ByteArray? {
+        if (videoId.isBlank()) return null
+        for (url in YouTubeThumbs.pictureUrlsFor(videoId)) {
+            val answer = open(url) ?: return null
+            val bytes = answer.bytes
+            if (answer.code == HttpURLConnection.HTTP_OK && bytes != null && bytes.isNotEmpty()) return bytes
+        }
+        return null
+    }
+
+    companion object {
+
+        /** A thumbnail is one small file. Neither of these is a number to argue with. */
+        const val CONNECT_MS = 8_000
+        const val READ_MS = 10_000
+    }
+}
+
+/**
  * Several services, asked in order, stopped by the first one that agrees it has the picture.
  *
  * The order is the order of the answer, not of the paperwork: the storefronts first because each answers in
