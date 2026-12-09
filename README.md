@@ -5,7 +5,7 @@
 **DISCLAIMER:** This program is for educational purposes ONLY, and is not intended to be used for any form of piracy. This is intended to be a tool to allow you to have your music in an OFFLINE playlist, NOT as a way to distribute or sell music. I am NOT liable in any way for any illegal use of this program,  and I DO NOT condone it. This program is for PERSONAL use ONLY. Don't do stupid stuff with it.
 
 > [!WARNING]
-> This program was created with the help of AI, specifically Qwen3.8-Flash-Next (Strata). If you have a problem with this, don't use the program. Release versions have been extensively bug tested, and this is NOT an "AI slop" program. This is first and foremost a personal program, and I do not have the time to learn Python just to download my playlist from Youtube.
+> This program was created with the help of AI, specifically Qwen3.8-Flash-Next (Basalt). If you have a problem with this, don't use the program. Release versions have been extensively bug tested, and this is NOT an "AI slop" program. This is first and foremost a personal program, and I do not have the time to learn Python just to download my playlist from Youtube.
 > 
 > If you want to contribute to this project, you're welcome to use an AI model, HOWEVER, you **MUST** have a disclaimer in the pull request, along with a detailed explanation of your change, to prove to me you understand it. Your PR MUST be human written. Any AI written PRs, regardless of the work quality, will be closed.
 
