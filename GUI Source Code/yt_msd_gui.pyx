@@ -80,7 +80,7 @@ from yt_msd.constants import is_help_arg, is_renamer_only_arg
 # The flag list itself - the words, and the two functions that print them. Asked for here, ahead of
 # everything else, because the entry block answers `--help` before it decides what kind of program
 # this copy is, and the launcher calls cli_help_text() for the same words from the compiled module.
-from yt_msd.cli_help import cli_help_text, print_cli_help
+from yt_msd.cli_help import cli_help_text, print_cli_help, split_startup_tags
 from yt_msd.deps import (
     Observer,
     _VLC_MODULE_AVAILABLE,
@@ -97,6 +97,12 @@ from yt_msd.paths import (
     app_icon,
     is_packaged_build,
 )
+# Which file and which folder this copy was started as are asked for through the module rather than
+# by name, because the entry point is not allowed a copy of its own of either one: WN-G8 is the
+# check that keeps the one function in `yt_msd.paths` the only answer, in a program where the
+# compiled build, the source copy and the installed exe each mean something different by "where I
+# am". The two places below that ask are `open_program_folder` and `relaunch_with_tags`.
+from yt_msd import paths as _paths_mod
 from yt_msd.util.timefmt import (
     _format_audio_duration,
 )
@@ -182,6 +188,7 @@ from yt_msd.playback.stream import (
     STREAM_END_SLACK_MS,
     STREAM_REFETCH_LIMIT,
     STREAM_RENEW_COOLDOWN,
+    STREAM_RENEW_OK_MS,
     STREAM_RESUME_GRACE,
     STREAM_SEEK_RESTORE_TIMEOUT,
     STREAM_STALL_SECONDS,
@@ -2145,6 +2152,11 @@ class MainApp(BootstrapMixin,
                     self.local_current_path = c.get('local_current_path', "")
                     self.show_local_metadata = c.get('show_local_metadata', False)
                     self.minimize_to_tray = c.get('minimize_to_tray', False)
+                    # The startup tags a relaunch carries, kept as the person typed them. They are
+                    # turned into words, and into the program's own spelling of each one, only when
+                    # they are used - so a flag written by a newer version is carried through this
+                    # one untouched rather than dropped for not being known here.
+                    self.relaunch_tags = str(c.get('relaunch_tags', '') or '')
                     self.recent_playlists = c.get('recent_playlists', [])
                     self.splitter_sizes = c.get('splitter_sizes', [300, 800, 300])
                     self.host_window_geometry = c.get('host_window_geometry', '')
@@ -2236,6 +2248,7 @@ class MainApp(BootstrapMixin,
             'volume': self.volume_val,
             'show_local_metadata': getattr(self, 'show_local_metadata', False),
             'minimize_to_tray': self.minimize_to_tray,
+            'relaunch_tags': getattr(self, 'relaunch_tags', ''),
             'use_custom_args': self.use_custom_args,
             'custom_args': self.custom_args,
             'recent_playlists': self.recent_playlists,
@@ -3001,6 +3014,12 @@ class MainApp(BootstrapMixin,
             self.disable_update_checks = bool(cfg.get('disable_update_checks'))
         if 'disable_ytdlp_updates' in cfg:
             self.disable_ytdlp_updates = bool(cfg.get('disable_ytdlp_updates'))
+        # Kept exactly as they were typed rather than split into words here: what the tags mean is
+        # decided by `relaunch_with_tags` at the moment they are used, by the version of the program
+        # that is about to start. Splitting and checking them on the way in would mean a setting
+        # written by a newer version arrived here with its new flag thrown away.
+        if 'relaunch_tags' in cfg:
+            self.relaunch_tags = str(cfg.get('relaunch_tags', '') or '')
 
         self.apply_theme()
         # The settings dialog reads these values when it is built, so the cached
@@ -5199,6 +5218,115 @@ class MainApp(BootstrapMixin,
             exe = exe[:idx] + "python" + exe[idx + 7:]
         return exe
 
+    def _windowed_python(self):
+        """The interpreter for starting another copy of this program with no window of its own.
+
+        The mirror of `_console_python`, and written the same way round: a program is normally
+        started from pythonw.exe, which has no console, and a copy started from a terminal with
+        python.exe has to be given pythonw back or the relaunched app arrives with a console
+        nobody asked for - the same preference the update swap helper makes.
+        """
+        exe = os.path.abspath(sys.executable)
+        if os.path.basename(exe).lower() == "python.exe":
+            candidate = os.path.join(os.path.dirname(exe), "pythonw.exe")
+            if os.path.exists(candidate):
+                return candidate
+        return exe
+
+    def open_program_folder(self):
+        """Show the folder this copy of yt-msd was started from.
+
+        The Settings window asks for this, because the folder is where the settings file, a
+        bundled yt-dlp and the crash log all are - and on an installed copy, where the setup
+        program put the exe. It is `_paths_mod.program_folder()` rather than anything built from
+        `__file__`, so an installed copy opens the folder holding the exe rather than a folder
+        inside the compiled program's temporary unpacking directory.
+        """
+        folder = _paths_mod.program_folder()
+        if not folder or not os.path.exists(folder):
+            self._on_status_update("This copy does not know the folder it was started from.",
+                                   False, "red")
+        elif sys.platform != "win32":
+            self._on_status_update(f"yt-msd is running from: {folder}", False, "gray")
+        else:
+            os.startfile(folder)
+
+    def relaunch_with_tags(self, tags=None):
+        """Close this copy and start another one of itself, carrying the startup tags asked for.
+
+        The new copy cannot simply be started. A second yt-msd finds this one's single-instance
+        name already claimed, asks this window to come forward and ends itself (see
+        ask_running_instance_to_show) - so a relaunch that did not wait for this copy to go is a
+        window raised in front and nothing else. So the waiting is handed to a helper the way an
+        update hands its swap to one (see _launch_swap_helper), and the close that ends the wait is
+        this window's own close() - the same door the tray menu's Exit goes out of, so the settings
+        are saved and the watchers, hosts, workers and players are stopped exactly as on any other
+        exit.
+
+        `tags` is the box's text when the Settings window hands it over, and nothing at all when
+        anything else asks, which is the setting as it was last saved. Either way every word goes
+        through `split_startup_tags` first, so the shape a person typed (`-art`) is understood as
+        what they meant and handed on as the word the next copy actually answers (`--art`).
+        """
+        text = getattr(self, 'relaunch_tags', '') if tags is None else str(tags or "")
+        words = split_startup_tags(text)
+        if is_packaged_build():
+            argv = [_paths_mod.program_file()] + words
+        else:
+            started_as = _paths_mod.program_file()
+            if not started_as or not os.path.exists(started_as):
+                self._on_status_update("Cannot relaunch: this copy does not know the file it was started from.",
+                                       False, "red")
+                return False
+            # A copy that prints - `--help`, or the renamer's questions asked of a console - has to
+            # be started with the interpreter that has somewhere to print into, exactly as
+            # run_mp3_renamer insists on. Every other tag asks for the window, and the window wants
+            # the windowless interpreter.
+            prints = any(is_help_arg(word) or is_renamer_only_arg(word) for word in words)
+            interp = self._console_python() if prints else self._windowed_python()
+            argv = [interp, started_as] + words
+        if not self._launch_relaunch_helper(argv):
+            self._on_status_update("Could not start a new copy of yt-msd.", False, "red")
+            return False
+        self._on_status_update(f"Relaunching yt-msd with: {' '.join(words) if words else 'no tags'}",
+                               False, "#3B8ED0")
+        self.close()
+        return True
+
+    def _launch_relaunch_helper(self, args):
+        """Write a helper that waits for this process to exit, starts `args`, and deletes itself.
+
+        Same shape as the update swap helper, for the same reason: nothing a process starts itself
+        can be relied on to outlive it, so the starting is handed to a batch file that waits on the
+        pid. `start ""` starts the new copy detached from the window it waited on, and the empty
+        title is what `start` asks for when the thing being started is a quoted path.
+        """
+        pid = os.getpid()
+        helper_path = os.path.join(tempfile.gettempdir(), f"ytmsd_relaunch_{pid}.bat")
+        bat = (
+            "@echo off\r\n"
+            f'set "PID={pid}"\r\n'
+            'powershell -NoProfile -Command "while (Get-Process -Id %PID% -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 300 }"\r\n'
+            f'start "" {subprocess.list2cmdline(list(args))}\r\n'
+            'del /F /Q "%~f0"\r\n'
+        )
+        try:
+            with open(helper_path, "w", encoding="utf-8") as f:
+                f.write(bat)
+        except Exception:
+            return False
+        try:
+            # Named on the trace because this file is the only place the tags a person typed are
+            # written out as a command line, and a relaunch that started the wrong thing is
+            # otherwise a report that it worked.
+            trace.command("relaunch", ["cmd.exe", "/c", helper_path])
+            # CREATE_NO_WINDOW (0x08000000): the helper only waits, and a console standing in front
+            # of a relaunching program is a window nobody asked for.
+            subprocess.Popen(["cmd.exe", "/c", helper_path], creationflags=0x08000000)
+        except Exception:
+            return False
+        return True
+
     def _run_custom_post_download_script(self):
         """Run the user-chosen file after a download batch finishes.
         Supports .py, .exe, .bat/.cmd, .ps1, and any file type Windows can open.
@@ -5487,7 +5615,18 @@ class MainApp(BootstrapMixin,
         self._stream_moved_at = None
         self._stream_resuming = False
         self._stream_dead = False
-        self._stream_refetch_attempts = 0
+        # The allowance of self-healing re-resolutions belongs to the track, not to the media.
+        # A refresh of the track already on the player (keep_pending_seek) is that same track
+        # asking again, so it goes through this function with its tries still spent: handing them
+        # back here is what let one unplayable track re-fetch itself forever, because yt-dlp
+        # resolved a URL every time and a resolved URL looked, to this counter, like a stream
+        # worth trying again. What gives them back is proof that a re-resolution bought listening
+        # - the fresh media carrying the listener on past the point it was reloaded at, which
+        # _watch_stream_liveness is the one place able to see - or the listener asking for the
+        # track again himself (_replay_finished_track, toggle_playback), or a different track.
+        if not keep_pending_seek:
+            self._stream_refetch_attempts = 0
+            self._stream_renew_probe_ms = None
         # Whether anybody has heard this particular media advancing. A refresh of a stream that
         # gave out mid-listen is the same listening carried onto new media, so it carries over;
         # anything else - including the track the session restore preloads paused at start up -
@@ -5605,6 +5744,9 @@ class MainApp(BootstrapMixin,
         elif getattr(self, '_stream_refetch_attempts', 0) < STREAM_REFETCH_LIMIT:
             self._on_status_update(f"Stream stopped responding - reloading it: {title}", False, "#FF8C00")
         else:
+            if trace.enabled():
+                trace.note(f"giving up on this stream after {getattr(self, '_stream_refetch_attempts', 0)} "
+                           f"self-healing tries (limit {STREAM_REFETCH_LIMIT}): {title}")
             self._on_status_update(
                 f"Stream stopped responding and would not reload - pick the track to start it again: {title}",
                 False, "#E31E24")
@@ -5663,6 +5805,7 @@ class MainApp(BootstrapMixin,
             if getattr(self, '_stream_dead', False):
                 self._stream_dead = False
                 self._stream_refetch_attempts = 0
+            self._note_stream_renewed_ok(ms)
             return
         if getattr(self, '_stream_dead', False):
             return
@@ -5672,6 +5815,38 @@ class MainApp(BootstrapMixin,
             self._stream_resuming = False  # the verdict is made; what follows is judged as ordinary playback
             self._mark_stream_dead()
             self._recover_stream_if_possible()
+
+    def _note_stream_renewed_ok(self, ms):
+        """Hand a track its allowance of self-healing tries back, but only once a re-resolution
+        has actually bought the listener more of the track.
+
+        This is the half the counter is measured against. A re-resolution that resolved a URL and
+        then produced media that gave out again is not a healed stream, so the try it cost is not
+        repaid by it - and repaying it was what made the loop the listener heard: yt-dlp answered
+        every ask, each answer reset the count to zero, and "Re-fetching stream" went round as
+        long as the track stayed in the player. What repays it instead is distance: the fresh
+        media carrying the listener STREAM_RENEW_OK_MS of content further than the point the
+        reload was made at. Distance within this media rather than an absolute position, because
+        a fresh media the queued position could not be landed on starts at the top instead, and
+        half a minute of it is still half a minute of music.
+        """
+        probe = getattr(self, '_stream_renew_probe_ms', None)
+        if probe is None or getattr(self, '_stream_refetch_attempts', 0) <= 0:
+            return  # nothing was re-resolved, or what was has already been judged good
+        heard = int(ms or 0)
+        if probe < 0:
+            # The first position the fresh media has ever reported. The watchdog only calls this
+            # when a position actually moved, so the media that could not open - and so never
+            # reported one - leaves the probe where it is and spends the try it was given.
+            self._stream_renew_probe_ms = heard
+            return
+        if heard - probe < STREAM_RENEW_OK_MS:
+            return
+        self._stream_renew_probe_ms = None
+        self._stream_refetch_attempts = 0
+        if trace.enabled():
+            trace.note(f"stream reload carried on {STREAM_RENEW_OK_MS // 1000} s past the reload "
+                       "point: this track may heal itself again")
 
     def _recover_stream_if_possible(self):
         """Reload a dead stream by itself, and only while the listener never asked it to stop.
@@ -5758,11 +5933,17 @@ class MainApp(BootstrapMixin,
         self._pending_stream_seek_at = time.monotonic()
         self._stream_renew_started_at = time.monotonic()
         self._stream_refetch_attempts += 1
+        # Nothing has been heard from the media on its way yet, and until it reports a position
+        # this track has not proved the reload bought anything (see _note_stream_renewed_ok).
+        self._stream_renew_probe_ms = -1
         self._stream_refetching = True
         self._pending_fetch_id = vid_id
         self._is_loading_stream = True
         self._ended_trigger = True
         title = (getattr(self, 'current_playing_title', '') or vid_id)
+        if trace.enabled():
+            trace.note(f"re-fetching stream {vid_id}: try {self._stream_refetch_attempts} of "
+                       f"{STREAM_REFETCH_LIMIT} for this track")
         self._on_status_update(f"Re-fetching stream: {title}...", False, "#3B8ED0")
 
         def bg_renew():
@@ -5773,9 +5954,13 @@ class MainApp(BootstrapMixin,
                 # the player now. The in-flight flag has to come off here: it is what lets the
                 # watchdog reload the next dead stream, and this refresh is never finishing.
                 self._stream_refetching = False
+                if trace.enabled():
+                    trace.note(f"stream reload of {vid_id} superseded by another track")
                 return
             except Exception as e:
                 print(f"Stream refresh error: {e}")
+                if trace.enabled():
+                    trace.note(f"stream reload of {vid_id} got no URL: {type(e).__name__}: {e}")
                 self._stream_refetching = False
                 if getattr(self, '_pending_fetch_id', None) == vid_id:
                     self._is_loading_stream = False

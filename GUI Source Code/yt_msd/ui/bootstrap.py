@@ -122,6 +122,11 @@ class BootstrapMixin:
         self.use_custom_args = False
         self.custom_args = ""
         self.minimize_to_tray = False
+        # The startup tags a "relaunch with tags" hands to the next copy of this program, exactly
+        # as they were typed in Settings. Empty means no relaunch is set up, which is also what a
+        # copy started from a terminal with its own flags looks like: nothing here rewrites the
+        # command line a person typed - it is only what the button on the Settings window uses.
+        self.relaunch_tags = ""
         self.save_place = False
         self.last_session = {}
         self.last_search = ""
@@ -235,6 +240,11 @@ class BootstrapMixin:
         # starts. See _on_stream_fetch_failed.
         self._stream_skip_streak = 0
         self._stream_renew_started_at = None
+        # The position the media a self-healing reload brought in first reported, or -1 before it
+        # has reported one, or None when no reload is waiting to be judged. Half a minute of a
+        # track carried past that point is what repays a self-healing try; see
+        # _note_stream_renewed_ok and STREAM_RENEW_OK_MS.
+        self._stream_renew_probe_ms = None
         self._pending_stream_seek_frac = None
         self._pending_stream_seek_ms = None
         self._pending_stream_pause = False

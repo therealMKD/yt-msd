@@ -58,6 +58,12 @@ def default_export_config() -> dict:
         'local_current_path': '',
         'show_local_metadata': False,
         'minimize_to_tray': False,
+        # The startup tags a "Relaunch Now" carries. Empty like the app itself starts: a tag is a
+        # word about how this copy should open, and a starter pack that opened it differently from
+        # how it opens with nothing written in it would be a surprise sitting in the first line of
+        # the file. `relaunch_tags` is written here for the same reason the other keys are - a
+        # package that exports only sync chains still hands over a whole, current config.
+        'relaunch_tags': '',
         'recent_playlists': [],
         'splitter_sizes': [300, 800, 300],
         'use_custom_args': False,

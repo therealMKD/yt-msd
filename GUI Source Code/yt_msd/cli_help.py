@@ -29,6 +29,11 @@ SOURCE_COMMAND = 'python "GUI Source Code/yt-msd-gui.pyw"'
 # "Interactive MP3/M4A Renamer, Tagger & Loudness Normalizer"; this is the whole copy of the program.
 _TAGLINE = "downloader, player, phone sync, renamer and loudness normalizer"
 
+# The words on the flag list that are not switches: the folder the renamer works on, and the row
+# that says what starting the program with nothing at all means. They are excluded from the switch
+# names a typed startup tag is checked against - a folder is never given a second dash.
+_POSITIONAL_WORDS = ("folder", "(nothing)")
+
 
 def _flag_rows():
     """Every flag the program answers, in the order a person meets them on a command line.
@@ -84,6 +89,104 @@ def _flag_rows():
         ("--from-musicbee",
          "the MusicBee plugin's own flag. Not for typing."),
     ]
+
+
+def long_switch_names():
+    """Every long switch the program answers, without its dashes and without its value.
+
+    Read out of `_flag_rows()` rather than written out again beside it, because this list is the
+    list a typed tag is checked against: a word kept here that `--help` does not print is a word
+    the program is credited with answering when it does not, which is exactly the drift probe_shell
+    exists to catch. The two positional words of the usage line are left out - they are not
+    switches, and no path needs a dash adding to it.
+    """
+    names = []
+    for row, _description in _flag_rows():
+        for token in row.split(","):
+            name = token.strip().lstrip("-").partition("=")[0].strip().lower().replace("_", "-")
+            if name in _POSITIONAL_WORDS or not name or name in names:
+                continue
+            if name.replace("-", "").isalpha():
+                names.append(name)
+    return tuple(names)
+
+
+def folded_switch_names():
+    """Each canonical switch name, keyed by the spelling-independent fold of it.
+
+    `--silence-pad` and `--silence_pad` and `-Silence-Pad` are one switch to a hand that half
+    remembers it, and the fold that says so is the same one `is_renamer_only_arg` runs: dashes,
+    inner hyphens, underscores and case off. The value kept is the canonical spelling - the one
+    `--help` prints - so a folded name is answered with the word the program really has.
+    """
+    folded = {}
+    for name in long_switch_names():
+        folded.setdefault(name.replace("-", ""), name)
+    return folded
+
+
+def normalize_startup_tag(tag):
+    """One startup tag, spelled the way the program spells it.
+
+    The tags typed into the Settings box are written the way a hand writes them, and the shape a
+    hand reaches for is one dash - `-art`, `-renameronly` - because that is how a flag looks on a
+    shortcut. Most of the program answers that shape: `is_renamer_only_arg` and `is_help_arg` fold
+    dashes off their words on purpose. The rest does not: yt-dlp's argument parser on the other
+    side of the renamer branch answers `--art` and calls `-art` an unknown option, so a tag typed
+    from memory would have started a copy that printed an error and closed. This folds the shape a
+    hand writes onto the spelling `--help` prints, and leaves everything else exactly as typed:
+    short switches the program matches character for character (`-r`, `-v`, `-h`), a tag it does
+    not know (which is the next version's flag, not this one's mistake), and the value after an
+    `=` - which is a value, not a flag, and is never rewritten.
+    """
+    text = str(tag or "").strip()
+    if not text.startswith("-") or text.startswith("---"):
+        return text
+    name, equals, value = text.lstrip("-").partition("=")
+    folded = name.lower().replace("_", "").replace("-", "")
+    canonical = folded_switch_names().get(folded)
+    if canonical and len(folded) > 1:
+        return "--" + canonical + equals + value
+    return text
+
+
+def _startup_words(text):
+    r"""One line of startup tags, cut into words, with a double quote taken as grouping only.
+
+    Whitespace is what separates the words, exactly as on a command line, and a double quote
+    groups instead of separating - and is then dropped, because that is the one thing a Windows
+    person reaches for when the folder they are typing has a space in it: `"D:\My Music"`. An
+    unclosed quote simply runs to the end of the line, which is what a person meant by it.
+    Nothing else is interpreted, and a shell is deliberately not used: `shlex` eats the backslashes
+    of the one thing this box is likely to be given - a folder path - and turns `D:\\Music` into
+    `D:Music` on the way to a command line that quietly means something else.
+    """
+    words = []
+    word = []
+    inside = False
+    for char in str(text or ""):
+        if char == '"':
+            inside = not inside
+            continue
+        if char.isspace() and not inside:
+            if word:
+                words.append("".join(word))
+                word = []
+            continue
+        word.append(char)
+    if word:
+        words.append("".join(word))
+    return words
+
+
+def split_startup_tags(text):
+    """The tags one box holds, as the separate words a command line is built from.
+
+    Cut out by `_startup_words`, which is where the care is, and then each word folded to the
+    spelling the program itself uses by `normalize_startup_tag` above - which is what lets a
+    person write `-art` in the Settings box and have the next copy answer it as `--art`.
+    """
+    return [normalize_startup_tag(word) for word in _startup_words(text)]
 
 
 def cli_help_text():

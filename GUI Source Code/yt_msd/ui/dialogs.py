@@ -9,7 +9,7 @@ from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import LOUDNESS_RANGE, SILENCE_DURATION, SILENCE_KEEP, SILENCE_THRESHOLD, TARGET_LUFS, TRUE_PEAK, TUNING
 from yt_msd.constants import APP_VERSION, INSTALLER_ASSET, SOURCE_ASSET, UPDATE_MODE_INSTALLER, UPDATE_MODE_REPLACE, UPDATE_MODE_SWAP
 from yt_msd.export import ExportDialog
-from yt_msd.paths import is_packaged_build
+from yt_msd.paths import is_packaged_build, program_folder
 from yt_msd.sync.startup import is_run_on_startup_enabled, set_run_on_startup
 from yt_msd.ui.theme import THEME_COLORS, get_accent_color, get_system_accent_color, get_system_appearance_mode
 from yt_msd.util.text import _sanitize_filename, _split_artist_title
@@ -160,6 +160,66 @@ class SettingsDialog(QDialog):
         rescan_h.addWidget(self.rescan_combo)
         rescan_h.addStretch()
         left_layout.addLayout(rescan_h)
+
+        # ON THIS MACHINE
+        # Where this copy of yt-msd lives, and the words it starts another copy of itself with.
+        # Both are things a person needs once and cannot otherwise find: gui_config.json, a bundled
+        # yt-dlp, icon-256x256.ico and yt-msd-crash.log all sit in the folder named below (see
+        # yt_msd.paths.program_folder for why that is the file the program was started as rather
+        # than any folder inside the package), and the tags are the only way into the startup flags
+        # that have no checkbox of their own.
+        left_layout.addWidget(QLabel("ON THIS MACHINE", font=QFont("Segoe UI Semibold", 10)))
+        folder_h = QHBoxLayout()
+        started_in = program_folder()
+        self.program_folder_lbl = QLabel(started_in if started_in else "unknown")
+        self.program_folder_lbl.setFont(QFont("Segoe UI", 8))
+        self.program_folder_lbl.setWordWrap(True)
+        self.program_folder_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.program_folder_lbl.setToolTip(
+            "The folder yt-msd was started from - the one holding this program's own file.\n"
+            "The settings file (gui_config.json), the icon, a bundled yt-dlp.exe and\n"
+            "yt-msd-crash.log are all kept beside it.")
+        folder_h.addWidget(self.program_folder_lbl, 1)
+        self.open_folder_btn = QPushButton("Open Folder")
+        self.open_folder_btn.setObjectName("topIconBtn")
+        self.open_folder_btn.setToolTip("Show this folder in File Explorer")
+        self.open_folder_btn.clicked.connect(self._open_program_folder)
+        folder_h.addWidget(self.open_folder_btn)
+        left_layout.addLayout(folder_h)
+
+        # The startup tags, written the way they would be written in a shortcut or a terminal. They
+        # are kept as the person types them - see MainApp.relaunch_with_tags for why the words are
+        # only read at the moment they are used, and cli_help.normalize_startup_tag for why a single
+        # dash is understood rather than refused.
+        self.relaunch_tags_edit = QLineEdit(getattr(parent, 'relaunch_tags', '') or "")
+        self.relaunch_tags_edit.setPlaceholderText("startup tags, e.g. --art  or  --renameronly -console")
+        self.relaunch_tags_edit.setToolTip(
+            "Words this copy hands to the next copy when it relaunches itself with the button beside\n"
+            "this box, exactly as they would be written after yt-msd.exe in a shortcut.\n"
+            "They are saved as they are typed, and they do nothing at all until that button is used.\n"
+            "One dash or two: -art and --art are the same flag, and a -help here starts a copy that\n"
+            "prints every flag and closes - which is the list, in a window, rather than in a terminal.\n"
+            "A folder path with a space in it goes between two quotes, exactly as in a shortcut.")
+        self.relaunch_tags_edit.textChanged.connect(self._update_relaunch_tags)
+        relaunch_h = QHBoxLayout()
+        relaunch_h.addWidget(self.relaunch_tags_edit, 1)
+        self.relaunch_btn = QPushButton("Relaunch Now")
+        self.relaunch_btn.setObjectName("topIconBtn")
+        self.relaunch_btn.setToolTip("Close this copy of yt-msd and start another one with the tags in the box beside this button")
+        self.relaunch_btn.clicked.connect(self._relaunch_now)
+        relaunch_h.addWidget(self.relaunch_btn)
+        relaunch_h.addWidget(self._make_info_btn(
+            "These are the words yt-msd answers when it is started, and nothing else: they are\n"
+            "saved with the rest of the settings, but they change nothing about this running copy.\n"
+            "\n"
+            "Relaunch Now closes yt-msd and starts a second copy carrying them, which is how a\n"
+            "flag with no checkbox here gets used - --art renames and tags a folder and closes,\n"
+            "--console keeps a console open beside the window, --trace writes the running account\n"
+            "of every program this one starts.\n"
+            "\n"
+            "Write -help in the box to get the whole list: the next copy prints it and closes."))
+        left_layout.addLayout(relaunch_h)
+
         left_layout.addStretch()
         
         # Vertical Divider Frame
@@ -212,20 +272,25 @@ class SettingsDialog(QDialog):
         self.channel_prefix_cb.setChecked(getattr(parent, 'channel_prefix_rename', True))
         self.channel_prefix_cb.toggled.connect(self._toggle_channel_prefix)
         right_layout.addWidget(self.channel_prefix_cb)
-        right_layout.addWidget(QLabel("Names it for you when the title alone has no artist  |  "
-                                      "untagged, so the renamer and the volume pass still take it",
-                                      font=QFont("Segoe UI", 8)))
+
+        # Nothing is written under this box. The worked example it used to repeat one line below
+        # itself - 'Looks Can Kill' from 'IVE' becoming 'IVE - Looks Can Kill', and the promise that
+        # the renamer and the volume pass still take the file - is already in the box's own tooltip,
+        # which is where anybody who wants it is looking, and the row of small print underneath
+        # covered the same ground twice for a setting that is either wanted or not.
 
         # Album art, in the same block of naming decisions: what the file is called, what is written in
-        # it, and now the picture of it. Asked of Apple, Deezer and MusicBrainz by artist and title - the
-        # two names the renamer has just settled - and never of a file that already carries a picture,
-        # which is the half a person most needs told before they tick anything.
+        # it, and now the picture of it. Asked of Apple and Deezer by artist and title - the two names the
+        # renamer has just settled - and never of a file that already carries a picture, which is the half
+        # a person most needs told before they tick anything.
         self.album_art_cb = QCheckBox("Fetch album art for files that have none")
         self.album_art_cb.setToolTip(
             "A cover is looked up by the artist and title in the file, in that order from\n"
-            "Apple, Deezer and MusicBrainz - the same three the phone app asks.\n"
+            "Apple, then Deezer.\n"
             "It is only ever taken when the answer is about that recording, so a wrong\n"
             "cover is never written into a file to be found there later.\n"
+            "A track neither store has a picture of is skipped, and remembered as skipped,\n"
+            "so the next run does not ask about it either.\n"
             "A file that already carries a picture is never opened, and never rewritten.\n"
             "Covers are kept under ~/.yt-msd/artwork, so the next run costs nothing.")
         self.album_art_cb.setChecked(getattr(parent, 'fetch_album_art', True))
@@ -473,6 +538,38 @@ class SettingsDialog(QDialog):
     def _toggle_session(self, state):
         self.main_app.save_place = state
         self.main_app.save_config()
+
+    # --- On this machine: where it lives, and the tags a relaunch carries ---
+    def _open_program_folder(self):
+        """Show the folder named by the label beside this button.
+
+        The asking is MainApp's, for the same reason the two folder buttons on the main window ask
+        the window: the answer is where the program was started from, and the compiled copy keeps
+        that answer in one place rather than in whatever folder a dialog module happens to sit in.
+        """
+        self.main_app.open_program_folder()
+
+    def _update_relaunch_tags(self, text):
+        """The tags a relaunch carries, saved exactly as they were typed.
+
+        Nothing here decides what a tag means. `MainApp.relaunch_with_tags` reads the words at the
+        moment they are used - by the copy that is about to be started, which is the copy that knows
+        what it answers - and a check made at the keyboard would have meant a flag from a newer
+        yt-msd being dropped by this one for not recognising it. A box that argues with a person's
+        typing is a box they stop typing in.
+        """
+        self.main_app.relaunch_tags = text
+        self.main_app.save_config()
+
+    def _relaunch_now(self):
+        """Close yt-msd and start another copy carrying the tags in the box beside this button.
+
+        The dialog is not closed here: `MainApp.relaunch_with_tags` closes the main window, this
+        dialog is a child of it, and that close is what saves the settings - the tags included - and
+        stops the watchers, hosts and players on the way out. The box's own text is handed over
+        rather than the saved setting, so the tags as this person left them are the tags carried.
+        """
+        self.main_app.relaunch_with_tags(self.relaunch_tags_edit.text())
 
     # --- MP3 Renamer settings ---
     def _set_norm_mode(self, mode):

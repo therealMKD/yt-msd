@@ -248,20 +248,21 @@ check("AR-18 a cover that cannot be put back is named, and the file is still cou
 # THE OTHER HALF: where a cover comes from, what is remembered, and what the pass does
 # ==========================================================================================
 # None of what follows reaches the web. Every service is stood behind a table of answers - the same
-# shape `CoverAnswer` is kept in on the phone, for the reason written at the top of MusicBrainz.kt: a
-# check that has to reach the network to know what a json shape means is a check that fails the day a
-# service is having a problem, on a machine that has no business asking a music database anything.
+# shape `CoverAnswer` is kept in on the phone, for the reason the phone wrote down the first time it
+# asked a music service anything: a check that has to reach the network to know what a json shape means
+# is a check that fails the day a service is having a problem, on a machine that has no business asking
+# a music database anything.
 # What stays real here is the gate, the chain, the cache, the image policy and the pass itself.
 
 import json                                                     # noqa: E402  (answers kept in a table)
 
 from yt_msd.constants import ART_SOURCES                        # noqa: E402
 from yt_msd.audio import artwork as artwork_mod                  # noqa: E402
-from yt_msd.audio.artwork import (ArtworkCache, ArtworkHit, ArtworkQuery, CoverAnswer,   # noqa: E402
-                                  OUTCOME_FOUND, OUTCOME_NONE, OUTCOME_RATE_LIMITED, AppleSource,
-                                  DeezerSource, MusicBrainzSource, art_summary_line, cover_key,
-                                  default_chain, front_thumb_of, is_cache_entry, prepare_image,
-                                  run_art_pass, same_recording)
+from yt_msd.audio.artwork import (ART_COUNT_KEYS, ArtworkCache, ArtworkHit, ArtworkQuery,   # noqa: E402
+                                  CoverAnswer, OUTCOME_ERROR, OUTCOME_FOUND, OUTCOME_NONE,
+                                  OUTCOME_RATE_LIMITED, AppleSource, DeezerSource,
+                                  art_summary_line, cover_key, default_chain, is_cache_entry,
+                                  prepare_image, run_art_pass, same_recording)
 
 FOUND = JPEG_ONE        # a real 64x64 JPEG, under ART_MAX_PIXELS, so it is written exactly as served
 
@@ -274,24 +275,33 @@ def tagged(name, suffix, artist, title):
 
 
 class FakeChain:
-    """The shape `run_art_pass` asks of: `cover_for(query)` giving bytes or nothing, with `outcome`
-    and `report` beside it. The pass cannot tell this from Apple, Deezer and MusicBrainz, which is the
-    point of keeping the seam where the phone keeps it."""
+    """The shape `run_art_pass` asks of: `cover_for(query)` giving bytes or nothing, with `outcome`,
+    `limited` and `report` beside it. The pass cannot tell this from the two storefronts behind
+    `default_chain`, which is the point of keeping the seam where the phone keeps it.
 
-    def __init__(self, answers=None, throws=()):
+    `limited` is stood in two ways, because the pass accepts both: a title in `limited` is a real chain
+    saying "the answer I gave you is only Deezer's, because Apple would not talk", and a title in
+    `answers` marked `OUTCOME_RATE_LIMITED` is a chain that answers that with its outcome instead."""
+
+    def __init__(self, answers=None, throws=(), limited=()):
         self.answers = dict(answers or {})
         self.throws = set(throws)
+        self.limited_titles = set(limited)
         self.calls = []
         self.outcome = OUTCOME_NONE
+        self.limited = False
         self.report = ""
 
     def cover_for(self, query):
         self.calls.append((query.artist, query.title))
+        self.limited = False
         if query.title in self.throws:
             raise RuntimeError("the web is not answering")
         how = self.answers.get(query.title, OUTCOME_NONE)
+        if query.title in self.limited_titles:
+            how, self.limited = OUTCOME_NONE, True
         self.outcome = how
-        self.report = "apple=%s" % how
+        self.report = "apple=%s deezer=%s" % (how, how)
         return FOUND if how == OUTCOME_FOUND else None
 
 
@@ -375,28 +385,37 @@ check("AR-27 a second run over a folder nobody changed asks nothing at all",
       repr(second_counts))
 
 # ---------------------------------------------------------------- what a bad afternoon must not do
-# The rule the whole cache exists for: a service that would not talk is not an answer about a
-# recording. A folder of 450 files where Apple was having a bad afternoon must not end with 450 index
-# entries saying, permanently, that those recordings have no cover - that is the one mistake here that
-# a person cannot undo without deleting the cache by hand.
+# Two rules, and the whole cache exists for the second one. A storefront at its limit is a reason to stop
+# asking *that storefront*, and not a reason to stop asking about the recordings behind it: a folder of
+# 450 files where Apple was having a bad afternoon used to end with one file skipped and 449 never looked
+# at. And a service that would not talk is not an answer about a recording, so nothing is written down
+# about the recording whose lookup was shortened by a limit - because 450 index entries saying,
+# permanently, that those recordings have no cover is the one mistake here that a person cannot undo
+# without deleting the cache by hand.
 rate_folder = FIX / "ratelimited"
 rate_folder.mkdir(parents=True, exist_ok=True)
 for take in range(4):
     tagged("ratelimited/take%d.mp3" % take, ".mp3", "Artist %d" % take, "Take %d" % take)
 rate_cache = ArtworkCache(folder=FIX / "cache-rate")
 rate_chain = FakeChain({"Take 0": OUTCOME_RATE_LIMITED})
-rate_counts = run_art_pass(rate_folder, chain=rate_chain, cache=rate_cache, say=lambda line: None)
-check("AR-28 a service at its limit stops the folder rather than waiting out every file after it",
-      rate_chain.calls == [("Artist 0", "Take 0")] and rate_counts["not_asked"] == 4
-      and rate_counts["rate_limited"] == 1,
+rate_lines = []
+rate_counts = run_art_pass(rate_folder, chain=rate_chain, cache=rate_cache, say=rate_lines.append)
+check("AR-28 a service at its limit skips that one file, and the folder is walked to the end of it",
+      [title for _, title in rate_chain.calls] == ["Take 0", "Take 1", "Take 2", "Take 3"]
+      and rate_counts["rate_limited"] == 1 and rate_counts["not_found"] == 3
+      and rate_counts["added"] == 0,
       "calls=%r counts=%r" % (rate_chain.calls, rate_counts))
-check("AR-29 and nothing at all is written down about the recordings that were never answered",
-      rate_cache._load() == {} and not (FIX / "cache-rate" / "index.json").exists(),
-      "index=%r" % (rate_cache._load(),))
-after_rate = FakeChain(dict((("Take %d" % i), OUTCOME_FOUND) for i in range(4)))
+check("AR-28b and the line it says about that is said once, and not once per file left in the folder",
+      sum(1 for line in rate_lines if "at its limit" in line) == 1, repr(rate_lines))
+check("AR-29 nothing is written down about the recording a limit shortened, and everything is about the "
+      "three that were really answered",
+      rate_cache.state(cover_key("Artist 0", "Take 0")) is None
+      and rate_cache.state(cover_key("Artist 1", "Take 1")) == OUTCOME_NONE,
+      "index=%r" % (sorted(rate_cache._load()),))
+after_rate = FakeChain({"Take 0": OUTCOME_FOUND})
 after_counts = run_art_pass(rate_folder, chain=after_rate, cache=rate_cache, say=lambda line: None)
-check("AR-30 so the next run asks again, and every file in that folder gets its cover",
-      after_counts["added"] == 4 and len(after_rate.calls) == 4,
+check("AR-30 so the next run asks about the skipped recording once and once only, and gives it its cover",
+      after_counts["added"] == 1 and after_rate.calls == [("Artist 0", "Take 0")],
       "added=%s calls=%r" % (after_counts["added"], after_rate.calls))
 
 none_folder = FIX / "knownnone"
@@ -523,7 +542,7 @@ check("AR-41 every service arrives named, and the asks of one service are paced"
 
 full_apple = FakeWeb([("/search", CoverAnswer(429))])
 rate_apple = AppleSource(fetch=full_apple.fetch, sleep=full_apple.sleep, clock=full_apple.clock)
-check("AR-42 a 429 comes back as rate_limited and not as 'no cover', which is what stops a folder",
+check("AR-42 a 429 comes back as rate_limited and not as 'no cover', and is asked once and not twice",
       rate_apple.cover_for(ArtworkQuery("Adele", "Rolling in the Deep")) is None
       and rate_apple.outcome == OUTCOME_RATE_LIMITED and len(full_apple.urls) == 1,
       "outcome=%s urls=%r" % (rate_apple.outcome, full_apple.urls))
@@ -538,26 +557,116 @@ check("AR-43 Deezer's three picture sizes are taken in the phone's order: big, t
       and deezer_hits[0].artist == "Adele",
       repr(deezer_hits)[:120])
 
-archive = FakeWeb([("/ws/2/recording/?fmt", CoverAnswer(200, json.dumps(
-                       {"recordings": [{"id": "rec-1"}]}).encode("utf-8"))),
-                   ("/ws/2/recording/rec-1?", CoverAnswer(200, json.dumps(
-                       {"releases": [{"id": "rel-1"}]}).encode("utf-8"))),
-                   ("/front-250", CoverAnswer(307, None, "http://archive.org/covers/rel-front.jpg")),
-                   ("archive.org/covers/rel-front.jpg", CoverAnswer(200, JPEG_ONE))])
-mb_source = MusicBrainzSource(fetch=archive.fetch, sleep=archive.sleep, clock=archive.clock)
-mb_cover = mb_source.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
-check("AR-44 the Archive's redirect is walked by hand, across the https-to-http hop a connection refuses",
-      mb_cover == JPEG_ONE and mb_source.outcome == OUTCOME_FOUND
-      and any(url.startswith("http://archive.org") for url in archive.urls),
-      repr(archive.urls))
-check("AR-45 and a release's own listing is read for the front picture, the front flag first",
-      front_thumb_of(json.dumps({"images": [
-          {"image": "https://c/back.jpg"},
-          {"front": True, "thumbnails": {"250": "https://c/front.jpg"}}]})) == "https://c/front.jpg",
-      repr(front_thumb_of(json.dumps({"images": []}))))
-check("AR-46 the desktop asks the phone's three services, in the phone's order",
-      [source.name for source in default_chain().sources] == list(ART_SOURCES),
+# ---------------------------------------------------------------- the chain, which is two storefronts deep
+# Apple first, Deezer second, and nothing behind them. What this holds is the shape of the ask rather
+# than the answers themselves: which door is knocked on in which order, what happens when the first one
+# has nothing, what happens when neither has anything, and what happens when the first one will not
+# answer the door at all.
+APPLE_MISS = {"results": []}
+DEEZER_ONE = {"data": [{"title": "Rolling in the Deep", "artist": {"name": "Adele"},
+                        "album": {"cover_big": "https://e/big.jpg"}}]}
+DEEZER_THREE = {"data": [{"title": title, "artist": {"name": "Adele"},
+                          "album": {"cover_big": "https://e/big.jpg"}}
+                         for title in ("Song One", "Song Two", "Song Three")]}
+DEEZER_COVERS = ("e/big.jpg", CoverAnswer(200, JPEG_ONE))
+
+apple_said_no = FakeWeb([("itunes.apple.com/search",
+                          CoverAnswer(200, json.dumps(APPLE_MISS).encode("utf-8"))),
+                         ("api.deezer.com/search",
+                          CoverAnswer(200, json.dumps(DEEZER_ONE).encode("utf-8"))),
+                         DEEZER_COVERS])
+two_deep = default_chain(fetch=apple_said_no.fetch, sleep=apple_said_no.sleep,
+                         clock=apple_said_no.clock)
+deezer_cover = two_deep.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-44 what Apple has nothing for is asked of Deezer, Apple first, and Deezer's cover is the one used",
+      deezer_cover == JPEG_ONE and two_deep.outcome == OUTCOME_FOUND
+      and two_deep.report.startswith("apple=none deezer=found")
+      and "itunes.apple.com/search" in apple_said_no.urls[0]
+      and any("api.deezer.com/search" in url for url in apple_said_no.urls)
+      and any(url.endswith("/big.jpg") for url in apple_said_no.urls),
+      "report=%r urls=%r" % (two_deep.report, apple_said_no.urls))
+
+neither_has_it = FakeWeb([("itunes.apple.com/search",
+                           CoverAnswer(200, json.dumps(APPLE_MISS).encode("utf-8"))),
+                          ("api.deezer.com/search",
+                           CoverAnswer(200, json.dumps({"data": []}).encode("utf-8")))])
+asked_twice = default_chain(fetch=neither_has_it.fetch, sleep=neither_has_it.sleep,
+                            clock=neither_has_it.clock)
+check("AR-45 a track neither storefront has a picture of is answered 'none', after two asks and nothing more",
+      asked_twice.cover_for(ArtworkQuery("Adele", "Rolling in the Deep")) is None
+      and asked_twice.outcome == OUTCOME_NONE and asked_twice.limited is False
+      and len(neither_has_it.urls) == 2
+      and all("itunes.apple.com" in url or "api.deezer.com" in url
+              for url in neither_has_it.urls),
+      "outcome=%s urls=%r" % (asked_twice.outcome, neither_has_it.urls))
+
+check("AR-46 the desktop asks the phone's two storefronts, in the phone's order, and no third service",
+      [source.name for source in default_chain().sources] == list(ART_SOURCES) == ["apple", "deezer"],
       repr([source.name for source in default_chain().sources]))
+
+apple_at_its_limit = FakeWeb([("itunes.apple.com/search", CoverAnswer(429)),
+                              ("api.deezer.com/search",
+                               CoverAnswer(200, json.dumps(DEEZER_THREE).encode("utf-8"))),
+                              DEEZER_COVERS])
+on_call = default_chain(fetch=apple_at_its_limit.fetch, sleep=apple_at_its_limit.sleep,
+                        clock=apple_at_its_limit.clock)
+covers, reports = [], []
+for song in ("Song One", "Song Two", "Song Three"):
+    covers.append(on_call.cover_for(ArtworkQuery("Adele", song)))
+    reports.append(on_call.report)
+apple_asks = [url for url in apple_at_its_limit.urls if "itunes.apple.com" in url]
+deezer_asks = [url for url in apple_at_its_limit.urls if "api.deezer.com/search" in url]
+check("AR-47 a storefront at its limit is asked once and never again, and the tracks behind it get covers",
+      covers == [JPEG_ONE, JPEG_ONE, JPEG_ONE] and len(apple_asks) == 1
+      and len(deezer_asks) == 3 and on_call.retired == ["apple"],
+      "apple=%d deezer=%d retired=%r sizes=%r"
+      % (len(apple_asks), len(deezer_asks), on_call.retired, [len(c or b"") for c in covers]))
+check("AR-48 and every ask after it names the storefront it stopped asking, and says it was half answered",
+      reports[0].startswith("apple=rate_limited")
+      and all(report.startswith("apple=retired") for report in reports[1:])
+      and on_call.limited is True,
+      repr(reports))
+
+no_signal = FakeWeb([("itunes.apple.com/search", None), ("api.deezer.com/search", None)])
+never_answered = default_chain(fetch=no_signal.fetch, sleep=no_signal.sleep, clock=no_signal.clock)
+check("AR-49 a lookup nothing answered at all is 'no answer from the web', never 'this has no cover'",
+      never_answered.cover_for(ArtworkQuery("Adele", "Rolling in the Deep")) is None
+      and never_answered.outcome == OUTCOME_ERROR
+      and all(source.unanswered for source in never_answered.sources),
+      "outcome=%s unanswered=%r" % (never_answered.outcome,
+                                    [source.unanswered for source in never_answered.sources]))
+
+short_folder = FIX / "shortened"
+short_folder.mkdir(parents=True, exist_ok=True)
+tagged("shortened/one.mp3", ".mp3", "Adele", "Rolling in the Deep")
+tagged("shortened/two.mp3", ".mp3", "Someone Else", "Another Thing")
+short_cache = ArtworkCache(folder=FIX / "cache-short")
+short_chain = FakeChain(limited=("Rolling in the Deep",))
+short_counts = run_art_pass(short_folder, chain=short_chain, cache=short_cache, say=lambda line: None)
+check("AR-50 through the pass, a half answer skips the file, is not remembered, and the folder goes on",
+      short_counts["rate_limited"] == 1 and short_counts["not_found"] == 1
+      and short_chain.calls == [("Adele", "Rolling in the Deep"), ("Someone Else", "Another Thing")]
+      and short_cache.state(cover_key("Adele", "Rolling in the Deep")) is None
+      and short_cache.state(cover_key("Someone Else", "Another Thing")) == OUTCOME_NONE,
+      "counts=%r calls=%r" % (short_counts, short_chain.calls))
+check("AR-51 and the session's line names what was skipped, and why, without counting one file twice",
+      art_summary_line(rate_counts) == "Album art: 3 not found, "
+                                       "1 skipped while a music service was at its limit",
+      art_summary_line(rate_counts))
+
+from yt_msd import constants as constants_mod                     # noqa: E402  (the shipped numbers)
+artwork_source = open(os.path.join(SRC_DIR, "yt_msd", "audio", "artwork.py"), encoding="utf-8").read()
+left_behind = [name for name in dir(artwork_mod)
+               if "MUSICBRAINZ" in name.upper() or "COVER_ART" in name.upper()]
+left_behind += [name for name in dir(constants_mod)
+                if "MUSICBRAINZ" in name.upper()
+                or name in ("ART_MAX_REDIRECTS", "ART_RECORDING_TRIES", "ART_RELEASE_TRIES")]
+check("AR-52 MusicBrainz and its archive leave no name, no number and no address in the shipped art path",
+      left_behind == [] and not hasattr(artwork_mod, "MusicBrainzSource")
+      and not hasattr(artwork_mod, "front_thumb_of")
+      and "musicbrainz.org" not in artwork_source.lower()
+      and "coverartarchive.org" not in artwork_source.lower(),
+      repr(left_behind))
 
 print()
 print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))

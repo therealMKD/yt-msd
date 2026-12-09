@@ -159,6 +159,8 @@ class AppStandIn(QWidget):
         self.custom_script_path = ""
         self.ytdlp_version = "2025.10.1"
         self.disable_ytdlp_updates = False
+        self.relaunch_tags = ""
+        self.relaunch_tags_asked = None
         self.recent_playlists = []
         self.local_current_path = ""
         self.sync_config_manager = None
@@ -208,6 +210,15 @@ class AppStandIn(QWidget):
 
     def reset_to_defaults(self):
         self._note("reset_to_defaults")
+
+    def open_program_folder(self):
+        self._note("open_program_folder")
+
+    def relaunch_with_tags(self, tags=None):
+        # The words are recorded rather than started: the settings dialog hands the box's own text
+        # over and the window is the half that turns them into a second copy of itself.
+        self.relaunch_tags_asked = tags
+        self._note("relaunch_with_tags")
 
     def _auto_sync_removable_chain(self, rc):
         self._note("_auto_sync_removable_chain")
@@ -398,6 +409,61 @@ mod.TUNING.silence_pad_dur, mod.TUNING.silence_trim, mod.TUNING.custom_norm_cmd 
 check("WN-A25 this section left the tuning seam as it found it",
       (mod.TUNING.silence_pad_dur, mod.TUNING.silence_trim, mod.TUNING.custom_norm_cmd) == _TUNE_BEFORE,
       (mod.TUNING.silence_pad_dur, mod.TUNING.silence_trim, mod.TUNING.custom_norm_cmd))
+
+# ON THIS MACHINE: the folder this copy was started from, the words the next copy is started
+# with, and the two buttons that act on them. Both are things a person could otherwise neither
+# find nor use - the settings file and the crash log live in that folder, and a flag with no
+# checkbox of its own has no other way in - and neither is allowed to be corrected, folded or
+# filtered between the keyboard and the settings file. `program_folder` is replaced for the
+# length of these checks only: a suite must never open a real folder in File Explorer.
+_MACHINE_FOLDER = "R:\\yt-msd fixture, started from"
+_MACHINE_TAGS = "  -art  --console  D:\\Music\\h  "
+_real_program_folder = seam.original("program_folder")
+seam.patch("program_folder", lambda: _MACHINE_FOLDER)
+_machine_app = AppStandIn(relaunch_tags=_MACHINE_TAGS)
+_machine_w = mod.SettingsDialog(_machine_app)
+check("WN-A26 the settings window names the folder this copy was started from, asked of the one function that answers it, and offers to open that folder",
+      _machine_w.program_folder_lbl.text() == _MACHINE_FOLDER
+      and _machine_w.open_folder_btn.text() == "Open Folder"
+      and "gui_config.json" in _machine_w.program_folder_lbl.toolTip()
+      and "yt-msd-crash.log" in _machine_w.program_folder_lbl.toolTip(),
+      (_machine_w.program_folder_lbl.text(), _machine_w.open_folder_btn.text(),
+       _machine_w.program_folder_lbl.toolTip()))
+_machine_w._open_program_folder()
+check("WN-A27 and opening it is the window's job and not the dialog's, because the window is the copy that knows how it was started",
+      _machine_app.called("open_program_folder") == 1, _machine_app.calls)
+check("WN-A28 the tags box opens with what was saved, spaces and all: it is a box to write them in, not a box that corrects them",
+      _machine_w.relaunch_tags_edit.text() == _MACHINE_TAGS,
+      repr(_machine_w.relaunch_tags_edit.text()))
+_machine_app.calls.clear()
+_machine_w._update_relaunch_tags("-Silence-Pad --no-such-flag-yet")
+check("WN-A29 typing saves them as typed - a word this version does not know is saved as honestly as one it does - and asks the window to remember them",
+      _machine_app.relaunch_tags == "-Silence-Pad --no-such-flag-yet"
+      and _machine_app.called("save_config") == 1,
+      (repr(_machine_app.relaunch_tags), _machine_app.calls))
+_machine_w.relaunch_tags_edit.setText("--art -h")
+_machine_w._relaunch_now()
+check("WN-A29b and Relaunch Now hands over the box's own words at the moment it is pressed, rather than the words as they were when the window opened, because a person who has just typed is a person who means the typing",
+      _machine_app.relaunch_tags_asked == "--art -h"
+      and _machine_app.called("relaunch_with_tags") == 1,
+      (repr(_machine_app.relaunch_tags_asked), _machine_app.calls))
+_machine_labels = [_lbl.text() for _lbl in _machine_w.findChildren(QLabel)]
+check("WN-A30 the channel-prefix box keeps its worked example where it is looked for - on the box itself - rather than repeated underneath it in the small print nobody reads",
+      "Looks Can Kill" in _machine_w.channel_prefix_cb.toolTip()
+      and not [_text for _text in _machine_labels if "Looks Can Kill" in _text],
+      [_text for _text in _machine_labels if "artist" in _text.lower()])
+seam.restore("program_folder")
+check("WN-A31 the folder this dialog was built against is handed back to every module holding it, so no later check reads a fixture path as the folder the program was started from",
+      all(getattr(_m, "program_folder") is _real_program_folder
+          for _m in seam.owners("program_folder")),
+      seam.owned_by("program_folder"))
+_w_text = open(SRC, encoding="utf-8").read()
+check("WN-A32 the tags round-trip through the settings file untouched: they are saved as the string they were given and read back as the string they were given, with no word folded, split or checked at either end",
+      "'relaunch_tags': getattr(self, 'relaunch_tags', '')," in _w_text
+      and "if 'relaunch_tags' in cfg:" in _w_text
+      and _w_text.count("split_startup_tags(") == 1
+      and _w_text.index("'relaunch_tags': getattr(self") < _w_text.index("def relaunch_with_tags"),
+      _w_text.count("split_startup_tags("))
 
 
 

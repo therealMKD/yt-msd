@@ -873,6 +873,59 @@ check("SH-D24 the window hands the album-art setting to the renamer copy on the 
       and "fetch_album_art" in _art_forwards[0]
       and '"on"' in _art_forwards[0] and '"off"' in _art_forwards[0], _art_forwards)
 
+# The startup tags a person writes into the Settings box are turned into words, and into the
+# program's own spelling of each one, only at the moment a relaunch is asked for. Two halves of
+# that are worth checking here, because they are the two halves the settings box cannot check by
+# itself: the folding, because a copy started with a word this program does not answer prints an
+# error and closes before the window ever appears; and the splitting, because the one thing a
+# Windows person is likeliest to paste into a box like that is a folder path, and a shell-aware
+# split would take its backslashes away before the next copy ever saw them.
+from yt_msd.cli_help import normalize_startup_tag, split_startup_tags   # noqa: E402
+
+_d_words = ("--help", "-help", "-h", "--console", "--trace", "-v", "--trace=all", "--renamer",
+            "-r", "-renameronly", "--renameronly", "--norm=on", "--auto", "--silence-pad=3",
+            "--silence-trim=off", "--norm-threads=4", "--custom-norm-cmd=loudnorm=I=-16",
+            "--art", "--fetch-art=off", "--from-musicbee")
+check("SH-D25 every spelling the flag list prints comes back as a spelling that list also prints, because a person can only be expected to write what they were shown",
+      {normalize_startup_tag(w) for w in _d_words} <= set(_d_words)
+      and len({normalize_startup_tag(w) for w in _d_words}) == len(_d_words) - 2,
+      {w: normalize_startup_tag(w) for w in _d_words if normalize_startup_tag(w) != w})
+check("SH-D26 the four things a flag can only be misremembered as are each read as what they meant",
+      normalize_startup_tag("-art") == "--art"
+      and normalize_startup_tag("--silence_pad") == "--silence-pad"
+      and normalize_startup_tag("-Silence-Pad") == "--silence-pad"
+      and normalize_startup_tag("--RenamerOnly") == "--renameronly",
+      [normalize_startup_tag(w) for w in ("-art", "--silence_pad", "-Silence-Pad", "--RenamerOnly")])
+check("SH-D27 a word the program does not know, a word it only ever spells with one dash, and a word that is not a flag at all are each handed back exactly as they came",
+      normalize_startup_tag("-v") == "-v" and normalize_startup_tag("-r") == "-r"
+      and normalize_startup_tag("-h") == "-h"
+      and normalize_startup_tag("--no-such-flag-yet") == "--no-such-flag-yet"
+      and normalize_startup_tag("-D:\\Music") == "-D:\\Music"
+      and normalize_startup_tag("C:\\Music\\help me maybe") == "C:\\Music\\help me maybe"
+      and normalize_startup_tag("") == "" and normalize_startup_tag("   ") == "",
+      [normalize_startup_tag(w) for w in ("-v", "--no-such-flag-yet", "-D:\\Music",
+                                          "C:\\Music\\help me maybe", "   ")])
+check("SH-D28 what follows an equals sign is carried through the folding untouched, whatever it looks like inside",
+      normalize_startup_tag("--custom_norm_cmd=loudnorm=I=-16:TP=-1.5")
+      == "--custom-norm-cmd=loudnorm=I=-16:TP=-1.5"
+      and normalize_startup_tag("--TRACE=all") == "--trace=all"
+      and normalize_startup_tag("-norm=ASK") == "--norm=ASK",
+      [normalize_startup_tag(w) for w in ("--custom_norm_cmd=loudnorm=I=-16:TP=-1.5",
+                                          "--TRACE=all", "-norm=ASK")])
+check("SH-D29 the box's one line becomes words, each of them folded, split on any whitespace, and an empty box starts no second copy at all",
+      split_startup_tags("  -art   --SILENCE_PAD=2.5 ") == ["--art", "--silence-pad=2.5"]
+      and split_startup_tags("") == [] and split_startup_tags(" \t\n ") == [],
+      split_startup_tags("  -art   --SILENCE_PAD=2.5 "))
+check("SH-D29b and a folder path typed into that same box keeps every backslash it was given, because nothing here goes through a shell",
+      split_startup_tags("--art D:\\Music\\h") == ["--art", "D:\\Music\\h"]
+      and split_startup_tags("-D:\\Music") == ["-D:\\Music"],
+      split_startup_tags("--art D:\\Music\\h"))
+check("SH-D29c a space inside a path is a word break until the path is put between two quotes, which is what a person does with a path like that in a shortcut - and a quote left off at the end does not lose what was typed",
+      split_startup_tags("C:\\Users\\mason\\My Music") == ["C:\\Users\\mason\\My", "Music"]
+      and split_startup_tags('--renameronly "D:\\My Music"') == ["--renameronly", "D:\\My Music"]
+      and split_startup_tags('--renameronly "D:\\My Music') == ["--renameronly", "D:\\My Music"],
+      split_startup_tags('--renameronly "D:\\My Music'))
+
 # ===========================================================================
 # SH-E: the seams these checks reach, and everything handed back
 # ===========================================================================

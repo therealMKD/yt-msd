@@ -27,6 +27,10 @@
 # told apart by _stream_listened.
 # STREAM_END_SLACK_MS is how far short of its own reported length a media may "end" before
 # that ending is read as a stream that gave up rather than a track that finished.
+# STREAM_RENEW_OK_MS is what a re-resolved stream has to be worth before the allowance of
+# self-healing tries is handed back to it: a reload that only produced media which died again
+# has bought nothing, and counting it as a fresh allowance is what let one unplayable track
+# re-fetch itself forever - yt-dlp answered every ask, so the limit was never reached.
 STREAM_STALL_SECONDS = 8
 
 STREAM_RESUME_GRACE = 20          # seconds a track the listener had stopped gets, once playing again, before a still position counts as a stall
@@ -36,6 +40,8 @@ STREAM_URL_MAX_AGE = 30 * 60      # seconds the URL on the player may be before 
 STREAM_REFETCH_LIMIT = 3          # self-healing re-resolutions per track before the player says so and waits
 
 STREAM_RENEW_COOLDOWN = 10        # seconds between two re-resolutions of the same track
+
+STREAM_RENEW_OK_MS = 30000        # milliseconds of a track a re-resolved stream must carry past the reload point before its allowance of self-healing tries is handed back
 
 STREAM_END_SLACK_MS = 15000       # a stream that ended this far short of its length did not finish
 

@@ -20,9 +20,16 @@ chose, and this module's whole duty is that a yt-msd pass neither destroys it, n
 decides to like a different one. `write_art` still writes the bytes it is handed, byte for byte.
 
 The other half - `cover_for`, the services, the cache and `run_art_pass` - is the desktop copying the
-phone. The phone app has asked these same services since 4.0.15 (`Artwork.kt`, `CoverCache.kt`,
-`MusicBrainz.kt`): Apple, then Deezer, then MusicBrainz, keyed by artist and title, and every answer
-put through `ArtworkGate` first. The gate is not decoration. A storefront answers the words it was
+phone. The phone app has asked these services since 4.0.15 (`Artwork.kt`, `CoverCache.kt`): Apple, then
+Deezer, keyed by artist and title, and every answer put through `ArtworkGate` first. The desktop asks
+those two and nothing else. MusicBrainz and its Cover Art Archive stood behind them in this chain for one
+release and came out of it on measurement: four asks a second apart was the whole cost of a folder, one
+503 among those asks was enough to take every recording after it out of the run, and the pictures that
+did come back were the ones a person overrode by hand most often - a release search answers with the
+releases no storefront ever sold, which is also the releases nobody is listening to. Two storefronts, two
+asks apiece at most, and a recording neither of them has a picture of is a recording this pass skips.
+
+The gate is not decoration. A storefront answers the words it was
 given rather than the recording meant: `Celine Dion - Goodbye My Love` comes back as "The Power of
 Love", `L'Arc~en~Ciel - Honey` comes back with four cover bands. A player that painted its first hit
 hangs a wrong cover on one track and a person can see it. A renamer that wrote its first hit's cover
@@ -54,11 +61,9 @@ from mutagen.mp4 import MP4, MP4Cover
 from yt_msd.audio.tags import read_metadata_tags
 from yt_msd.constants import (ART_CACHE_FOLDER, ART_CACHE_INDEX, ART_CACHE_KEY_HEX_DIGITS,
                               ART_CACHE_SUFFIX, ART_CONNECT_SECONDS, ART_HOME_FOLDER,
-                              ART_JPEG_QUALITY, ART_MAX_BODY_BYTES, ART_MAX_PIXELS,
-                              ART_MAX_REDIRECTS, ART_MUSICBRAINZ_PACING_SECONDS, ART_NAME_LIMIT,
+                              ART_JPEG_QUALITY, ART_MAX_BODY_BYTES, ART_MAX_PIXELS, ART_NAME_LIMIT,
                               ART_PACING_SECONDS, ART_PICTURE_SIZE, ART_RATE_LIMIT_CODES,
-                              ART_READ_SECONDS, ART_RECORDING_TRIES, ART_RELEASE_TRIES,
-                              ART_SEARCH_LIMIT, ART_USER_AGENT, AUDIO_EXTENSIONS,
+                              ART_READ_SECONDS, ART_SEARCH_LIMIT, ART_USER_AGENT, AUDIO_EXTENSIONS,
                               TAGGABLE_EXTENSIONS)
 from yt_msd.util import trace
 from yt_msd.util.console import Colors
@@ -280,8 +285,9 @@ def same_recording(query, hit):
     and a cover band's name does not stand inside anybody's, which is the whole of what stops
     `L'Arc~en~Ciel` being answered by the four bands that cover it.
 
-    A file with no artist is matched on its title alone, the way MusicBrainz has always been asked
-    about such a file: the search's own ranking is the only opinion about who sang it that remains.
+    A file with no artist is matched on its title alone: the ranking of the search that answered is the
+    only opinion left about who sang it, and a storefront that lists a recording under two names is naming
+    both of them when it hands back the picture.
     """
     asked = title_key(query.title)
     answered = title_key(hit.title)
@@ -306,10 +312,10 @@ def best_for(query, hits):
 
 
 def search_words(query):
-    """The words a cover is searched for by: the two names in one phrase, the same shape sent to
-    every service, because these searches tokenize `Adele - Rolling in the Deep` into the artist and
-    the song without being told which is which, and one URL shape is one to keep correct instead of
-    three."""
+    """The words a cover is searched for by: the two names in one phrase, the same shape sent to both
+    storefronts, because these searches tokenize `Adele - Rolling in the Deep` into the artist and the
+    song without being told which is which, and one query string is one thing to keep correct rather than
+    two."""
     if not query.artist.strip():
         return query.title.strip()
     return "%s - %s" % (query.artist.strip(), query.title.strip())
@@ -347,9 +353,9 @@ def open_on_web(url, user_agent, connect_seconds=ART_CONNECT_SECONDS, read_secon
     """One ask of the web, answered as a CoverAnswer, or None when it cannot be made at all - no
     signal, an address that will not answer, a name the resolver has never heard.
 
-    Redirects are not followed here: the Cover Art Archive's are walked by hand in
-    `MusicBrainzSource._bytes`, so the https-to-http hop the Archive answers with is seen rather than
-    swallowed. An answer over `ART_MAX_BODY_BYTES` is read no further than the limit says.
+    A redirect is left to urllib, which follows it: both storefronts answer the picture they named at the
+    scheme they name it with, so there is no hop left to walk by hand. An answer over
+    `ART_MAX_BODY_BYTES` is read no further than the limit says.
     """
     request = urllib.request.Request(url, headers={"User-Agent": user_agent,
                                                    "Accept": "application/json, image/*;q=0.8, */*"})
@@ -382,9 +388,10 @@ def _answer_of(response, read_body=True):
 
 
 class _WebAsker:
-    """The asking: pacing, one service's own clock, and the outcome of the last lookup.
+    """The asking: pacing, one service's own clock, the outcome of the last lookup, and whether that
+    lookup was answered by anything at all.
 
-    Shared by the three services. The gap is measured between asks of *this service*, from when it was
+    Shared by the two storefronts. The gap is measured between asks of *this service*, from when it was
     last asked rather than from the start of this lookup - a limit a service states is a rate, and a
     pass that walks a folder as fast as a loop can walk it is a pass that makes ten asks inside one
     second if nothing spaces them.
@@ -401,6 +408,7 @@ class _WebAsker:
         self._clock = clock
         self.outcome = OUTCOME_NONE
         self.matched = None
+        self.unanswered = False
         self._asks = 0
         self._last_ask_at = None
         self._rate_limited = False
@@ -423,6 +431,10 @@ class _WebAsker:
             answer = self._fetch(url, self.user_agent)
         except Exception:
             answer = None
+        if answer is None:
+            # No answer at all - no signal, an address that will not answer, a name the resolver has never
+            # heard. That is not an answer about the recording, and the chain reads the difference.
+            self.unanswered = True
         if answer is not None and answer.code in ART_RATE_LIMIT_CODES:
             # A service at its limit is answered once and not asked again: a pass that keeps calling a
             # server that has told it to come back later is what makes the server say it to everyone.
@@ -438,15 +450,17 @@ class _WebAsker:
     def _start(self):
         self.outcome = OUTCOME_NONE
         self.matched = None
+        self.unanswered = False
         self._rate_limited = False
 
 
 class _SearchSource(_WebAsker):
     """One ask of one storefront, and the picture of the answer that agrees with the recording.
 
-    Two asks at most: the search, and the artwork address the search itself handed back. Every answer
-    that is not a picture leaves None, and None is the next service being asked: nothing to say about a
-    storefront that has no such recording, and nothing to retry.
+    Two asks at most: the search, and the artwork address the search itself handed back. Every answer that
+    is not a picture leaves None, and None is the next storefront being asked - and when there is no next
+    storefront, it is the recording being skipped. Nothing to say about a storefront that has no such
+    recording, and nothing to retry.
     """
 
     def search_url(self, query):
@@ -527,7 +541,9 @@ class DeezerSource(_SearchSource):
     """Deezer's public search - the second storefront, and the one with the deeper catalogue of the
     two. Asked after Apple and not before it: Apple answers at the size wanted already, and Deezer is
     what this pass reaches for when Apple has nothing to say about a track, which for a person's own
-    folder means Japanese pressings, soundtracks, and the rest of what a US storefront never listed."""
+    folder means Japanese pressings, soundtracks, and the rest of what a US storefront never listed.
+    Deezer is also the last ask there is: a recording it has no picture of is a recording this pass is
+    finished with, and says so."""
 
     name = "deezer"
 
@@ -551,160 +567,34 @@ class DeezerSource(_SearchSource):
         return hits
 
 
-MUSICBRAINZ_HOST = "https://musicbrainz.org/ws/2"
-COVER_ART_HOST = "https://coverartarchive.org"
-COVER_ART_SIZE = 250      # the Archive's own 250 px: a cover, not the 1200 px picture for a desktop
-
-
-def musicbrainz_query(query):
-    """The search's own words: the names the file carries, quoted, on the fields that carry them. The
-    artist clause is left out when the file carries no artist - `recording:"Yesterday"` alone is a
-    search MusicBrainz answers, and an empty `artist:""` is a clause that matches nothing."""
-    parts = []
-    if query.artist.strip():
-        parts.append('artist:"%s"' % query.artist.strip())
-    parts.append('recording:"%s"' % query.title.strip())
-    return " ".join(parts)
-
-
-def recordings_of(search_json):
-    """The recordings a search answered with, in the order it ranked them."""
-    return [str(row.get("id")) for row in objects_of(search_json, "recordings") if row.get("id")]
-
-
-def release_ids_of(lookup_json):
-    """The releases a recording lookup names. A lookup answers with `releases` as an object carrying a
-    `release` array and a search answers with `releases` as the array itself, and both are read because
-    both are answers this code asks for."""
-    try:
-        listed = json.loads(lookup_json).get("releases")
-    except Exception:
-        return []
-    if isinstance(listed, dict):
-        listed = listed.get("release")
-    if not isinstance(listed, list):
-        return []
-    return [str(row.get("id")) for row in listed if isinstance(row, dict) and row.get("id")]
-
-
-def front_thumb_of(covers_json):
-    """The 250 px picture of the front image in a Cover Art Archive listing. The Archive marks its
-    front picture with `front: true` and its types with `Front`; a listing with neither marking is a
-    listing whose first picture is the only picture it has, and is used as the front - the way a person
-    with one cover for an album means that cover to be the front of it."""
-    try:
-        images = json.loads(covers_json).get("images")
-    except Exception:
-        return None
-    if not isinstance(images, list):
-        return None
-    listed = [item for item in images if isinstance(item, dict)]
-    front = next((item for item in listed if item.get("front")), None)
-    if front is None:
-        front = next((item for item in listed if "Front" in (item.get("types") or [])), None)
-    if front is None:
-        front = listed[0] if listed else None
-    if front is None:
-        return None
-    thumbs = front.get("thumbnails") if isinstance(front.get("thumbnails"), dict) else {}
-    for key in ("250", "small"):      # `small` is the Archive's old name for the same 250 px picture
-        claimed = str(thumbs.get(key) or "")
-        if claimed.strip():
-            return claimed
-    return str(front.get("image") or "") or None
-
-
-class MusicBrainzSource(_WebAsker):
-    """MusicBrainz and the Cover Art Archive, asked last: which recording is this artist's this title,
-    which releases is it on, and the front picture of one of them.
-
-    Four asks at least and ten at most, of a community database that paces its callers at one a second
-    and answers a caller over the limit with 503 - which is why it comes after two storefronts that
-    answer in one ask, and why its pacing is the service's own number rather than the storefronts'. It
-    stays in the chain because it is the only one of the three with the art of the releases no
-    storefront ever sold.
-    """
-
-    name = "musicbrainz"
-
-    def cover_for(self, query):
-        self._start()
-        if not query.is_askable:
-            self.outcome = OUTCOME_NOT_ASKABLE
-            return None
-        search = self._text("%s/recording/?fmt=json&limit=%d&query=%s" % (
-            MUSICBRAINZ_HOST, ART_RECORDING_TRIES,
-            urllib.parse.quote(musicbrainz_query(query))))
-        if search is None:
-            return self._finished()
-        for recording_id in recordings_of(search)[:ART_RECORDING_TRIES]:
-            if self._rate_limited:
-                return self._finished()
-            lookup = self._text("%s/recording/%s?fmt=json&inc=releases"
-                                % (MUSICBRAINZ_HOST, urllib.parse.quote(recording_id)))
-            if lookup is None:
-                continue
-            for release in release_ids_of(lookup)[:ART_RELEASE_TRIES]:
-                if self._rate_limited:
-                    return self._finished()
-                # The front endpoint answers with a redirect, which _bytes walks. A release with no
-                # front picture answers 404, and the Archive's own listing says what it has instead.
-                direct = self._bytes("%s/release/%s/front-%d"
-                                     % (COVER_ART_HOST, release, COVER_ART_SIZE))
-                if direct:
-                    self.outcome = OUTCOME_FOUND
-                    return direct
-                listing = self._text("%s/release/%s" % (COVER_ART_HOST, release))
-                if listing is None:
-                    continue
-                picture = front_thumb_of(listing)
-                if not picture:
-                    continue
-                kept = self._bytes(picture)
-                if kept:
-                    self.outcome = OUTCOME_FOUND
-                    return kept
-        return self._finished()
-
-    def _text(self, url):
-        answer = self._bytes(url)
-        return answer.decode("utf-8", "replace") if answer else None
-
-    def _bytes(self, url):
-        """The bytes at an address, redirects walked by hand. The Cover Art Archive answers from https
-        with a redirect to an http address at archive.org and a connection will not cross that scheme
-        on its own, which leaves a caller holding a 307 and no picture. `ART_MAX_REDIRECTS` is the
-        guard against an answer that keeps pointing: a person's internet connection is not a maze."""
-        at = url
-        for _ in range(ART_MAX_REDIRECTS + 1):
-            answer = self._ask(at)
-            if answer is None:
-                return None
-            if 300 <= answer.code < 400:
-                if not answer.location:
-                    return None
-                # A `Location` is often a bare path, so it is read against the address that answered it.
-                at = urllib.parse.urljoin(at, answer.location)
-                continue
-            if answer.code in ART_RATE_LIMIT_CODES:
-                return None
-            return answer.body if answer.code == 200 else None
-        return None
-
-
 class ChainOfSources:
-    """Several services, asked in order, stopped by the first one that agrees it has the picture.
+    """The two storefronts, asked in order, stopped by the first one that agrees it has the picture.
 
-    The order is the order of the answer and not of the paperwork: the storefronts first, because each
-    answers in one ask and their catalogues are the ones a person's files were bought from; MusicBrainz
-    and the Cover Art Archive last, because they are four asks paced a second apart of a community
-    database - and still worth asking, because they are the ones with the art of the releases no
-    storefront ever sold.
+    The order is the order of the answer and not of the paperwork: Apple first, because it answers at the
+    size asked for in one ask; Deezer after it, because it is the deeper catalogue of the two and what
+    this pass reaches for when Apple has nothing to say about a track. Nothing is asked after Deezer - a
+    recording neither storefront has a picture of is a recording this pass skips, and answers with
+    `OUTCOME_NONE`, which is the answer the pass has always given for "there is no cover for this".
 
-    A service that throws is asked no more of than a service that answers with nothing, and the next one
-    is asked regardless - this is a renamer and not a monitoring service. What it keeps for the summary
-    line is `report`: a file with no cover is three services that each had their own reason, and "not
-    found" written over all three of them is the sentence that tells a person nothing they could not see.
+    A storefront that says it is at its limit is put away for the rest of the run, and the recording is
+    offered to the one behind it. That is the whole of what a bad afternoon now costs. It used to cost the
+    folder: a 429 out of Apple stopped the pass over the 449 files behind it to be polite to a service
+    that had already refused this one. Being asked about the same recording twice is what a limit is a
+    reason not to do, so the limit is honoured by never asking that service again while every recording
+    left in the folder is still asked about, by the storefront that is standing.
+
+    `limited` says whether this recording's answer was shortened by a limit rather than by there being no
+    cover - which is what lets the pass hold its cache entry back without stopping anything else.
+
+    A service that throws is asked no more of than a service that answers with nothing, and the next one is
+    asked regardless - this is a renamer and not a monitoring service. But when nothing answered a
+    recording at all, the chain says `OUTCOME_ERROR` and not `OUTCOME_NONE`: two storefronts that never
+    replied is not two storefronts that have never heard of the song, and that difference is the difference
+    between a cache that is right and a cache a person has to delete by hand.
+
+    What it keeps for the summary line is `report`: a file with no cover is two storefronts that each had
+    their own reason, and "not found" written over both of them is the sentence that tells a person nothing
+    they could not see.
     """
 
     def __init__(self, sources):
@@ -712,12 +602,23 @@ class ChainOfSources:
         self.outcome = OUTCOME_NONE
         self.matched = None
         self.report = ""
+        self.limited = False
+        self.retired = []
 
     def cover_for(self, query):
         said = []
-        limited = False
+        # A storefront retired earlier in this run shortens every answer after it and not only the one it
+        # refused: what Deezer alone said "no" to is not the same sentence as two storefronts saying it,
+        # and only the second one is worth writing into a cache.
+        limited = bool(self.retired)
+        asked_of = 0
+        silent = 0
         for source in self.sources:
             label = getattr(source, "name", "") or "source"
+            if label in self.retired:
+                said.append("%s=retired" % label)
+                continue
+            asked_of += 1
             fell = ""
             try:
                 data = source.cover_for(query)
@@ -726,39 +627,49 @@ class ChainOfSources:
                 data = None
             how = OUTCOME_FOUND if data else getattr(source, "outcome", OUTCOME_NONE)
             said.append("%s=%s%s" % (label, how, fell))
-            if how == OUTCOME_RATE_LIMITED:
-                limited = True
+            if fell or getattr(source, "unanswered", False):
+                silent += 1
             if how == OUTCOME_FOUND:
                 self.outcome = OUTCOME_FOUND
                 self.matched = getattr(source, "matched", None)
+                self.limited = limited
                 self.report = " ".join(said)
                 return data
-        self.outcome = OUTCOME_RATE_LIMITED if limited else OUTCOME_NONE
+            if how == OUTCOME_RATE_LIMITED:
+                # Refused once, and never asked again while this chain lives. The recording goes on to the
+                # storefront behind it, and so does every recording after it.
+                limited = True
+                self.retired.append(label)
+        # Nothing answered this recording at all - every ask threw, timed out, or found no signal - so the
+        # honest answer is that there was no answer, not that both storefronts have never heard of it. The
+        # pass counts it as a failure and writes no cache entry, so the next run asks again.
+        self.outcome = OUTCOME_ERROR if asked_of and silent == asked_of else OUTCOME_NONE
         self.matched = None
+        self.limited = limited
         self.report = " ".join(said)
         return None
 
 
 def default_chain(fetch=None, sleep=time.sleep, clock=time.monotonic):
-    """The services this program asks, in the order it asks them: the phone's chain
-    (`CoverSources.phoneSources()`), in the desktop's own pacing numbers.
+    """The services this program asks, in the order it asks them: `ART_SOURCES` - the phone's chain
+    (`CoverSources.phoneSources()`) with its third service left off - in the desktop's own pacing numbers.
 
     Built once per run and kept, because the gap each service is kept to is measured across the
     recordings a pass walks, and a chain built afresh for every file is a chain that has forgotten how
-    recently it last asked."""
+    recently it last asked - and because a storefront put away for the afternoon is put away for the run,
+    not for the one file that happened to ask it first."""
     return ChainOfSources([
         AppleSource(fetch=fetch, sleep=sleep, clock=clock),
         DeezerSource(fetch=fetch, sleep=sleep, clock=clock),
-        MusicBrainzSource(fetch=fetch, sleep=sleep, clock=clock),
     ])
 
 
 # ==========================================================================================
 # WHAT SIZE, AND WHAT FORMAT
 # ==========================================================================================
-# A picture bigger than it is ever drawn is a library that grows for no reason. Apple answers at 600 px
-# already, Deezer at 500, the Cover Art Archive at 250 - so a fetched cover almost always goes in as it
-# arrived, and only a full-size Archive image or something a person dropped in by hand is ever rescaled.
+# A picture bigger than it is ever drawn is a library that grows for no reason. Apple is asked at 600 px
+# and Deezer answers at 500 - so a fetched cover almost always goes in exactly as it arrived, and only a
+# storefront's own master size or something a person dropped in by hand is ever rescaled.
 
 def _image_library():
     """Pillow, or None when this copy has no image library at all. It ships with the program - the GUI
@@ -1047,16 +958,18 @@ def _words_for_bytes(count):
 # ==========================================================================================
 # What makes this pass different from the three before it is that its mistakes are invisible. A wrong
 # rename is on the screen; a wrong cover is in forty files, on every machine the folder syncs to. So the
-# pass asks once per recording, never opens a file that already has a picture, stops the whole folder the
-# moment a service says it is at its limit, and writes nothing down about a recording it did not really
-# ask about.
+# pass asks once per recording and at most twice about it - Apple, then Deezer, and nothing after them -
+# never opens a file that already has a picture, skips the recording when neither storefront has one and
+# remembers that it skipped it, walks on past a storefront that is having a bad afternoon instead of
+# stopping the folder out of politeness to it, and writes nothing down about a recording it never really
+# asked about.
 
 # What a lookup can end as, beyond the phone's four: a service that threw is its own answer, because a
 # folder where the network died halfway through is not a folder whose remaining recordings have no cover.
 OUTCOME_ERROR = "error"
 
 ART_COUNT_KEYS = ("added", "from_cache", "had_it", "not_found", "failed", "no_title",
-                  "not_asked", "untaggable", "rate_limited")
+                  "untaggable", "rate_limited")
 
 # A downloader's track number standing where an artist should be: `01 - Yesterday.mp3`, and `12 of 20`.
 _TRACK_NUMBER = re.compile(r"^\d{1,3}(\s*[-\u2013]\s*\d{1,3})?$")
@@ -1101,9 +1014,14 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
     """Every file in `folder` that has no picture, given one - and the counts that say what happened.
 
     `chain` is anything with `cover_for(query)` and an `outcome` (see `default_chain`; a probe stands a
-    table of answers behind the same shape, so the whole pass is walkable without a connection). `cache`
-    is an `ArtworkCache`, or None to keep nothing. `say` is where a line goes. Nothing here raises: a
-    pass that dies on file 90 of 120 has taught a person nothing about the other 30.
+    table of answers behind the same shape, so the whole pass is walkable without a connection). A
+    recording the chain has no picture of is **skipped**: its file is left exactly as it was, the folder's
+    next file is asked about, and the answer is remembered so that neither of them is asked again next
+    run. A chain that says its answer was shortened by a limit - `chain.limited`, or an outcome of
+    `OUTCOME_RATE_LIMITED` - has had a storefront refuse it, so that recording is skipped as well but
+    remembered as nothing, and left for a later run to ask about. `cache` is an `ArtworkCache`, or None to
+    keep nothing. `say` is where a line goes. Nothing here raises: a pass that dies on file 90 of 120 has
+    taught a person nothing about the other 30.
     """
     folder = Path(folder)
     if say is None:
@@ -1147,16 +1065,12 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
         say("  %s%s: %s%s" % (Colors.RED, path.name, why, Colors.END))
         return False
 
-    stopped = False
     for path in candidates:
         # The cheap question first, and the whole rule behind it: a file that carries a picture is that
         # person's file, in the format they chose, and this pass has no business opening it.
         already = read_art(path)
         if already is not None:
             counts["had_it"] += 1
-            continue
-        if stopped:
-            counts["not_asked"] += 1
             continue
 
         artist, title = names_for(path)
@@ -1178,6 +1092,8 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
                 counts["not_found"] += 1
             elif outcome == OUTCOME_NOT_ASKABLE:
                 counts["no_title"] += 1
+            elif outcome == OUTCOME_RATE_LIMITED:
+                counts["rate_limited"] += 1
             else:
                 counts["failed"] += 1
             continue
@@ -1203,6 +1119,11 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
             trace.note("art: the lookup for %s threw %s: %s"
                        % (path.name, type(problem).__name__, problem))
         report = getattr(chain, "report", "")
+        # Whether a storefront actually refused to answer is a different sentence from a storefront that
+        # looked and had nothing, and the cache, the counts and the next run all read the difference.
+        # `chain.limited` is how a real chain says this lookup was shortened by a limit; an outcome of
+        # `OUTCOME_RATE_LIMITED` is that same sentence from a chain that answers the way the phone's does.
+        limited = outcome == OUTCOME_RATE_LIMITED or bool(getattr(chain, "limited", False))
 
         if outcome == OUTCOME_FOUND:
             prepared, why = prepare_image(data)
@@ -1218,15 +1139,6 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
                 cache.remember_found(key, prepared, query)
             asked[dedupe] = (OUTCOME_FOUND, prepared)
             put(path, prepared, report or "the web")
-        elif outcome == OUTCOME_RATE_LIMITED:
-            # The first service-level failure stops the folder rather than waiting out 450 more
-            # timeouts, and nothing about the recordings left unasked is remembered.
-            asked[dedupe] = (OUTCOME_RATE_LIMITED, None)
-            counts["rate_limited"] += 1
-            counts["not_asked"] += 1
-            stopped = True
-            say("  %sA music service is at its limit (%s) - stopping here, so it is not asked again.%s"
-                % (Colors.YELLOW, report or "no answer", Colors.END))
         elif outcome == OUTCOME_NOT_ASKABLE:
             asked[dedupe] = (OUTCOME_NOT_ASKABLE, None)
             counts["no_title"] += 1
@@ -1234,7 +1146,21 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
             asked[dedupe] = (OUTCOME_ERROR, None)
             counts["failed"] += 1
             say("  %s%s: no answer from the web%s" % (Colors.YELLOW, path.name, Colors.END))
+        elif limited:
+            # A storefront refused to answer at all. The recording is skipped, its file is left exactly as
+            # it was, and nothing is written down about it - and then the pass walks on to the next file,
+            # which is the whole of the difference from the rule this one replaces: a service having a bad
+            # afternoon used to be the end of the folder.
+            asked[dedupe] = (OUTCOME_RATE_LIMITED, None)
+            counts["rate_limited"] += 1
+            if counts["rate_limited"] == 1:
+                say("  %sA music service is at its limit (%s) - this file is skipped, and that service "
+                    "will not be asked again this run.%s"
+                    % (Colors.YELLOW, report or "no answer", Colors.END))
         else:
+            # Both storefronts were asked and neither had a picture of this recording. That is an answer
+            # and not a shrug, so it is written down: neither this file nor another copy of the same
+            # recording is asked about again, this run, next run, or on the next machine it syncs to.
             if key:
                 cache.remember_none(key, query)
             asked[dedupe] = (OUTCOME_NONE, None)
@@ -1255,13 +1181,12 @@ def art_summary_line(counts):
         parts.append("%d already had it" % counts["had_it"])
     if counts.get("not_found"):
         parts.append("%d not found" % counts["not_found"])
+    if counts.get("rate_limited"):
+        parts.append("%d skipped while a music service was at its limit" % counts["rate_limited"])
     if counts.get("failed"):
         parts.append("%d failed" % counts["failed"])
     if counts.get("no_title"):
         parts.append("%d no title to search" % counts["no_title"])
-    if counts.get("not_asked"):
-        parts.append("%d not looked up%s" % (
-            counts["not_asked"], " (a service stopped answering)" if counts.get("rate_limited") else ""))
     if counts.get("untaggable"):
         parts.append("%d file(s) of a kind that has nowhere for a picture" % counts["untaggable"])
     return "Album art: " + (", ".join(parts) if parts else "nothing to do")

@@ -315,6 +315,7 @@ def make_app(res=None, index=0, vid="vid0", shuffled=False, history=None, mode=0
     app._stream_dead = False
     app._stream_refetching = False
     app._stream_refetch_attempts = 0
+    app._stream_renew_probe_ms = None
     app._stream_renew_started_at = None
     app._pending_stream_seek_frac = None
     app._pending_stream_seek_ms = None
@@ -732,6 +733,7 @@ def harness(state=mod.STOP_AFTER_OFF):
     h._stream_dead = False
     h._stream_refetching = False
     h._stream_refetch_attempts = 0
+    h._stream_renew_probe_ms = None
     h._stream_renew_started_at = None
     h._pending_stream_seek_frac = None
     h._pending_stream_seek_ms = None
@@ -1379,14 +1381,17 @@ patch_resolve()
 
 def stream_app(vid="vid0", ms=40000, length=100000, state=None, url="https://example.test/loaded",
                age=0.0, moved=1.0, dead=False, attempts=0, renew_age=None, is_playing=True,
-               mode=mod.STOP_AFTER_OFF, shadow_play=False, listened=True, resuming=False):
+               mode=mod.STOP_AFTER_OFF, shadow_play=False, listened=True, resuming=False,
+               probe=None):
     """A track sitting on the player, loaded from a stream URL `age` seconds after it was
     resolved, whose reported position last moved `moved` seconds ago (None - never moved).
 
     Those two numbers are all the app has to work with: libVLC never says a URL expired.
     `listened` is whether anybody has ever heard this media advancing - which is the only case
     where the age of a URL is on its own a reason to re-resolve it - and `resuming` is a track
-    the listener stopped and has not yet heard advancing again."""
+    the listener stopped and has not yet heard advancing again. `probe` is what has been heard of
+    the media a reload put on the player: None when nothing is owed, -1 when the fresh media has
+    not reported a position yet, a number for the position its listening was measured from."""
     state = mod.vlc.State.Playing if state is None else state
     app = live_app(state=state, vid=vid, mode=mode, shadow_play=shadow_play)
     app.vlc_player = FakePlayer(state, ms=ms, length=length)
@@ -1398,6 +1403,7 @@ def stream_app(vid="vid0", ms=40000, length=100000, state=None, url="https://exa
     app._stream_seen_ms = ms
     app._stream_dead = dead
     app._stream_refetch_attempts = attempts
+    app._stream_renew_probe_ms = probe
     app._finished_track = False        # the MainApp these fixtures are built with __new__ would
     app._finished_track_armed_under = mod.STOP_AFTER_OFF   # have had these from __init__
     app._replay_in_flight = False
@@ -1523,9 +1529,20 @@ app.vlc_player.state = mod.vlc.State.Playing
 app.vlc_player.ms = 61000
 app._stream_seen_ms = -1
 app.update_player_ui()
-check("X29 a stream that came back on its own is not held against it",
-      app._stream_dead is False and app._stream_refetch_attempts == 0,
-      (app._stream_dead, app._stream_refetch_attempts))
+check("X29 a stream that came back on its own is no longer held to be dead - and the reload it cost is still spent, because the fresh media has only just reported a position",
+      app._stream_dead is False and app._stream_refetch_attempts == 1
+      and app._stream_renew_probe_ms == 61000,
+      (app._stream_dead, app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app.vlc_player.ms = 61000 + mod.STREAM_RENEW_OK_MS - 1
+app.update_player_ui()
+check("X29b one millisecond short of the distance that proves the new media is really being heard, and the spent try is not handed back",
+      app._stream_refetch_attempts == 1 and app._stream_renew_probe_ms == 61000,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app.vlc_player.ms = 61000 + mod.STREAM_RENEW_OK_MS
+app.update_player_ui()
+check("X29c the same media carrying the listener that distance is the proof: the try is handed back, and the probe is spent along with it",
+      app._stream_refetch_attempts == 0 and app._stream_renew_probe_ms is None,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
 
 RESOLVE_CALLS.clear()
 app = stream_app(age=3600.0, moved=None, renew_age=1.0)   # a re-fetch ran a second ago
@@ -1935,8 +1952,17 @@ check("Z20b the ask is what starts the re-fetch the watchdog would no longer hav
       wait_for(lambda: RESOLVE_CALLS) and RESOLVE_CALLS == ["vid0"], RESOLVE_CALLS)
 RESOLVE_HOLD[0] = 0.0
 wait_for(lambda: app.stream_refreshed_signal.calls)
-check("Z20c and the fresh media the listener is left with has its allowance clean",
-      app._stream_refetch_attempts == 0, app._stream_refetch_attempts)
+check("Z20c and the fresh media the listener is left with is not treated as a healed stream: the replay's try is still spent, and nothing has been heard from the new media yet",
+      app._stream_refetch_attempts == 1 and app._stream_renew_probe_ms == -1,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app._watch_stream_liveness(mod.vlc.State.Playing, 12000)
+check("Z20d the first position the replayed track's new media reports is where its listening is measured from, and repays nothing",
+      app._stream_refetch_attempts == 1 and app._stream_renew_probe_ms == 12000,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app._watch_stream_liveness(mod.vlc.State.Playing, 12000 + mod.STREAM_RENEW_OK_MS)
+check("Z20e half a minute of that media later the allowance is back, so the track can still heal itself",
+      app._stream_refetch_attempts == 0 and app._stream_renew_probe_ms is None,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
 RESOLVE_CALLS.clear()
 
 app = finished_app(mode=mod.STOP_AFTER_ONCE)
@@ -2077,8 +2103,21 @@ check("Z48 and it picks the track up where it stopped, not from 0:00",
       (RESOLVE_CALLS, app._pending_stream_seek_ms, app._pending_stream_seek_frac))
 RESOLVE_HOLD[0] = 0.0
 wait_for(lambda: app.stream_refreshed_signal.calls)
-check("Z48b the fresh media that arrives starts with a clean allowance again",
-      app._stream_refetch_attempts == 0, app._stream_refetch_attempts)
+check("Z48b and the fresh media that arrived does not start with a clean allowance: a stream that gave out part-way through has to be worth half a minute of listening before it may heal itself again",
+      app._stream_refetch_attempts == 1 and app._stream_renew_probe_ms == -1,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app.vlc_player.state = mod.vlc.State.Playing
+app.vlc_player.ms = 40000
+app._stream_seen_ms = -1
+app.update_player_ui()
+check("Z48c where the Play press asked it to resume is where the listening is measured from, and the first position alone repays nothing",
+      app._stream_refetch_attempts == 1 and app._stream_renew_probe_ms == 40000,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app.vlc_player.ms = 40000 + mod.STREAM_RENEW_OK_MS
+app.update_player_ui()
+check("Z48d and half a minute further on, the track that answered the press gets its allowance back",
+      app._stream_refetch_attempts == 0 and app._stream_renew_probe_ms is None,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
 RESOLVE_CALLS.clear()
 
 app = stream_app(ms=40000, length=900000, state=mod.vlc.State.Ended, age=3600.0, moved=None,
@@ -2992,7 +3031,7 @@ unpatch()
 _playback_numbers = ("PREFETCH_SECONDS_BEFORE_END", "PREFETCH_URL_MAX_AGE", "PREFETCH_CACHE_LIMIT",
                      "STREAM_STALL_SECONDS", "STREAM_RESUME_GRACE", "STREAM_URL_MAX_AGE",
                      "STREAM_REFETCH_LIMIT", "STREAM_RENEW_COOLDOWN", "STREAM_END_SLACK_MS",
-                     "STREAM_SEEK_RESTORE_TIMEOUT")
+                     "STREAM_SEEK_RESTORE_TIMEOUT", "STREAM_RENEW_OK_MS")
 _number_holders = {_name: seam.owners(_name) for _name in _playback_numbers}
 check("AE6 every one of these numbers is a single object wherever it is held, whichever module ends up holding it",
       all(len({getattr(_m, _name) for _m in _holders}) == 1 for _name, _holders in _number_holders.items()),
@@ -4659,6 +4698,112 @@ check("AN13 what a link is asked is one ranged GET, carrying the one header the 
       and f"STREAM_PREFLIGHT_TIMEOUT = {_AN_runner.STREAM_PREFLIGHT_TIMEOUT}" in _source
       and f"STREAM_PREFLIGHT_BYTES = {_AN_runner.STREAM_PREFLIGHT_BYTES}" in _source,
       {_what: _v[1] for _what, _v in _AN_VERDICTS.items()})
+
+# ---------------------------------------------------------------------------
+# AO. a reload spends a try, and only listening hands it back
+#
+#     X29, Z20c and Z48b ask what the listener is left holding. These ask what the program
+#     decides about its own allowance for self-healing, because the loop that made a phone's
+#     player churn once every few seconds was exactly this: a stream that had been re-resolved
+#     counted as a stream that had got better, so the tries the watchdog holds in reserve were
+#     handed back by the very reload that spent them, and a track nobody could hear re-resolved
+#     itself for as long as it stayed in the player. A resolved URL is not proof of anything.
+#     What proves something is the fresh media carrying the listener on past the point at which
+#     it was reloaded - which only _watch_stream_liveness is in a position to see.
+# ---------------------------------------------------------------------------
+print("=" * 72)
+print("AO. a reload spends a try, and only listening hands it back")
+patch_resolve()
+RESOLVE_CALLS.clear()
+
+RESOLVE_HOLD[0] = 0.35          # keeps the reload in flight while the state it left behind is read
+app = stream_app(dead=True)
+check("AO1 starting a reload spends one of the tries held in reserve, and asks the fresh media for nothing yet",
+      app._renew_loaded_stream(force=True) is True and app._stream_refetch_attempts == 1
+      and app._stream_renew_probe_ms == -1,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+RESOLVE_HOLD[0] = 0.0
+RESOLVE_CALLS.clear()
+
+app = stream_app(attempts=2, probe=-1)
+app._note_loaded_stream("vid0", "https://example.test/renewed", "probe-agent", 0.0,
+                        keep_pending_seek=True)
+check("AO2 fresh media of the track already on the player keeps the tries that track's own reload spent",
+      app._stream_refetch_attempts == 2 and app._stream_renew_probe_ms == -1,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app._note_loaded_stream("vid1", "https://example.test/next", "probe-agent")
+check("AO2b and a different track's media is the one thing that starts clean, because the allowance of the track before it is nothing to carry across",
+      app._stream_refetch_attempts == 0 and app._stream_renew_probe_ms is None,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+
+app = stream_app(attempts=2, probe=-1)
+app._watch_stream_liveness(mod.vlc.State.Playing, 20000)
+check("AO3 the first position the fresh media ever reports is where its listening is measured from, and repays nothing",
+      app._stream_refetch_attempts == 2 and app._stream_renew_probe_ms == 20000,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app._watch_stream_liveness(mod.vlc.State.Playing, 20000 + mod.STREAM_RENEW_OK_MS - 1)
+check("AO3b one millisecond short of STREAM_RENEW_OK_MS of that media, and the try is still spent",
+      app._stream_refetch_attempts == 2 and app._stream_renew_probe_ms == 20000,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app._watch_stream_liveness(mod.vlc.State.Playing, 20000 + mod.STREAM_RENEW_OK_MS)
+check("AO3c STREAM_RENEW_OK_MS of the same media later the whole allowance is handed back - and the probe is spent along with it",
+      app._stream_refetch_attempts == 0 and app._stream_renew_probe_ms is None,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+app._stream_refetch_attempts = 2      # a second reload has spent tries again, but nothing armed a probe
+app._watch_stream_liveness(mod.vlc.State.Playing, 800000)
+check("AO3d and those tries are not handed back by listening on their own: it is the probe that was spent, not the counter, that gates a repayment",
+      app._stream_refetch_attempts == 2 and app._stream_renew_probe_ms is None,
+      (app._stream_refetch_attempts, app._stream_renew_probe_ms))
+
+_level_as_it_was = mod.trace.get_level()
+_stdout_as_it_was, sys.stdout = sys.stdout, _CapturedStdout()
+mod.trace.set_level(1)
+_renewed = stream_app(attempts=2, probe=10000)
+_renewed._note_stream_renewed_ok(10000 + mod.STREAM_RENEW_OK_MS)      # the repayment, traced
+mod.trace.set_level(0)
+_silent = stream_app(attempts=2, probe=10000)
+_silent._note_stream_renewed_ok(10000 + mod.STREAM_RENEW_OK_MS)       # the same repayment, untraced
+_captured_renew = sys.stdout.text
+sys.stdout = _stdout_as_it_was
+mod.trace.set_level(_level_as_it_was)
+check("AO4 --trace says in so many words that a reloaded stream carried on, which is the one thing that was invisible while the loop was running",
+      "this track may heal itself again" in _captured_renew
+      and f"{mod.STREAM_RENEW_OK_MS // 1000} s past the reload" in _captured_renew,
+      _captured_renew)
+check("AO4b and with --trace off that same repayment prints not one character, so knowing the loop ended costs a listener nothing",
+      _captured_renew.count("this track may heal itself again") == 1, _captured_renew)
+
+_stdout_as_it_was, sys.stdout = sys.stdout, _CapturedStdout()
+mod.trace.set_level(1)
+_last = stream_app(dead=True, attempts=mod.STREAM_REFETCH_LIMIT - 1)
+_started_last_try = _last._renew_loaded_stream(force=True)
+mod.trace.set_level(_level_as_it_was)
+_captured_last = sys.stdout.text
+sys.stdout = _stdout_as_it_was
+check("AO5 the last try the program will make on a stream says which try it is, out of how many",
+      _started_last_try is True
+      and f"try {mod.STREAM_REFETCH_LIMIT} of {mod.STREAM_REFETCH_LIMIT}" in _captured_last,
+      _captured_last)
+_last._stream_refetching = False      # the thread the ask started is not what is being asked about
+_asked_again = _last._renew_loaded_stream(force=True)
+check("AO5b and the ask after that is refused outright: a spent allowance is the end of a stream's own trying, which is the wall the loop used to walk through",
+      _asked_again is False and _last._stream_refetch_attempts == mod.STREAM_REFETCH_LIMIT,
+      (_asked_again, _last._stream_refetch_attempts))
+wait_for(lambda: _last.stream_refreshed_signal.calls)
+unpatch()
+
+_nl = _source[_source.index("def _note_loaded_stream"):]
+_nl = _nl[:_nl.index("\n    def ")]
+check("AO6 a refresh of the track already on the player is the one thing that keeps a spent allowance, and it is the same flag that keeps the position queued for that refresh",
+      _nl.count("self._stream_refetch_attempts = 0") == 1
+      and "if not keep_pending_seek:\n            self._stream_refetch_attempts = 0" in _nl,
+      _nl[:200])
+check("AO6b the allowance is only ever handed back where a position was heard moving, and is only ever spent in the one place a reload is started",
+      _source.count("self._note_stream_renewed_ok(ms)") == 1
+      and _source.count("self._stream_refetch_attempts += 1") == 1
+      and "self._stream_renew_probe_ms = -1" in _source,
+      (_source.count("self._note_stream_renewed_ok(ms)"),
+       _source.count("self._stream_refetch_attempts += 1")))
 
 print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:

@@ -190,15 +190,24 @@ MUTAGEN_TAGGABLE_EXTENSIONS = {'.mp3', '.m4a', '.alac', '.flac', '.ogg', '.opus'
 # chain, the pacing, the four answers and the gate, and it keys a cover by the same two names the
 # phone keys by - artist and title, not artist and album - because nothing in this program has ever
 # written an album tag, and the same recording kept in two shapes on two PCs is one cover.
-ART_SOURCES = ("apple", "deezer", "musicbrainz")
+#
+# Two of the phone's three services, and not the third. The desktop ran MusicBrainz and its Cover Art
+# Archive behind the two storefronts for a release, and a folder of a few hundred files is what taught
+# the difference: four asks a second apart per recording was the whole cost of a pass, one 503 out of
+# those asks was enough to take every recording after it out of the run, and the pictures it did bring
+# back were the ones a person corrected by hand most often - a release search answers with the releases
+# no storefront ever sold, which is also the releases nobody is listening to. The two storefronts answer
+# in one ask each, and a recording neither of them has a picture of is a recording this pass skips
+# rather than one it goes hunting for a third way. This tuple is the whole of the chain.
+ART_SOURCES = ("apple", "deezer")
 
 # The picture size Apple is asked for. The phone's own number, chosen there because it is a cover on
 # a phone and not a download; the desktop writes what the service gives at this size rather than
 # taking Apple's own 100 px thumbnail or its 3000 px master.
 ART_PICTURE_SIZE = 600
 
-# Anything that arrives bigger than this is scaled down to fit inside it (never up): a Cover Art
-# Archive full-size image, or a JPEG a person dropped in by hand with a tag editor.
+# Anything that arrives bigger than this is scaled down to fit inside it (never up): a storefront's own
+# master size, or a JPEG a person dropped in by hand with a tag editor.
 ART_MAX_PIXELS = 900
 
 # A cover stays a JPEG at this quality. A PNG of a photograph measured 823,781 B against 140,482 B
@@ -215,23 +224,14 @@ ART_MAX_BODY_BYTES = 10 * 1024 * 1024
 ART_CONNECT_SECONDS = 10
 ART_READ_SECONDS = 15
 
-# The gap kept between asks of one service. Apple and Deezer are public storefront searches that ask
-# only to be named and not hammered; MusicBrainz states one ask a second and answers 503 to a caller
-# over it, and its cover is four asks - so its own number, and the gap is measured from when that
-# service was last asked, not from the start of this lookup.
+# The gap kept between asks of one service. The two storefronts are public searches that ask only to be
+# named and not hammered, and the gap is measured from when that service was last asked rather than from
+# the start of this lookup - a limit a service states is a rate, and a folder walked as fast as a loop
+# can walk it is ten asks inside one second if nothing spaces them.
 ART_PACING_SECONDS = 0.4
-ART_MUSICBRAINZ_PACING_SECONDS = 1.1
 
 # How many ranked answers a search is asked for. The gate wants a few to choose between, and no more.
 ART_SEARCH_LIMIT = 5
-
-# MusicBrainz's own ambition: three recordings the search ranked, and three releases of each.
-ART_RECORDING_TRIES = 3
-ART_RELEASE_TRIES = 3
-
-# The most redirects one answer is allowed to point through. The Cover Art Archive answers from https
-# with a redirect to an http address at archive.org, which a connection will not cross by itself.
-ART_MAX_REDIRECTS = 5
 
 # "come back later", in the two codes that say it. An answer in either of them is remembered as
 # nothing at all - see the cache's rule about what is never written down.
@@ -241,9 +241,9 @@ ART_RATE_LIMIT_CODES = (429, 503)
 # longer than this is a filename, and a cover looked up by a filename that long finds nothing.
 ART_NAME_LIMIT = 48
 
-# Every ask arrives named. MusicBrainz asks for it in words and answers 503 to a caller that arrives
-# unnamed, and the two storefronts ask the same courtesy; the address is the one the people who run
-# the services can reach, which is the whole point of a User-Agent.
+# Every ask arrives named. A storefront answers a caller it cannot name the way a shop answers a hand
+# it cannot see, and the address put here is the one the people who run the services can reach, which is
+# the whole point of a User-Agent.
 ART_USER_AGENT = "yt-msd-desktop/%s (https://github.com/%s)" % (APP_VERSION, UPDATE_REPO)
 
 # The desktop's own cover cache, in a folder it owns and creates under the person's home folder -

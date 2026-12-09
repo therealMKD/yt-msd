@@ -27,6 +27,11 @@ class SettingsResetMixin:
         self.custom_args = ""
         self.last_search = ""
         self.minimize_to_tray = False
+        # Back to "no startup tags", the same default the constructor and load_config() give a copy
+        # that has never been told otherwise. A reset is the program being asked to come back the way
+        # it came, and these are the one settings value that changes how the program starts at all -
+        # so leaving a saved flag behind would have survived the reset that asked it to go.
+        self.relaunch_tags = ""
         self.run_renamer = False
         self.renamer_path = ""
         self.run_custom_script = False
