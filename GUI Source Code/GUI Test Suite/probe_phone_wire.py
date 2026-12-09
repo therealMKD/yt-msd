@@ -904,8 +904,10 @@ check("PW55 a pull that reuses a cached copy touches it, and the sweep that runs
       (HIT, transcode.last_touch_for(touch_entry)))
 
 # The sweeps take the entries the cache wrote and nothing else. `cache_path_for` names an entry with
-# the source's stem, the profile, the source's date and the source's size; a file that does not carry
-# all four is a file the cache did not write, and the folder is one a person can point anywhere.
+# the source's stem, the profile, the recipe, the source's date and the source's size - and the shape
+# written before the recipe was part of the name, four parts, is still an entry so a sweep can clean
+# up after an older yt-msd. A file that carries neither is a file the cache did not write, and the
+# folder is one a person can point anywhere.
 somebody = cache_entry("a recording of somebody's.mp3", HOUR_AGO)
 somebody_part = cache_entry("somebody's own half-written file.part", HOUR_AGO)
 legacy_shape = cache_entry("legacy-128k.mp3", HOUR_AGO)
@@ -983,6 +985,63 @@ if FFMPEG:
 else:
     check("PW58-PW61 the cover-carrying checks need this machine's ffmpeg", False,
           "ffmpeg not found; these checks are not run without it")
+
+# ---------------------------------------------------------------------------
+# PW62 - PW65: the recipe is written into the name.
+#
+# A cache hit is chosen by name and nothing else, so an entry made by an older recipe is the answer a
+# phone gets when the older entry is still the name this host writes for that recording. That is what
+# a recipe change does to a name: the copies made before the recording's own cover began being carried
+# into them are the same profile, of the same source, under the same source date and size - and
+# different bytes. A phone that was told `copy_rev` had moved, re-asked, and was handed the old file
+# would write down the new revision beside a pictureless copy and never ask again: so the recipe is
+# part of the name, and the entries of another recipe are not this host's answers at all.
+#
+# No conversion and no ffmpeg: a name, a date, a size, and a folder.
+# ---------------------------------------------------------------------------
+
+RECIPE_SOURCE = FIXTURE_ROOT / "recipe source.mp3"
+RECIPE_SOURCE.write_bytes(b"the bytes of a recording")
+os.utime(RECIPE_SOURCE, (FIXED_MTIME, FIXED_MTIME))
+CURRENT_ENTRY = transcode.cache_path_for(RECIPE_SOURCE, "96k")
+check("PW62 a cache entry's own name says which recipe made it, and reads back as that recipe",
+      ("-%s-" % transcode.recipe_tag()) in CURRENT_ENTRY.name
+      and transcode.recipe_tag() == "r%d" % protocol.PHONE_COPY_REV
+      and transcode.is_cache_entry(CURRENT_ENTRY.name)
+      and transcode.is_cache_entry(CURRENT_ENTRY.name + ".part")
+      and transcode.entry_recipe(CURRENT_ENTRY.name) == protocol.PHONE_COPY_REV,
+      (CURRENT_ENTRY.name, transcode.recipe_tag()))
+
+# The name this module wrote before the recipe was in it, and the name a hypothetical recipe 7 would
+# write. Both are entries - so a sweep can still clear up after an older yt-msd - and neither is the
+# name this host writes for the same recording, which is the whole of the point: the phone that
+# re-asks is answered by a conversion made now, and not by the file that has been sitting there.
+OLDER_ENTRY = cache_entry("recipe source-96k-%d-%d.mp3" % (int(FIXED_MTIME), RECIPE_SOURCE.stat().st_size),
+                          time.time())
+OTHER_ENTRY = cache_entry("recipe source-96k-r7-%d-%d.mp3" % (int(FIXED_MTIME), RECIPE_SOURCE.stat().st_size),
+                          time.time())
+check("PW63 a copy made by another recipe is not the file this host names for that recording - and is still an entry, so it can be swept",
+      OLDER_ENTRY != CURRENT_ENTRY and OTHER_ENTRY != CURRENT_ENTRY
+      and transcode.is_cache_entry(OLDER_ENTRY.name) and transcode.is_cache_entry(OTHER_ENTRY.name)
+      and transcode.entry_recipe(OLDER_ENTRY.name) == protocol.LEGACY_PHONE_COPY_REV
+      and transcode.entry_recipe(OTHER_ENTRY.name) == 7,
+      (OLDER_ENTRY.name, OTHER_ENTRY.name, CURRENT_ENTRY.name))
+
+# The tidy-up, and the guard it keeps: a stranger's file in a folder a person can point anywhere is
+# not an entry, however much it looks like one, and it is never deleted.
+KEEP_FOREVER = cache_entry("somebody else's recording.mp3", time.time())
+FAKE_CURRENT = cache_entry("recipe source-999k-r2-%d-%d.mp3" % (int(FIXED_MTIME), 24), time.time())
+FAKE_TAG = cache_entry("recipe source-96k-rX-%d-%d.mp3" % (int(FIXED_MTIME), 24), time.time())
+CURRENT_BODY = cache_entry(CURRENT_ENTRY.name, time.time(), b"the bytes of a conversion, cover included")
+DROPPED = transcode.drop_phone_copies_from_other_recipes()
+check("PW64 the small copies another recipe made are thrown away on the way in, and the current one stays",
+      DROPPED == 2 and not OLDER_ENTRY.exists() and not OTHER_ENTRY.exists()
+      and CURRENT_BODY.exists() and CURRENT_BODY.read_bytes() == b"the bytes of a conversion, cover included",
+      (DROPPED, [p.name for p in PHONE_COPIES.iterdir()]))
+check("PW65 the drop keeps its name guard: a profile this host has never written is not an entry, however close the shape",
+      not transcode.is_cache_entry(FAKE_CURRENT.name) and not transcode.is_cache_entry(FAKE_TAG.name)
+      and FAKE_CURRENT.exists() and FAKE_TAG.exists() and KEEP_FOREVER.exists(),
+      (FAKE_CURRENT.name, FAKE_TAG.name, [p.name for p in PHONE_COPIES.iterdir()]))
 
 HOST.stop()
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)

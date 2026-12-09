@@ -115,6 +115,36 @@ class SmallCopyHost(
      */
     val refuses = CopyOnWriteArrayList<String>()
 
+    /**
+     * Answer an ask for the first of these names with the second - the name, the size, the checksum and
+     * the bytes of a different recording, in the shape that was asked for.
+     *
+     * A phone that reads one frame out of turn does exactly this to itself for the rest of a folder: it is
+     * told the bytes coming next are `one.mp3`, they are the bytes of `two.mp3`, the checksum matches, and
+     * the file is filed under the name it was promised. A check for that has to be answered that way.
+     */
+    val answersAs = CopyOnWriteArrayList<Pair<String, String>>()
+
+    /**
+     * Send a `PONG` on the socket ahead of the answer to an ask for one of these names.
+     *
+     * That is what a warmer that was stopped after its `PING` was already sent leaves behind: a frame the
+     * host was entitled to answer, sitting unread in front of the answer a phone is about to ask for. Each
+     * name answers once.
+     */
+    val pingsBefore = CopyOnWriteArrayList<String>()
+
+    /**
+     * Cut this connection off [dropAfterFiles] files into a folder - once, and then back to answering.
+     *
+     * A phone whose radio went to sleep in the middle of a library does not get sent a reason. It stops being
+     * answered. A host that sends the first file of a folder and then hangs up on the phone is the closest
+     * thing a check can stand the phone's Wi-Fi down beside, and the reason it hangs up once is that a phone
+     * which asks again has to find its host there to ask it to.
+     */
+    var dropAfterFiles: Int = 0
+    private var sentSinceDrop = 0
+
     private var thread: Thread? = null
     @Volatile private var running = true
 
@@ -224,6 +254,13 @@ class SmallCopyHost(
     private fun pull(channel: FrameChannel, frame: JsonObject) {
         asked.add(frame)
         val name = FrameRead.text(frame, "filename")
+        // A `PONG` the phone has to step over before it gets this answer, as many as were put in the list
+        // for this name - the frame a stopped warmer's `PING` was answered with, and nobody was left to
+        // read it. Two of them queued is two of them sent, which is what a check about stepping over more
+        // than one has to be answered with.
+        while (pingsBefore.remove(name)) {
+            channel.send(buildJsonObject { put("status", Protocol.STATUS_PONG) })
+        }
         // A recording this host will not send: the answer a drive that has gone to sleep, or a file another
         // program has open, gets on a real PC - an `ERROR` and no bytes. The ask is still in [asked], which is
         // what tells a check that the phone asked once and not a hundred times.
@@ -240,7 +277,8 @@ class SmallCopyHost(
         val profile = if (transcodes) {
             Protocol.normalizePullProfile(FrameRead.text(frame, Protocol.PULL_PROFILE_KEY))
         } else ""
-        val source = File(library, name)
+        val asWas = answersAs.firstOrNull { it.first == name }?.second ?: name
+        val source = File(library, asWas)
         if (!source.isFile) {
             channel.send(buildJsonObject {
                 put("status", Protocol.STATUS_ERROR)
@@ -248,8 +286,8 @@ class SmallCopyHost(
             })
             return
         }
-        val payload = if (profile.isEmpty()) source.readBytes() else smallCopyBytes(name, profile)
-        val sentAs = if (profile.isEmpty()) name else Protocol.transcodedName(name, profile)
+        val payload = if (profile.isEmpty()) source.readBytes() else smallCopyBytes(asWas, profile)
+        val sentAs = if (profile.isEmpty()) asWas else Protocol.transcodedName(asWas, profile)
         val answer = buildJsonObject {
             put("status", Protocol.STATUS_SENDING)
             put("filename", sentAs)
@@ -266,6 +304,12 @@ class SmallCopyHost(
         channel.send(answer)
         channel.sink().write(payload)
         channel.sink().flush()
+        if (dropAfterFiles > 0 && ++sentSinceDrop >= dropAfterFiles) {
+            // The connection goes away with a file still owed on it, which is what a phone is left holding
+            // when a radio or a PC stops partway through a folder: no reason, and nothing more to read.
+            dropAfterFiles = 0
+            channel.close()
+        }
     }
 
     /** The bytes this host sends for a small copy: a fixed size per shape, with the shape inside them. */

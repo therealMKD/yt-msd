@@ -15,6 +15,7 @@
       "dir": "recv",
       "frame": {
         "chain_name": "Phone Test",
+        "copy_rev": 2,
         "files_count": 2,
         "protocol_version": 1,
         "status": "OK"
@@ -47,6 +48,7 @@
             "title": null
           }
         ],
+        "incomplete": 0,
         "status": "OK"
       }
     },

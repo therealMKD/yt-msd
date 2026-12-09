@@ -36,6 +36,18 @@ data class PullResult(
     val filename: String,
     val answeredProfile: String = Protocol.PULL_PROFILE_RAW,
     val bytes: Long = 0L,
+    /**
+     * **The `SENDING` that came back named another recording than the one this ask asked for.**
+     *
+     * A file transfer is a promise and a stream, and they belong to the same file only while nothing else
+     * is read from the socket between them. When something is read out of turn - a keepalive's `PONG` left
+     * unread on the socket by a warmer that was stopped after its `PING` was already sent, say - every
+     * answer of a folder comes back one ask behind, so each file is checked against the promise made for
+     * the file before it and *passes*, because the promise and the bytes are a matched pair; they are just
+     * a matched pair for a different recording. So an answer is checked against the ask it answers, and
+     * this says when they are not the same file. Nothing of it is written; the connection is put away.
+     */
+    val answeredOtherFile: Boolean = false,
 ) {
     /** Did this answer send a smaller copy than the [askedProfile] asked for? */
     fun isSmallCopy(askedProfile: String): Boolean =
@@ -210,6 +222,68 @@ class WireClient(
     }
 
     /**
+     * The next answer to an ask the phone made - with a keepalive's `PONG` stepped over.
+     *
+     * A `PING` a warmer sent is an ask the host answers whether that warmer is still there to read the
+     * answer or not. [stopWarm] asks a warmer to finish the frame it is in the middle of and then stand
+     * down, which is the right thing to do to a thread that is reading a socket - and it leaves the host
+     * entitled to answer a frame nobody is asking for any more. That `PONG` sits on the socket until the
+     * next ask reads it, and a phone that takes the next frame for its answer is then one frame behind for
+     * the rest of the connection: every file of a folder is checked against the promise made for the file
+     * before it, and passes. So a `PONG` read where an answer was asked for is not an answer, and the phone
+     * reads again.
+     *
+     * A `PONG` only, and only a few of them: anything else is the answer whatever it says, and a host that
+     * answers nothing but pings gets its connection put away rather than an endless read.
+     */
+    private fun answerToAsk(): JsonObject {
+        var stepped = 0
+        while (true) {
+            val frame = answer()
+            if (FrameRead.status(frame) != Protocol.STATUS_PONG) return frame
+            stepped++
+            if (stepped >= MAX_STRAY_PONGS) {
+                hangUp()
+                return buildJsonObject {
+                    put("status", Protocol.STATUS_ERROR)
+                    put("reason", "the host answered $stepped frames with nothing but pings")
+                }
+            }
+        }
+    }
+
+    /**
+     * Is [sentAs] - the name a host puts on its `SENDING` answer - a name for the recording [asked] asked
+     * for, in the shape [profile] asked for?
+     *
+     * Both ends name a small copy the same way (`docs/sync-protocol.md` section 2.1), but which name comes
+     * back depends on how old the host is: a host that knows the shape answers with the copy's own name
+     * (`title-96k-phone.mp3`), a host that does not answers with the file it was given (`title.mp3`), and a
+     * hosted folder can hold a file that already carries the tag of a copy made before the tag existed. All
+     * of those are the same recording: the check is about the recording, not the spelling.
+     */
+    private fun answersTheAsk(sentAs: String, asked: String, profile: String): Boolean {
+        val wanted = setOf(asked, baseName(asked))
+        val said = listOf(sentAs, baseName(sentAs))
+        if (said.any { it in wanted }) return true
+        val shape = Protocol.normalizePullProfile(profile)
+        if (shape.isEmpty()) return false
+        val askedAsOwnCopy = setOf(untagged(asked, shape), untagged(baseName(asked), shape))
+        return said.any { untagged(it, shape) in askedAsOwnCopy }
+    }
+
+    /** The last part of a hosted name: `New Folder/Song.mp3` is `Song.mp3`. */
+    private fun baseName(name: String): String = name.substringAfterLast('/').substringAfterLast('\\')
+
+    /** `Song-96k-phone.mp3` back to `Song.mp3`; a name carrying neither tag is its own. */
+    private fun untagged(name: String, shape: String): String {
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val suffix = if (dot > 0) name.substring(dot) else ""
+        return stem.removeSuffix(Protocol.TRANSCODE_SUFFIX).removeSuffix("-$shape") + suffix
+    }
+
+    /**
      * A frame going out, with the noticing that goes with it.
      *
      * The other half of the same fact: a write the socket refuses - a connection the host aborted, a host that
@@ -262,7 +336,7 @@ class WireClient(
      */
     fun index(timeoutMs: Int = Protocol.INDEX_TIMEOUT_MS): Pair<List<JsonObject>, String> {
         speak(buildJsonObject { put("cmd", Protocol.CMD_GET_INDEX) })
-        val answer = withReadTimeout(timeoutMs) { answer() }
+        val answer = withReadTimeout(timeoutMs) { answerToAsk() }
         if (FrameRead.status(answer) != Protocol.STATUS_OK) {
             lastIndexUnreadable = 0
             return emptyList<JsonObject>() to
@@ -285,7 +359,7 @@ class WireClient(
             put("sync_code", syncCode)
             put("client_ip", clientIp)
         })
-        val answer = answer()
+        val answer = answerToAsk()
         if (FrameRead.status(answer) != Protocol.STATUS_CONFIG) {
             val reason = FrameRead.reason(answer).ifEmpty { "the host refused without a reason" }
             return Triple(false, "Settings refused by the host: $reason. Nothing here was changed.", null)
@@ -340,12 +414,33 @@ class WireClient(
             put("filename", filename)
             if (profile.isNotEmpty()) put(Protocol.PULL_PROFILE_KEY, profile)
         })
-        val answer = answer()
+        // The answer to this ask of the phone's own - which is not necessarily the next frame on the
+        // socket, and is not necessarily about the file this ask asked for. Both are settled here, and
+        // nothing that follows may read the socket again before they are.
+        val answer = answerToAsk()
         if (FrameRead.status(answer) != Protocol.STATUS_SENDING) {
             return PullResult(false,
                 FrameRead.reason(answer).ifEmpty { "the host would not send $filename" }, filename)
         }
         val sentAs = FrameRead.text(answer, "filename").ifEmpty { filename }
+        // **The answer has to be about the file this ask asked for.** A `SENDING` that names some other
+        // recording means the phone is not reading the answer to its own ask: the socket is answering one
+        // ask behind, so the frame after this one is that other file's bytes, and the frame after those is
+        // the `SENDING` of the file after *that*. Reading on files every remaining file of a folder under
+        // the name of the file before it, and every checksum matches, because the bytes and the promise
+        // they were checked against come from the same frame. So the answer is bound to the ask here: the
+        // socket is put away before a byte of the answer can be read, and the caller is told it was
+        // answered the wrong file - which is a fault of the connection, and worth asking again for.
+        if (!answersTheAsk(sentAs, filename, profile)) {
+            hangUp()
+            return PullResult(
+                false,
+                "the host answered the ask for $filename with $sentAs",
+                filename,
+                Protocol.normalizePullProfile(profile),
+                answeredOtherFile = true,
+            )
+        }
         val size = FrameRead.long(answer, "filesize", 0L)
         val promised = FrameRead.text(answer, "sha256")
         // The shape the host said it is sending. A host with the field echoes it; a host built before it
@@ -406,6 +501,17 @@ class WireClient(
         }
     }
 
+    private companion object {
+
+        /**
+         * How many keepalive `PING` answers may be stepped over before the connection is given up on.
+         *
+         * One is the most a warmer can leave behind, however it was stopped. The room to be wrong about
+         * that is not a second or a third, but a handful: a connection that answers nothing but pings is
+         * not a connection that is going to answer a file, and reading it is a phone that never finishes.
+         */
+        const val MAX_STRAY_PONGS = 8
+    }
 }
 
 /**

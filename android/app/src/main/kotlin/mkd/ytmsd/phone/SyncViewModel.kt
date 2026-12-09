@@ -583,6 +583,40 @@ class SyncViewModel : ViewModel() {
     private var timer: ScheduledFuture<*>? = null
 
     /**
+     * The phone's own reason to stay awake, held while a chain's sync is asking a host for files.
+     *
+     * A sync is the one thing this app does that cannot survive the phone going to sleep - a socket does not
+     * buffer while a CPU does - and a person who puts the phone down mid-library means the library to keep
+     * coming. See [SyncKeepAwake] for why this is a wake lock and not a foreground service.
+     */
+    private var keepAwake: SyncKeepAwake? = null
+
+    /** Whether a sync is holding this phone awake right now. A check reads this; the person reads nothing. */
+    internal fun keepingAwakeForChecks(): Boolean = keepAwake?.isHeld == true
+
+    /**
+     * Every sync cycle this view model ordered, in the order it ordered them, by chain key.
+     *
+     * A check's only other way to tell a chain that was asked once from a chain whose connection dropped and
+     * was asked again is to read the status line and hope it caught the sentence, which is a check that
+     * depends on which of the two voices wrote the line last. This is the same fact with no timing in it.
+     */
+    private val syncOrders = CopyOnWriteArrayList<String>()
+    internal fun syncOrdersForChecks(): List<String> = syncOrders
+
+    /**
+     * When the last timed pass went out, and when this view model started.
+     *
+     * The interval's timer is a thread in this process, and a phone that has been sitting in a pocket with
+     * this app in the background does not run it - the pass that was due at eleven is running at noon, when
+     * the person lifts the phone, if it runs at all. The two numbers together are what makes a pass that is
+     * genuinely overdue run the moment the window comes back, and a pass that is not overdue stay off the
+     * radio ([autoSyncPassIfOverdue]).
+     */
+    private var lastAutoPassAt = 0L
+    private var startedAt = 0L
+
+    /**
      * The tags the phone has read off its own files, kept between the rows that name them.
      *
      * A file is asked once, and the answer is kept for as long as the file's bytes are the same, so a tab
@@ -620,6 +654,10 @@ class SyncViewModel : ViewModel() {
         sync = PhoneSync(context) { message -> setStatus(message) }
         tagCache = TagCache(sourceOf = { tagSourceForChecks ?: mediaTagSource })
         coverCache = CoverCache(File(context.filesDir, CoverCache.FOLDER_NAME))
+        // The phone's leave to stay awake while a chain is pulling, asked once here and taken up only by a
+        // sync that is actually running (see [SyncKeepAwake]).
+        keepAwake = SyncKeepAwake(context)
+        startedAt = System.currentTimeMillis()
         _chains.value = store!!.all()
         _interval.value = store!!.intervalMinutes()
         _developer.value = store!!.developerMode()
@@ -1527,24 +1565,48 @@ class SyncViewModel : ViewModel() {
                 setStatus("Syncing $title" + syncingFrom(chain.address) + " ...")
             }
             _queued.value = _queued.value - chain.key
+            // The phone's own reason to stay awake, held for exactly as long as this cycle is asking a host
+            // for files (see [SyncKeepAwake]). A person who starts a library and puts the phone in a pocket
+            // means it; a sync that stops because the phone took its radio to sleep is a sync that silently
+            // failed, and the person finds out twenty minutes later.
+            val awake = keepAwake
+            awake?.begin()
             try {
-                val outcome = phone.syncChain(
-                    chain,
-                    // A progress line is the sync's voice. Once a cancel has answered, the sync has no
-                    // voice: "Downloading [8/8]" said over a "Sync canceled" is a screen that says the
-                    // press did not work, to a person who watched the press happen.
-                    onProgress = { message ->
-                        if (pass == syncPass.get()) setStatus(message)
-                    },
-                    // Every file a sync keeps lands on the file page the moment it lands, because the file
-                    // page is a list of the files on the phone and a person watching a sync of a hundred
-                    // files is a person watching a list. The host's list of this sync is read by now, so
-                    // the rows are the host's rows with the phone's own bytes under them.
-                    onLanded = {
-                        _hostLists.value = _hostLists.value + (chain.key to phone.lastHostFiles)
-                        refreshPlaying()
-                    },
-                )
+                // The sync's two voices, built once because a cycle that has to be ordered twice says the
+                // same two things both times.
+                //
+                // A progress line is the sync's voice. Once a cancel has answered, the sync has no voice:
+                // "Downloading [8/8]" said over a "Sync canceled" is a screen that says the press did not
+                // work, to a person who watched the press happen.
+                val progress: (String) -> Unit =
+                    { message -> if (pass == syncPass.get()) setStatus(message) }
+                // Every file a sync keeps lands on the file page the moment it lands, because the file page
+                // is a list of the files on the phone and a person watching a sync of a hundred files is a
+                // person watching a list. The host's list of this sync is read by now, so the rows are the
+                // host's rows with the phone's own bytes under them.
+                val landed: (HostFile) -> Unit = {
+                    _hostLists.value = _hostLists.value + (chain.key to phone.lastHostFiles)
+                    refreshPlaying()
+                }
+                // Whether this failure is the wire and not the chain, which is the one kind a re-ask can
+                // fix. `wireFault` is what the cycle said when it knew; the words are what is left when the
+                // failure happened before a cycle could - opening a connection, reading a list.
+                fun worthAskingAgain(result: SyncOutcome) =
+                    !result.ok && (result.wireFault || SyncFault.connectionDropped(result.words))
+
+                var outcome = phone.syncChain(chain, onProgress = progress, onLanded = landed)
+                syncOrders += chain.key
+                var attempt = 1
+                while (attempt < SYNC_ATTEMPTS && pass == syncPass.get() && worthAskingAgain(outcome)) {
+                    attempt++
+                    Log.i("yt-msd", "sync ${chain.key}: the connection to the host stopped; ordering " +
+                        "attempt $attempt of $SYNC_ATTEMPTS")
+                    setStatus(retrySyncWords(title, attempt), StatusKind.INFO)
+                    runCatching { Thread.sleep(RETRY_PAUSE_MS) }
+                    if (pass != syncPass.get()) break
+                    outcome = phone.syncChain(chain, onProgress = progress, onLanded = landed)
+                    syncOrders += chain.key
+                }
                 // The record this cycle started with is as old as the cycle. A person who changed the
                 // quality, paused the chain, or bound it to a network while the cycle was running
                 // changed the stored chain; writing this older copy over the top of it would undo what
@@ -1580,7 +1642,8 @@ class SyncViewModel : ViewModel() {
                     Log.i("yt-msd", "sync ${synced.key}: canceled mid-pull, pulled=" + outcome.pulled)
                 }
                 Log.i("yt-msd", "sync ${synced.key}: ok=" + outcome.ok + " pulled=" + outcome.pulled +
-                    " deleted=" + outcome.deleted + " failed=" + outcome.failed.size)
+                    " deleted=" + outcome.deleted + " failed=" + outcome.failed.size +
+                    " wireFault=" + outcome.wireFault)
             } catch (problem: Exception) {
                 if (pass != syncPass.get()) {
                     // Cancel Sync hung up the socket this pull was reading. The file it was reading did not
@@ -1597,6 +1660,9 @@ class SyncViewModel : ViewModel() {
                 }
                 Log.w("yt-msd", "sync ${chain.key} stopped: ${problem.message}")
             } finally {
+                // The phone may go back to sleep: the wake lock is held for the asking and not a moment
+                // past it, whatever the cycle did - every file, half of them, or none of them.
+                awake?.end()
                 // A sync a cancel skipped over must not clear the flag of a sync a person ordered after
                 // the cancel.
                 if (pass == syncPass.get()) _syncing.value = null
@@ -1679,6 +1745,39 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
+     * Order every chain this phone follows to sync, now, in the order its cards are in.
+     *
+     * The desktop has this on every card's row and on its toolbar; a phone's cards are already one press
+     * each, and the press that reaches them is the header's - so the header's press carries both jobs, and
+     * the Sync page carries the button ([allChainsSyncWords] is what either of them says). A press is an
+     * order, so this reads no gate: a chain's pause and its Wi-Fi binding hold the timer back and nothing
+     * a person asked for, which is the rule `SyncGate` was written from and the same rule a card's Force
+     * Sync runs by.
+     *
+     * The chains are ordered in the order the cards are in, on the phone's one sync thread, one after
+     * another: four chains are four folders brought up to date, not four sockets fighting over one radio.
+     * The chains a press already has running or queued are named in [allChainsSyncWords] rather than
+     * ordered twice.
+     *
+     * Returns how many chains this press ordered, which is what a check reads and what the page says.
+     */
+    fun forceSyncAllChains(): Int {
+        val store = store ?: return 0
+        val cards = _chains.value
+        if (cards.isEmpty()) {
+            setStatus("This phone follows no chains yet. Add a chain to sync it.")
+            return 0
+        }
+        val already = cards.filter { it.key == _syncing.value || _queued.value.contains(it.key) }
+        val ordered = cards - already.toSet()
+        ordered.forEach { chain -> syncChain(store.find(chain.key) ?: chain, manual = true) }
+        setStatus(allChainsSyncWords(ordered.size, already.size))
+        Log.i("yt-msd", "every chain ordered: started=" + ordered.map { it.name } +
+            " already running or queued=" + already.map { it.name })
+        return ordered.size
+    }
+
+    /**
      * One timed pass over every chain.
      *
      * Public because it is the thing a check reads: the timer below calls nothing else. A pass that
@@ -1687,9 +1786,12 @@ class SyncViewModel : ViewModel() {
      * and a phone that stopped a pass at the first paused chain would leave the rest of a person's PCs
      * unsynced until the pause ended.
      */
-    fun autoSyncPass() {
+    fun autoSyncPass(now: Long = System.currentTimeMillis()) {
         val phone = sync ?: return
-        val now = System.currentTimeMillis()
+        // Written before the pass is handed out and not after it finishes: a pass that queues four chains
+        // takes an hour, and the next one is due by the interval from when this one started, not from when
+        // the last folder came down.
+        lastAutoPassAt = now
         val ssid = phone.currentSsid()
         _chains.value.forEach { chain ->
             if (_syncing.value == chain.key) return@forEach
@@ -1703,6 +1805,34 @@ class SyncViewModel : ViewModel() {
             }
             syncChain(chain, manual = false)
         }
+    }
+
+    /**
+     * Run a timed pass now, if the pass this phone's interval promised is overdue.
+     *
+     * The interval is a thread inside this process, and Android does not promise a backgrounded app its
+     * threads: a phone that went into a pocket at eleven with an hour's interval does not run the noon pass
+     * at noon - it runs it when the phone decides to give this app its threads back, which may be when the
+     * person lifts the phone, and may be an hour after that. This is the part that is in the app's own
+     * hands: the moment the window is back on screen, a pass that is genuinely late runs, and a pass that is
+     * not stays off the radio.
+     *
+     * A pass that never ran is measured from this view model's own start and not from nothing at all, so a
+     * phone that just opened is not "overdue" - the first pass the interval arms is already coming, three
+     * seconds after the window paints. Nothing runs over a chain that is already syncing or queued, and
+     * every chain still passes its own gates here exactly as it does on the timer, so a chain bound to the
+     * office Wi-Fi is still skipped on the kitchen sofa.
+     *
+     * Returns whether a pass ran, which is what a check reads.
+     */
+    fun autoSyncPassIfOverdue(now: Long = System.currentTimeMillis()): Boolean {
+        val minutes = _interval.value
+        if (minutes <= 0) return false
+        if (_syncing.value != null || _queued.value.isNotEmpty()) return false
+        val since = if (lastAutoPassAt > 0L) now - lastAutoPassAt else now - startedAt
+        if (since < minutes * 60_000L) return false
+        autoSyncPass(now)
+        return true
     }
 
     /**
@@ -2069,6 +2199,58 @@ class SyncViewModel : ViewModel() {
     companion object {
         /** The first timed pass is a little after the window opens, not on top of it. */
         const val FIRST_PASS_DELAY_MILLIS = 3_000L
+
+        /**
+         * How many times one chain's sync cycle is ordered when the connection to its host stops.
+         *
+         * Two, because the failure this exists for - a phone whose radio took a nap in the middle of a file
+         * (see [SyncKeepAwake]) - is fixed by the first re-ask, and a host that is genuinely off the network
+         * should not be knocked on four times by every chain a person follows. A cycle that brings a folder
+         * part way and drops the wire is a cycle whose next attempt reads the index, keeps what landed, and
+         * pulls from where it stopped, so a retry costs the files that did not arrive and nothing else.
+         */
+        const val SYNC_ATTEMPTS = 2
+
+        /**
+         * How long to sit before asking again, in milliseconds.
+         *
+         * Long enough for a radio that dropped a connection to have picked it back up, and short enough that
+         * a person watching the status line sees the second attempt start while they are still looking at the
+         * first. The worker sleeps and not the phone: this thread owns no socket and no screen.
+         */
+        const val RETRY_PAUSE_MS = 2_000L
+
+        /**
+         * What the phone says between a sync whose connection stopped and the second try at it.
+         *
+         * The re-ask has to be visible, because it costs a person time, and it has to say that this is the
+         * phone asking again and not the chain being broken - the difference [SyncFault] draws and the
+         * difference a person acts on.
+         */
+        fun retrySyncWords(title: String, attempt: Int): String =
+            "The connection to $title stopped. Starting $title again " +
+                "(try $attempt of $SYNC_ATTEMPTS) - the files that landed stay on the phone."
+
+        /**
+         * What the phone says when every chain it follows has been ordered to sync.
+         *
+         * The count is the sentence, because the question the press asks is whether all of them went; a chain
+         * already running or already queued is named rather than ordered twice, so a person who double-taps
+         * twice does not wonder whether they started something twice.
+         */
+        fun allChainsSyncWords(started: Int, alreadyWaiting: Int): String {
+            val ordered = when (started) {
+                0 -> "No chain was free to start"
+                1 -> "1 chain is syncing now"
+                else -> "$started chains are syncing now, one after the other"
+            }
+            val waiting = when (alreadyWaiting) {
+                0 -> ""
+                1 -> "  1 chain was already running or queued."
+                else -> "  $alreadyWaiting chains were already running or queued."
+            }
+            return "$ordered.$waiting"
+        }
 
         /**
          * A pause's durations, in seconds, in the order a card lists them, with the desktop's words.

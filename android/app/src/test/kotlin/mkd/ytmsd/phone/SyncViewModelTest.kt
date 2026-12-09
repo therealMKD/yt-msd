@@ -1470,5 +1470,243 @@ class SyncViewModelTest {
             scene.close()
         }
     }
+    /**
+     * A slow host, a chain on it, and that chain's first sync already finished.
+     *
+     * [SmallCopyHost.dropAfterFiles] and [SmallCopyHost.refuses] are what the two checks that use this make of
+     * the host: a folder whose answers stop partway, and a folder with one refusal inside it. Those are the
+     * two shapes a sync of a library fails in, and they want opposite answers from the phone.
+     */
+    private fun slowlyHostedChain(tag: String, names: List<String>): SlowScene {
+        val scene = slowlyHosted(tag, 0L, names)
+        scene.model.addRecordedChain("Front Room", "7301", scene.host.port)
+        assertTrue("the chain's first sync never finished: " + scene.model.status.value.text,
+            await(30_000) { (scene.model.chains.value.firstOrNull()?.lastSynced ?: 0L) > 0L })
+        // The phone's own timer is turned off before either check counts what a press ordered: the interval
+        // arms a pass a few seconds after the window paints, and a pass that lands in the middle of a check
+        // is a third sync nobody pressed.
+        scene.model.setInterval(0)
+        return scene
+    }
+
+    @Test
+    fun `a chain whose host stopped answering halfway down a folder is asked again, and its files land`() {
+        val names = listOf("one.mp3", "two.mp3", "three.mp3")
+        val scene = slowlyHostedChain("ytmsd-phone-wire-retry", names)
+        try {
+            val chain = scene.model.chains.value.first()
+            names.forEach { name -> File(scene.model.folderFor(chain), name).delete() }
+            // The host answers the first file of the next folder and then stops answering. A phone that reads
+            // that as its host refusing files says a file did not arrive and leaves two on the PC that nobody
+            // refused; a phone that reads it as the wire asks once more, and the ledger means the second ask
+            // is two files and not three.
+            scene.host.dropAfterFiles = 1
+            val orderedBefore = scene.model.syncOrdersForChecks().count { it == chain.key }
+            scene.model.forceSync(chain)
+
+            // The status line is not read here on purpose: the sync's words are written again the moment the
+            // second attempt starts, so a check that hoped to catch the first attempt's sentence is a check
+            // that depends on which of the two voices wrote the line last.
+            assertTrue("a sync whose connection stopped in the middle of a folder was never asked a second " +
+                    "time: " + scene.model.status.value.text,
+                await(30_000) {
+                    scene.model.syncOrdersForChecks().count { it == chain.key } >= orderedBefore + 2
+                })
+            assertTrue("the second ask did not bring the files the dropped connection left off: " +
+                    scene.model.filesForChain(chain).map { it.name },
+                await(30_000) { scene.model.filesForChain(chain).map { it.name }.sorted() == names.sorted() })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a chain whose host refused one of its files is not asked again`() {
+        val names = listOf("one.mp3", "two.mp3", "three.mp3")
+        val scene = slowlyHostedChain("ytmsd-phone-refused-once", names)
+        try {
+            val chain = scene.model.chains.value.first()
+            names.forEach { name -> File(scene.model.folderFor(chain), name).delete() }
+            // The other shape of a folder that does not finish: the host answered every ask, and one of its
+            // answers was no. A second ask asks the same no two seconds later and then says the same sentence
+            // as though it had found something new, so the phone does not ask.
+            scene.host.refuses += "two.mp3"
+            val orderedBefore = scene.model.syncOrdersForChecks().count { it == chain.key }
+            scene.model.forceSync(chain)
+
+            assertTrue("the sync whose file was refused never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.status.value.text.contains("did not arrive") })
+            // Longer than the pause a retry waits through, which is the point of waiting it: a phone that had
+            // read this refusal as a dropped connection would have ordered the chain again by now, and the
+            // count below would say two.
+            Thread.sleep(3_000L)
+            assertEquals("a host that refused one file was asked for the folder a second time",
+                orderedBefore + 1, scene.model.syncOrdersForChecks().count { it == chain.key })
+            assertTrue("the files the host did send did not land behind the one it refused: " +
+                    scene.model.filesForChain(chain).map { it.name },
+                scene.model.filesForChain(chain).map { it.name }.containsAll(listOf("one.mp3", "three.mp3")))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `Sync All puts every chain on the phone in line, the paused chain with the rest`() {
+        val scene = hosted("ytmsd-phone-sync-all")
+        try {
+            scene.connect("Front Room")
+            // The phone's own timer is off, and both cards' first syncs are finished, before the press below
+            // is pressed: a chain already working through its folder is left out of this press by design, and
+            // that design is a different check's business.
+            scene.model.setInterval(0)
+            scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
+            assertTrue("the second chain never appeared: " + scene.model.status.value.text,
+                await(30_000) { scene.model.chains.value.size >= 2 })
+            assertTrue("a card's own first sync never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.syncingKey.value == null })
+            Thread.sleep(1_500L)
+            val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
+            scene.model.pauseSync(kitchen, -1)
+            val kitchenOrders = scene.model.syncOrdersForChecks().count { it == kitchen.key }
+
+            // The press is an order, so it reads no gate: the same rule a card's own Force Sync runs by, and
+            // the reason a person who paused a chain that morning and then presses the header's Sync gets the
+            // folders they just asked for. The pause is stepped over and not lifted - the press that lifts a
+            // pause is the card's Resume.
+            assertEquals("the press did not order both cards on the phone", 2, scene.model.forceSyncAllChains())
+            // That the paused chain was ordered is what "stepped over the pause" means, and it is read here
+            // rather than off the card's last-synced line: the host every check here stands in front of
+            // answers one chain's exchange, so the second chain of the pair has nothing left to be answered
+            // with, and a failure it cannot be blamed for would hide the fact this check is about.
+            assertTrue("a paused chain was never ordered when a person pressed Sync All: " +
+                    scene.model.status.value.text,
+                await(30_000) {
+                    scene.model.syncOrdersForChecks().count { it == kitchen.key } > kitchenOrders
+                })
+            assertTrue("Sync All lifted a pause it was only meant to step over",
+                scene.model.chains.value.first { it.name == "Kitchen" }
+                    .isPausedAt(System.currentTimeMillis()))
+            // The count is the sentence, because the question a person asks after this press is whether all of
+            // them went.
+            assertEquals("the words for a press that ordered both cards",
+                "2 chains are syncing now, one after the other.",
+                SyncViewModel.allChainsSyncWords(2, 0))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `Sync All leaves the chain that is already pulling its files out of the press`() {
+        val names = (1..6).map { index -> "track$index.mp3" }
+        val scene = slowlyHosted("ytmsd-phone-sync-all-running", 900L, names)
+        try {
+            scene.model.addRecordedChain("Front Room", "7301", scene.host.port)
+            assertTrue("no card appeared: " + scene.model.status.value.text,
+                await(30_000) { scene.model.chains.value.isNotEmpty() })
+            val chain = scene.model.chains.value.first()
+            scene.model.forceSync(chain)
+            assertTrue("the chain that was ordered never took the phone's worker: " +
+                scene.model.status.value.text,
+                await(30_000) { scene.model.syncingKey.value == chain.key })
+
+            // The second press, which is the press a person makes because the first one might not have worked.
+            // The chain is pulling; ordering it twice is two copies of the same folder coming over one radio,
+            // so there is nothing for this press to order - and it says so instead of going quiet.
+            assertEquals("a press ordered the chain that is already pulling its files",
+                0, scene.model.forceSyncAllChains())
+            // The chain in front keeps pulling: a press that found nothing to order does not disturb it.
+            assertTrue("the sync that was running stopped because of a second press: " +
+                scene.model.status.value.text,
+                await(30_000) { scene.model.filesForChain(chain).map { it.name }.sorted() == names.sorted() })
+            // The line a press leaves behind is painted over by the sync in front of it every file it lands, so
+            // what a press that found nothing to order says is read from the rule that writes it.
+            assertEquals("the words for a press that found every chain already going",
+                "No chain was free to start.  1 chain was already running or queued.",
+                SyncViewModel.allChainsSyncWords(0, 1))
+            scene.model.cancelRunningSyncs()
+            assertTrue("canceling left the phone marked as syncing: " + scene.model.status.value.text,
+                await(5_000) { scene.model.syncingKey.value == null })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `an auto sync pass the phone slept through is made the moment the app comes back on screen`() {
+        val scene = hosted("ytmsd-phone-late-pass")
+        try {
+            val front = scene.connect("Front Room")
+            val synced = scene.model.chains.value.first { it.key == front.key }.lastSynced
+            scene.model.setInterval(60)
+            // Whatever the pass the re-armed interval was allowed to make has finished before this check asks
+            // about a pass two hours on, so the answer is the interval's and not a sync already in front of it.
+            Thread.sleep(4_000L)
+            assertTrue("a pass the interval armed never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.syncingKey.value == null })
+
+            // The pass this phone's timer was going to run at noon, on a phone that went into a pocket at
+            // eleven. Nothing ran at noon, because Android does not promise a backgrounded app its threads;
+            // this is the part that is in the app's own hands, and two hours on the interval is overdue.
+            val twoHoursOn = System.currentTimeMillis() + 2L * 60L * 60L * 1_000L
+            assertTrue("a pass two hours late on an hour's interval was not run: " +
+                scene.model.status.value.text, scene.model.autoSyncPassIfOverdue(twoHoursOn))
+            assertTrue("the late pass did not reach the chain: " + scene.model.status.value.text,
+                await(30_000) {
+                    scene.model.chains.value.first { it.key == front.key }.lastSynced > synced
+                })
+            assertTrue("a late pass was counted as made before it finished, so the next one is not overdue: " +
+                scene.model.status.value.text, await(30_000) { scene.model.syncingKey.value == null })
+
+            // The pass that was late has now been made, so the same question 59 minutes later - inside the
+            // interval - is answered no. This is what keeps a person lifting the phone six times from putting
+            // six passes on the radio.
+            assertFalse("a pass inside the interval after a late pass was run again",
+                scene.model.autoSyncPassIfOverdue(twoHoursOn + 59L * 60L * 1_000L))
+            // An hour after the pass that was made, the next one is due again.
+            assertTrue("an interval after a made pass was not overdue: " + scene.model.status.value.text,
+                scene.model.autoSyncPassIfOverdue(twoHoursOn + 61L * 60L * 1_000L))
+
+            // An interval of nothing is a person's decision to be the one who wakes the radio.
+            scene.model.setInterval(0)
+            assertFalse("a phone with no interval ran a pass",
+                scene.model.autoSyncPassIfOverdue(twoHoursOn + 24L * 60L * 60L * 1_000L))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a sync holds the phone awake while it is pulling its files, and lets go when it is over`() {
+        val names = listOf("one.mp3", "two.mp3")
+        val scene = slowlyHosted("ytmsd-phone-keep-awake", 1_500L, names)
+        try {
+            scene.model.addRecordedChain("Front Room", "7301", scene.host.port)
+            assertTrue("the chain's first sync never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.chains.value.first().lastSynced > 0L })
+            // The first sync is over, and with it the phone's reason to stay awake. A wake lock the phone
+            // forgot to put back is a phone that runs its battery down for a sync that finished an hour ago.
+            assertTrue("the phone was still holding itself awake after its sync finished: " +
+                scene.model.status.value.text, await(5_000) { !scene.model.keepingAwakeForChecks() })
+
+            val chain = scene.model.chains.value.first()
+            names.forEach { name -> File(scene.model.folderFor(chain), name).delete() }
+            scene.model.forceSync(chain)
+            // Two files a second and a half apiece is the window this check reads. The phone is asking its host
+            // for files, and a phone doing that is a phone that cannot be allowed to put its radio to sleep -
+            // which is the whole failure a person with the phone in a pocket experiences as "the sync stopped
+            // and nobody told me until tonight".
+            assertTrue("a sync that was pulling files did not hold the phone awake: " +
+                scene.model.status.value.text,
+                await(5_000) { scene.model.keepingAwakeForChecks() })
+            assertTrue("the sync that held the phone awake never finished: " + scene.model.status.value.text,
+                await(30_000) { scene.model.filesForChain(chain).map { it.name }.sorted() == names.sorted() })
+            assertTrue("the phone was still holding itself awake once its sync was over: " +
+                scene.model.status.value.text, await(5_000) { !scene.model.keepingAwakeForChecks() })
+        } finally {
+            scene.close()
+        }
+    }
 }
+
 

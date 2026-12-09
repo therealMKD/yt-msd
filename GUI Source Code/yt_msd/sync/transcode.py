@@ -35,6 +35,19 @@ names a second shape of every file in the library.
   `PHONE_COPY_IDLE_SECONDS` - a copy nobody has pulled in half an hour is a copy the phone already
   holds, and the next phone that wants it pays one ffmpeg run.
 
+  An entry is named for the recipe that made it (`recipe_tag`, part of every name `cache_path_for`
+  writes), because the *shape* of a copy changes with the recipe and its source does not: the copies
+  made before the recording's own cover began being carried into them were the same name, in the same
+  profile, under the same source date and size as the ones that carry it. A phone cannot tell those
+  two files apart by looking at its own folder - a 96k copy made without a picture and a 96k copy made
+  with one are both smaller than the host's file and hashed over bytes the index never named - so the
+  host reports `PHONE_COPY_REV` on `AUTH` and a phone re-asks for what it took under an older recipe.
+  That re-ask is only worth anything if this host answers it with the new bytes, which is what the
+  revision in the name guarantees: an entry made by a recipe this program no longer runs is not the
+  file this program would name, and `drop_phone_copies_from_other_recipes` takes those entries off the
+  disk on the way in, so a cache folder that outlived an upgrade - a crash before the exit clear, a
+  cache pointed at a folder an older yt-msd filled - cannot hand a phone a stale copy again.
+
 What decides an entry's age is its last touch and not its date on disk: `cache_path_for` keys the entry
 on the source's date, so a conversion made now of a recording downloaded last month has last month in
 its name, and sweeping by date alone would delete a conversion the moment it is made.
@@ -78,6 +91,11 @@ PHONE_COPY_IDLE_SECONDS = 1800.0
 # conversion cannot outlive the session that started it.
 _CACHE_SUFFIXES = (".mp3", ".part")
 
+
+# The tag that says which conversion recipe an entry was made by, written into every cache name by
+# `recipe_tag` and read back by `entry_recipe`. `r2`, for the recipe that carries a recording's own
+# cover into its small copy; the entries written before this tag existed name no recipe at all.
+RECIPE_TAG_PREFIX = "r"
 
 # How many threads ffmpeg uses for each conversion, and how many conversions run in parallel.
 # Both are read from the host's `normalization_threads` (the same Settings value the normalizer uses):
@@ -145,26 +163,71 @@ def last_touch_for(path) -> float:
     return max(_LAST_USE.get(path, 0.0), written)
 
 
+def _entry_parts(name: str) -> Optional[Tuple[str, str, Optional[str], str, str]]:
+    """The five parts of a cache entry's own name: the source's stem, the profile, the recipe (or
+    `None` for the shape written before the recipe was in the name), the source's date and the
+    source's size. `None` when the name is not an entry's name at all.
+    """
+    stem = name[: -len(".part")] if name.endswith(".part") else name
+    if not stem.endswith(".mp3"):
+        return None
+    body = stem[: -len(".mp3")]
+    # The name this module writes now: stem, profile, recipe, source date, source size. A stem that
+    # carries hyphens of its own is read from the right, so only the last four are the entry's.
+    five = body.rsplit("-", 4)
+    if len(five) == 5 and _is_recipe_tag(five[2]):
+        source_stem, profile, revision, written, size = five
+        if source_stem and profile in protocol.TRANSCODE_PROFILES and written.isdigit() and size.isdigit():
+            return source_stem, profile, revision, written, size
+    # The name this module wrote before the recipe was part of it - stem, profile, source date,
+    # source size. Read as an entry so the sweeps can still take what an older yt-msd left behind;
+    # `entry_recipe` answers `None` for these, which is what makes them a different recipe's bytes.
+    four = body.rsplit("-", 3)
+    if len(four) != 4 or not four[0]:
+        return None
+    source_stem, profile, written, size = four
+    if profile in protocol.TRANSCODE_PROFILES and written.isdigit() and size.isdigit():
+        return source_stem, profile, None, written, size
+    return None
+
+
+def _is_recipe_tag(token: str) -> bool:
+    """Whether a name's third-from-last part is this module's recipe tag: `r2`, and not `128k`."""
+    return (len(token) > len(RECIPE_TAG_PREFIX) and token.startswith(RECIPE_TAG_PREFIX)
+            and token[len(RECIPE_TAG_PREFIX):].isdigit())
+
+
+def entry_recipe(name) -> Optional[int]:
+    """Which conversion recipe an entry was made by, and `None` when the name is from before the
+    recipe was written into it.
+
+    `None` is an answer and not a shrug: an entry that names no recipe was made by the first recipe
+    there ever was - `protocol.LEGACY_PHONE_COPY_REV` - and that is a recipe this program may no
+    longer be running.
+    """
+    parts = _entry_parts(str(name))
+    if parts is None:
+        return None
+    if parts[2] is None:
+        return protocol.LEGACY_PHONE_COPY_REV
+    return int(parts[2][len(RECIPE_TAG_PREFIX):])
+
+
 def is_cache_entry(name) -> bool:
     """Say whether a file name in the cache folder is an entry this module wrote.
 
     Both sweeps ask this before they delete, and it is the one protection a sweep of derived audio
-    needs. `cache_path_for` writes a name with four parts at the end - the source's stem, the
-    profile, the source's date, the source's size - and a file that does not carry all four is a file
-    this module did not write: a recording a person dropped into the folder, a copy an older version
-    of this cache wrote in a shape this one does not use, a file the folder's owner keeps for some
-    reason of their own. Deleting those is not what a cache sweep is for, and a name test the sweep
-    does not pass is a file that stays where it is.
+    needs. `cache_path_for` writes a name with five parts at the end - the source's stem, the
+    profile, the recipe, the source's date, the source's size - and a file that does not carry them
+    is a file this module did not write: a recording a person dropped into the folder, a copy an
+    older version of this cache wrote in a shape this one does not use, a file the folder's owner
+    keeps for some reason of their own. Deleting those is not what a cache sweep is for, and a name
+    test the sweep does not pass is a file that stays where it is.
+
+    Both shapes this module has ever written pass: the four-part name of an older build is still an
+    entry this module wrote, and the sweep's whole point is that it can clean up after itself.
     """
-    name = str(name)
-    stem = name[: -len(".part")] if name.endswith(".part") else name
-    if not stem.endswith(".mp3"):
-        return False
-    parts = stem[: -len(".mp3")].rsplit("-", 3)
-    if len(parts) != 4 or not parts[0]:
-        return False
-    _, profile, written, size = parts
-    return profile in protocol.TRANSCODE_PROFILES and written.isdigit() and size.isdigit()
+    return _entry_parts(str(name)) is not None
 
 
 def set_threads(n: int) -> int:
@@ -201,18 +264,28 @@ def ffmpeg_path() -> Optional[str]:
     return found
 
 
+def recipe_tag(revision: Optional[int] = None) -> str:
+    """The part of a cache entry's name that says which recipe made it: `r2`.
+
+    One place writes it, and `entry_recipe` is the one place that reads it back, so a recipe change
+    cannot leave half the names in the folder speaking the old shape.
+    """
+    return "%s%d" % (RECIPE_TAG_PREFIX, int(protocol.PHONE_COPY_REV if revision is None else revision))
+
+
 def cache_path_for(source, profile: str, root=None) -> Path:
     """The cache entry holding `source` converted to `profile`, under `root` (the default root when
     none is named).
 
-    Name, size and date, exactly as the header says. A source that has not changed names the entry it
-    already has; a source that has changed cannot name it.
+    Name, profile, recipe, size and date, exactly as the header says. A source that has not changed
+    names the entry it already has; a source that has changed cannot name it - and neither can the
+    recipe this program converts by, which is what the revision in the middle of the name is for.
     """
     source = Path(source)
     stat = source.stat()
     stamp = f"{int(stat.st_mtime)}-{stat.st_size}"
     tag = protocol.normalize_pull_profile(profile)
-    return (Path(root) if root else _ROOT) / f"{source.stem}-{tag}-{stamp}.mp3"
+    return (Path(root) if root else _ROOT) / f"{source.stem}-{tag}-{recipe_tag()}-{stamp}.mp3"
 
 
 def _conversion_command(ffmpeg: str, source: Path, profile: str, sink: Path) -> list:
@@ -380,6 +453,37 @@ def clear_phone_copies() -> int:
             except OSError:
                 pass
         _LAST_USE.clear()
+        return gone
+
+
+def drop_phone_copies_from_other_recipes(revision: Optional[int] = None) -> int:
+    """Throw away the conversions this host's recipe did not make, and answer how many went.
+
+    A cache hit is the answer a phone gets, and a hit is decided by name alone. So the day a copy's
+    shape changes without its source changing - the recording's own cover began being carried into
+    small copies, and the 96k copy of an untouched recording became a different file under the old
+    name - a host that kept its cache folder would go on handing out the older bytes to phones it had
+    just told, with `copy_rev`, that its copies were newer. The phone would take the old file, write
+    down the new revision beside it, and never ask again: the exact way a person ends up with four
+    hundred pictureless copies and a phone fetching a picture for every one of them off the web.
+
+    The name carries the recipe for that reason, and this function is the tidy-up: it runs on the way
+    into a session, beside `clear_phone_copies`, so an install that updated over the top of a cache
+    folder it left behind loses the entries that folder can no longer mean. Entries are still only
+    deleted when their names are ones this module wrote (`is_cache_entry`), which is how a cache
+    pointed at a folder a person shares with other things keeps everything it was never told to hold.
+    """
+    wanted = int(protocol.PHONE_COPY_REV if revision is None else revision)
+    with _CACHE_LOCK:
+        gone = 0
+        for stray in [p for suffix in _CACHE_SUFFIXES for p in _ROOT.glob("*" + suffix)
+                      if is_cache_entry(p.name) and entry_recipe(p.name) != wanted]:
+            try:
+                stray.unlink()
+                gone += 1
+            except OSError:
+                pass
+            _LAST_USE.pop(stray, None)
         return gone
 
 

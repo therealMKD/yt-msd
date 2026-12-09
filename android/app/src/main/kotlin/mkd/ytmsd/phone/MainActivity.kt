@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     internal lateinit var settingsButton: Button
     internal lateinit var addChainButton: Button
     internal lateinit var cancelButton: Button
+    internal lateinit var forceAllButton: Button
 
     /** The player page's tabs, the tab strip's own row of presses. The tab strip and the search tab's
      *  pane take the same place on the page: the list of a chain's songs, and the words of the tab that
@@ -210,6 +211,15 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** Which row was pressed twice. A row pressed once is the row the bar works on; a row pressed twice is
      *  the press that takes the file and plays it. */
     private val rowTaps = RowTaps()
+
+    /**
+     * Which header press was made twice. The header's Sync press is made once to open the page that shows
+     * what a sync is doing, and twice to order every chain to sync without opening that page - a person
+     * standing in the car with the app open is a person who wants the next songs on the phone, not a person
+     * who wants to look at cards. [RowTaps] is the app's own rule for the pair of presses that mean more
+     * than one press does (see [pressSyncHeader]), and its window is the window this one uses.
+     */
+    private val syncTaps = RowTaps()
 
     /** The clock the double tap is measured on. A window check names its own clock, because a check cannot
      *  make a phone's clock run two taps half a second apart. */
@@ -478,6 +488,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     override fun onResume() {
         super.onResume()
         startTicker()
+        // The phone has handed this window its screen back, which is the moment the app can first know that
+        // the interval's timer has been asleep with it. A pass that came due while the window was away runs
+        // now, and a pass that is not due stays off the radio ([autoSyncPassIfOverdue]).
+        model.autoSyncPassIfOverdue()
     }
 
     /**
@@ -822,7 +836,13 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             View(this),
             LinearLayout.LayoutParams(0, 0, 1f),
         )
-        syncButton = topButton("Sync", "Sync") { showSyncPage() }
+        // The header's Sync press has two jobs: once opens the page that shows what the syncs are doing, twice
+        // in a row orders every chain to sync (see [pressSyncHeader]). A long press is the only way a phone
+        // asks a control what it does, so the tooltip has to carry both jobs - while the button's own name,
+        // which is what a screen reader reads out, stays the one word the press is. The same split the play
+        // bar's seek makes between its content description and its tooltip.
+        syncButton = topButton("Sync", "Sync") { pressSyncHeader() }
+        syncButton.tooltipText = "Sync - press twice to sync every chain"
         settingsButton = gearButton { showSettingsPage() }
         header.addView(syncButton)
         header.addView(settingsButton)
@@ -1112,11 +1132,20 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // are on the screen: it is the press for the sync that is running under their eyes, and the page
         // it belongs to is the page that shows what it stopped.
         //
-        // Both are drawn at the page's own size - a quarter off the app's press - so the header's presses and
-        // the presses on the cards below them are the same size, and a screen of chains is read without the
-        // header's two words taking the room three of a card's would.
+        // Sync All sits to the left of both. It is the press a person can find without hunting for the pair
+        // of presses the header carries (see [pressSyncHeader]) - the visible half of the same order - and it
+        // is the press a person who cannot see a chain's card wants most: the chain that has not pulled its
+        // new songs is on a card at the bottom of a scrolling page.
+        //
+        // All three are drawn at the page's own size - a quarter off the app's press - so the header's presses
+        // and the presses on the cards below them are the same size, and a screen of chains is read without
+        // the header's words taking the room three of a card's would.
+        forceAllButton = topButton("Sync All", "Sync All", small = true) {
+            model.forceSyncAllChains()
+        }
         cancelButton = topButton("Cancel Sync", "Cancel Sync", small = true) { model.cancelRunningSyncs() }
         addChainButton = topButton("Add Chain", "Add Chain", small = true) { showAddChainPage() }
+        header.addView(forceAllButton)
         header.addView(cancelButton)
         header.addView(addChainButton)
         Rounded.spaced(header)
@@ -1852,6 +1881,33 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         addChainPage.visibility = View.GONE
         settingsPage.visibility = View.GONE
         putKeyboardAway()
+    }
+
+    /**
+     * The header's Sync press, which has two jobs and tells them apart by the same rule the player's rows
+     * already use.
+     *
+     * Once, it opens the page that shows what the syncs are doing. Twice inside [RowTaps]'s window, it also
+     * orders every chain this phone follows to sync now - the press for a person who is not looking at a
+     * chain card at all, in a car or with the phone still in a pocket, who wants the next songs to come.
+     *
+     * A double press opens the page all the same, because the page is where the answer to "did they all
+     * start" is: the cards, the spinning one, and the line naming the chains waiting behind it. A press that
+     * started four syncs and showed nothing would be a press a person cannot trust.
+     *
+     * [RowTaps] is the app's one rule for the pair of presses that mean more than one press does, and this
+     * press uses it with one key of its own - the header's row is not a list of rows, but the window that
+     * makes two taps one intention is the same window everywhere, and two implementations of it is how a
+     * person ends up with a control that decides on its own.
+     */
+    private fun pressSyncHeader() {
+        if (syncTaps.tapped(ALL_CHAINS_TAP_KEY, tapClockForChecks())) {
+            // The pair is spent: a third press is a single press again, and not a second order of the same
+            // four chains while the first order is still working through them.
+            syncTaps.forget()
+            model.forceSyncAllChains()
+        }
+        showSyncPage()
     }
 
     private fun showAddChainPage() {
@@ -3485,6 +3541,16 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
         internal const val PAGE_PLAYER = "player"
         internal const val PAGE_SYNC = "sync"
+
+        /**
+         * The key the header's Sync press is remembered under, so [RowTaps] can tell a pair of presses on it
+         * from a pair on anything else.
+         *
+         * It is a name and not a file's name, which is what [RowTaps]'s rows are keyed by: the header holds
+         * one control, and nothing a list can repaint under a person's finger.
+         */
+        private const val ALL_CHAINS_TAP_KEY = "sync every chain"
+
         internal const val PAGE_ADD_CHAIN = "add-chain"
         internal const val PAGE_SETTINGS = "settings"
 

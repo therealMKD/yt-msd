@@ -522,6 +522,13 @@ class BootstrapMixin:
     #   while open     - `_sweep_phone_copies_now`, every PHONE_COPY_SWEEP_INTERVAL_MS, for the copies
     #                    no phone has asked for in transcode.PHONE_COPY_IDLE_SECONDS
     #
+    # A fourth rule runs beside the first and the third: the small copies made by a conversion recipe
+    # this yt-msd no longer runs are dropped (`transcode.drop_phone_copies_from_other_recipes`),
+    # because a cache hit is chosen by name and an old recipe's bytes are not the bytes this host tells
+    # a phone it now makes. The clear would take them anyway; the drop is what makes an upgrade that
+    # left the folder behind - or a cache pointed at a folder an older yt-msd filled - unable to hand
+    # a phone a copy it will never ask for again.
+    #
     # The rule is here and not in `sync/transcode.py` because this is the program that knows when a
     # session begins and ends. The cache's own module keeps the entries, the lock over them, the
     # touches that say an entry is in use, and the two folder sweeps.
@@ -550,7 +557,11 @@ class BootstrapMixin:
         """
         try:
             self._phone_copy_cache_root()
-            return transcode.clear_phone_copies()
+            # Dropped first: a folder this yt-msd did not fill is a folder whose entries mean the
+            # recipe of the yt-msd that did fill it, and the clear below is the one thing that cannot
+            # be relied on to notice - a locked file, a drive that has gone to sleep.
+            gone = transcode.drop_phone_copies_from_other_recipes()
+            return gone + transcode.clear_phone_copies()
         except Exception:
             return 0
 
@@ -587,6 +598,10 @@ class BootstrapMixin:
         def _sweep():
             try:
                 transcode.set_phone_copy_root(root)
+                # A host whose cache folder was changed under it - the Settings box pointed at a
+                # folder an older yt-msd filled - has no start-up clear coming to fix that, so the
+                # sweep that is already walking the folder takes the other recipe's entries too.
+                transcode.drop_phone_copies_from_other_recipes()
                 transcode.sweep_phone_copies()
             except Exception:
                 pass

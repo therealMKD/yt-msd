@@ -186,6 +186,13 @@ before the field, which is revision 1 (`LEGACY_PHONE_COPY_REV`) - the recipe eve
 out of. A client that treats a copy it pulled under an older revision as current is a client holding files it
 should be asking for again.
 
+A re-ask is only worth a phone making if the host answers it with the new bytes, and a host picks the copy it
+sends by name alone: `sync/transcode.py` writes the revision into every conversion cache entry's name
+(`recipe_tag` - `song-96k-r2-1700000000-7341123.mp3`), so a copy made by a recipe this host no longer runs is
+not the file this host would name for that recording, and `drop_phone_copies_from_other_recipes` clears such
+entries when a session starts and on every idle sweep. Without that, a phone told `copy_rev` had moved would
+be handed the old pictureless file, write down the new revision beside it, and never ask again.
+
 Anything that is not `AUTH`, sent first, is refused: `{"status": "ERROR", "reason": "Expected AUTH command"}`.
 A host that refuses answers **once** and closes; a client must read one answer and stop.
 
@@ -236,6 +243,18 @@ the promised `sha256`, and only then renames. A half file left at the final name
 failed transfer leaves the previous copy untouched.
 
 A host will not send a file that is not an audio file: `File not found or not an audio file`.
+
+**A `SENDING` is only the answer to the `PULL_FILE` whose name it repeats.** The promise and the stream are
+the same file only while nothing else is read from that socket between them. A client that reads a frame it
+was not owed - the `PONG` a keepalive sent a moment before it was stood down to ask for a file, answered once
+nobody is left to read it - takes the bytes that follow, writes them under the name it asked for, and judges
+them against the checksum that came with those bytes. Every check it can run passes, because the promise and
+the bytes are a matched pair; they are a matched pair for a different recording. So a client holds an answer
+to the ask it answers: the name a `SENDING` carries is the name that was asked for, or that same name with
+the small-copy tag on it (`title-96k-phone.mp3` for `title.mp3`), and a `PONG` read where an answer was asked
+for is not an answer but a frame to step over. Anything else says the two ends are no longer reading the same
+stream, and the client puts that connection away and asks again on a fresh one - rather than a whole folder
+filed one recording behind, under names that outlive it.
 
 ### `GET_CONFIG` - the host's settings
 

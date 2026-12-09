@@ -683,4 +683,151 @@ class ChainSyncTest {
         assertEquals("a phone that had its record emptied asked its host for a file it is holding: " +
             second.words, 0, second.pulled)
     }
+    @Test
+    fun `a sync whose host stops answering halfway through a folder says it was the connection`() {
+        // The screen coming down, a radio taking a power-save nap, a PC's Wi-Fi dropping a frame: none of these
+        // send the phone a reason. The answers stop. A sync that reads that as "the host would not send these
+        // files" sends a person off to check a sync code that was never wrong; a sync that reads it as the wire
+        // is a sync worth asking once more, because the half that landed stayed landed and the next ask starts
+        // from there.
+        val scene = Transcoding("wire-dropped", mapOf("a.mp3" to 9_000, "b.mp3" to 9_000, "c.mp3" to 9_000))
+        scene.host.dropAfterFiles = 1
+        val outcome = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+
+        assertFalse("a sync whose host stopped answering called itself finished: " + outcome.words, outcome.ok)
+        assertTrue("a sync whose host stopped answering did not say the connection went: " + outcome.words,
+            outcome.wireFault)
+        assertEquals("the file that came over before the connection went is not counted as brought: " +
+            outcome.pulled, 1, outcome.pulled)
+        assertEquals("the phone is not holding the one file the dropped connection managed to bring: " +
+            scene.landed(), listOf("a.mp3"), scene.landed())
+        assertEquals("a folder the connection ran out in front of is not described as a folder of failures: " +
+            outcome.failed, listOf("b.mp3", "c.mp3"), outcome.failed)
+
+        // The ask again, told here one level below the sync cycle that makes it: a fresh connection, the
+        // chain's own record of the file it already has, and the two that are owed. This is the whole reason a
+        // dropped wire is worth retrying - the retry is short because the ledger is honest.
+        val again = scene.connected()
+        val second = syncingOn(scene, again).run(again, scene.list(again))
+        assertTrue("the ask after a dropped connection did not finish the folder: " + second.words, second.ok)
+        assertFalse("a sync that came down clean said the connection had gone", second.wireFault)
+        assertEquals("the re-ask did not bring the files the dropped connection left off: " + scene.landed(),
+            listOf("a.mp3", "b.mp3", "c.mp3"), scene.landed())
+        assertEquals("the re-ask pulled the file the phone already had: " + second.pulled, 2, second.pulled)
+    }
+
+    @Test
+    fun `a file the host would not send is not read as a connection that went`() {
+        // The other half of the same line on the screen, and the half a second ask cannot fix: the host
+        // answered, and what it said was no. Nothing about this failure is a wire, and a phone that retried it
+        // would buy the same sentence twice.
+        val scene = Transcoding("host-refused", mapOf("a.mp3" to 9_000, "b.mp3" to 9_000))
+        scene.host.refuses += "b.mp3"
+        val outcome = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+
+        assertFalse("a sync whose file the host refused called itself finished: " + outcome.words, outcome.ok)
+        assertFalse("a host that refused one of two files was read as a connection that gave out: " +
+            outcome.words, outcome.wireFault)
+        assertEquals("the file that came over before the refusal is not counted as brought: " + outcome.pulled,
+            1, outcome.pulled)
+        assertEquals(listOf("a.mp3"), scene.landed())
+    }
+
+    /**
+     * A `PULL_FILE` is a promise and a stream on one socket, with nothing between them but the order they
+     * are read in. A phone that reads a frame it was not owed takes the bytes that follow it, files them
+     * under the name it is asking for, and every checksum it can run says they arrived whole - which they
+     * did, for a different recording than the one it asked for. A whole folder is then one answer behind:
+     * rows that name one track lying over files that play another, and a recording the phone will not ask
+     * for again because a file with its name is sitting right there.
+     */
+    @Test
+    fun `a host that answers an ask with another recording does not fill the phone with it`() {
+        val scene = Transcoding("answered-wrong", mapOf("a.mp3" to 9_000, "b.mp3" to 9_000, "c.mp3" to 9_000))
+        // The first ask of the folder is answered with another recording: its name, its size, its checksum
+        // and its bytes. `a.mp3` is what the phone asked for and what the phone's page will say it holds.
+        scene.host.answersAs += ("a.mp3" to "b.mp3")
+        val outcome = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+
+        assertFalse("a sync answered another recording called itself finished: " + outcome.words, outcome.ok)
+        // Not a file a re-ask can turn into a yes, and not only this file either - whatever is read next off
+        // that socket is answered for the wrong file too. So the cycle says it was the connection, and the
+        // ask again that follows finds the host on a connection of its own.
+        assertTrue("a sync answered another recording did not say the connection went: " + outcome.words,
+            outcome.wireFault)
+        // Nothing was filed. The bytes on offer were never read, so no recording of this folder sits on the
+        // phone under a name that is not its own - which is the whole of the point, since a phone cannot
+        // tell afterwards which of a hundred files to believe.
+        assertEquals("a phone filed a recording under the name of the recording it asked for: " +
+            scene.landed(), emptyList<String>(), scene.landed())
+        // And it stopped asking. Two files were still owed, and working through them over a wire that has
+        // started answering out of turn is exactly what the check above is for.
+        assertEquals("a phone kept asking its host over a wire that had answered the wrong file: " +
+            scene.host.asked.map { FrameRead.text(it, "filename") },
+            listOf("a.mp3"), scene.host.asked.map { FrameRead.text(it, "filename") })
+        assertEquals("the files a shifted wire left unasked are not named among the failures: " +
+            outcome.failed, listOf("a.mp3", "b.mp3", "c.mp3"), outcome.failed)
+
+        // The ask again, on a connection of its own, now that the host has stopped answering out of turn.
+        // This is the half that matters to a person's library: the mismatched file was never filed, so the
+        // chain's record says nothing about it, and the next cycle asks for everything - which is the only
+        // way a recording the shifted wire skipped over ever comes down.
+        scene.host.answersAs.clear()
+        val again = scene.connected()
+        val repaired = syncingOn(scene, again).run(again, scene.list(again))
+        assertTrue("the sync after a shifted answer did not finish the folder: " + repaired.words, repaired.ok)
+        assertFalse("a sync that came down clean said the connection had gone", repaired.wireFault)
+        assertEquals("the ask after a shifted answer did not bring every recording of the folder: " +
+            scene.landed(), listOf("a.mp3", "b.mp3", "c.mp3"), scene.landed())
+        listOf("a.mp3", "b.mp3", "c.mp3").forEach { name ->
+            assertTrue("the file the phone holds as $name is not built from $name's own bytes",
+                scene.holdsTheCopyOf(name))
+        }
+    }
+
+    /**
+     * The frame that shifts a folder is most likely a `PONG` the phone's own warmer left behind: a `PING`
+     * sent a moment before the warmer was stood down to ask for a file, and answered once nobody was left
+     * to read it. Stepping over it is the difference between a folder that fills up and a folder that is
+     * quietly, permanently wrong.
+     */
+    @Test
+    fun `a keepalive pong left on the socket does not shift the folder`() {
+        val scene = Transcoding("stray-pong", mapOf("a.mp3" to 9_000, "b.mp3" to 9_000))
+        // Two ahead of the first ask, because the phone's warmer can leave more than one `PING` behind on
+        // a connection it is about to use for a folder, and one ask has to step over all of them to get to
+        // its own answer. One ahead of the second, because a second one later in the same folder is the
+        // same accident and the same fix.
+        scene.host.pingsBefore += "a.mp3"
+        scene.host.pingsBefore += "a.mp3"
+        scene.host.pingsBefore += "b.mp3"
+        val outcome = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+
+        assertTrue("a sync whose host left a ping answer on the socket did not fill the folder: " +
+            outcome.words, outcome.ok)
+        assertFalse("a ping answer read ahead of a file answer was taken for a connection that went: " +
+            outcome.words, outcome.wireFault)
+        assertEquals(listOf("a.mp3", "b.mp3"), scene.landed())
+        // Names alone do not make this check - a shifted read leaves the right names on the phone, too. The
+        // bytes have to belong to the recording they are named for, which is the one thing a phone has no
+        // way of knowing afterwards.
+        listOf("a.mp3", "b.mp3").forEach { name ->
+            assertTrue("the file the phone holds as $name is not built from $name's own bytes",
+                scene.holdsTheCopyOf(name))
+        }
+    }
+
+    /**
+     * Whether the copy this scene's phone holds of [name] was made from that recording.
+     *
+     * [SmallCopyHost] writes the name and the shape of what it was asked for into the front of the bytes it
+     * sends, so a copy of `a.mp3` begins `a.mp396k` and a copy of `b.mp3` begins anything else. That is the
+     * one mark on a phone's copy that says what it was made from, and it is enough to catch a folder that
+     * is one answer behind.
+     */
+    private fun Transcoding.holdsTheCopyOf(name: String): Boolean {
+        val head = File(folder, name).readBytes().take(64).toByteArray()
+        return String(head, Charsets.UTF_8).startsWith(name + Protocol.PULL_PROFILE_96K)
+    }
 }
+

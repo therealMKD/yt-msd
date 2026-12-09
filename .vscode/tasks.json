@@ -30,7 +30,7 @@
             ],
             "group": "test",
             "problemMatcher": [],
-            "detail": "probe_phone_wire.py alone - 39 checks, and the writer of the golden fixture."
+            "detail": "probe_phone_wire.py alone - 65 checks, and the writer of the golden fixture."
         },
         {
             "label": "yt-msd: Record Phone Fixture",

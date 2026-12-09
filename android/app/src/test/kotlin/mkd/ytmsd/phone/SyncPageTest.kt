@@ -466,14 +466,95 @@ class SyncPageTest {
         assertTrue(add.hasOnClickListeners())
         assertEquals("Add Chain", add.contentDescription.toString())
 
-        // Cancel Sync is on the page the running sync is on, and to the left of Add Chain: the press that
-        // stops what is running sits beside the press that adds what comes next.
+        // The Sync page's own presses, left to right: the press that orders every chain this phone follows to
+        // sync, the press that stops what is running, and the press that adds what comes next.
+        val all = button(activity.syncPage, "Sync All")
+        assertTrue(all.hasOnClickListeners())
+        assertEquals("Sync All", all.contentDescription.toString())
         val cancel = button(activity.syncPage, "Cancel Sync")
         assertTrue(cancel.hasOnClickListeners())
         assertEquals("Cancel Sync", cancel.contentDescription.toString())
-        assertEquals("Cancel Sync is not the first press in the Sync page's header, left of Add Chain: " +
-            activity.syncHeaderPressesForTest(), listOf("Cancel Sync", "Add Chain"),
+        assertEquals("the Sync page's header presses, left to right: " +
+            activity.syncHeaderPressesForTest(), listOf("Sync All", "Cancel Sync", "Add Chain"),
             activity.syncHeaderPressesForTest())
+    }
+
+    /**
+     * The number of syncs this phone has been ordered to run, once it stops ordering them.
+     *
+     * Adding a chain runs that chain's first sync on the phone's worker, and a connection nothing answers is
+     * refused quickly but not instantly. The count going still is the fact a check that counts presses needs;
+     * how long one socket takes to be refused is not something a check should guess at.
+     */
+    private fun orderedSyncsWhenStill(activity: MainActivity): Int {
+        var count = activity.model.syncOrdersForChecks().size
+        var still = 0
+        val until = System.currentTimeMillis() + 30_000L
+        while (still < 6 && System.currentTimeMillis() < until) {
+            settle()
+            Thread.sleep(250L)
+            val now = activity.model.syncOrdersForChecks().size
+            still = if (now == count) still + 1 else 0
+            count = now
+        }
+        return count
+    }
+
+    /** Wait up to [millis] for the phone's worker to have said whether it ordered a sync. */
+    private fun waits(millis: Long, condition: () -> Boolean): Boolean {
+        val until = System.currentTimeMillis() + millis
+        while (System.currentTimeMillis() < until) {
+            if (condition()) return true
+            settle()
+            Thread.sleep(100L)
+        }
+        return condition()
+    }
+
+    @Test
+    fun `one press on the header's Sync opens the page, and a second inside the window orders every chain`() {
+        val activity = opened()
+        settle()
+        // The phone's own timer is off for the whole check: a timed pass that lands in the middle of a count
+        // is a sync nobody pressed.
+        activity.model.setInterval(0)
+        // Both addresses are ones nothing here answers, and the port is the protocol's own, so the sync each
+        // add runs is refused in a breath - which is what lets this check count what a press ordered.
+        activity.addChainForTest("Front Room", "127.0.0.1", "1234")
+        activity.addChainForTest("Kitchen", "127.0.0.1", "4321")
+        val orderedBefore = orderedSyncsWhenStill(activity)
+        // The window a pair of presses is measured against is held still, which is the only way a check gets
+        // both halves of a pair, and the hesitation after it, on one clock.
+        activity.tapClockForChecks = { 1_000L }
+
+        // Once: the page, and no chain ordered. A press that opened the page and woke every radio on the way
+        // to looking at cards is a press nobody would press to find out what is happening.
+        activity.syncButton.performClick()
+        settle()
+        assertEquals("the first press did not open the Sync page", View.VISIBLE, activity.syncPage.visibility)
+        assertEquals("one press on the header's Sync ordered chains",
+            orderedBefore, activity.model.syncOrdersForChecks().size)
+
+        // Twice, inside the window: both chains are ordered, and the page stays open because the page is where
+        // the answer to "did they all start" lives. The count is read rather than the status line because a
+        // chain nothing answers writes its own failure over whatever the press said, and which of the two is
+        // on the screen is a race no check should have to win.
+        activity.syncButton.performClick()
+        val orderedByPair = orderedBefore + 2
+        assertTrue("the pair of presses did not order both chains this phone follows: " +
+                activity.model.status.value.text,
+            waits(20_000) { activity.model.syncOrdersForChecks().size >= orderedByPair })
+        assertEquals("the page closed on the way to ordering every chain",
+            View.VISIBLE, activity.syncPage.visibility)
+
+        // And the press after the pair is a single press again: the pair was spent when it ordered the chains,
+        // so a third press does not start the same two chains over again. The moment given here is the moment
+        // a wrongly ordered sync would have needed to appear in the count.
+        activity.syncButton.performClick()
+        assertTrue("a third press ordered the chains again",
+            waits(1_500) { activity.model.syncOrdersForChecks().size > orderedByPair }.not())
+        assertEquals("a third press ordered the chains again",
+            orderedByPair, activity.model.syncOrdersForChecks().size)
     }
 
     @Test

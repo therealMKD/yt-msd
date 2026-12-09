@@ -55,7 +55,7 @@ LOG_DIR = os.path.join(HERE, "copy", "logs")
 GATE = [
     ("playback", "probe_playback.py", 612),
     ("sync", "probe_sync.py", 257),
-    ("phone_wire", "probe_phone_wire.py", 57),
+    ("phone_wire", "probe_phone_wire.py", 65),
     ("windows", "probe_windows.py", 379),
     ("shell", "probe_shell.py", 91),
     ("export", "probe_export.py", 70),

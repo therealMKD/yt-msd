@@ -51,6 +51,15 @@ data class SyncOutcome(
     val deleted: Int,
     val kept: Int,
     val failed: List<String> = emptyList(),
+    /**
+     * Whether any of it failed because this connection stopped being a connection.
+     *
+     * The phone can do nothing about a host that said no, and one thing about a socket that stopped: ask
+     * again. The two come back through the same `failed` list, so the cycle that watched them fail says
+     * which one it was while it still knows - and `SyncViewModel`'s retry reads this instead of guessing
+     * at a failure from the words a card is shown.
+     */
+    val wireFault: Boolean = false,
     val words: String = "",
     /**
      * The files that came as full copies when the chain asked for a small copy.
@@ -321,6 +330,10 @@ class ChainSync(
         val failed = mutableListOf<String>()
         val fullCopies = mutableListOf<String>()
         var stoppedForShape = false
+        // Whether the failures this cycle collects were the connection and not the chain. The socket going
+        // away mid-folder is what a phone whose screen came down during a long pull looks like, and it is
+        // the one failure worth asking for again - so it is noticed here, where the reason is still known.
+        var wireFault = false
         var index = 0
         while (index < plan.pull.size) {
             val file = plan.pull[index]
@@ -331,6 +344,7 @@ class ChainSync(
                 // sync that says a hundred files are missing is a sync that is describing the one thing
                 // that happened, badly. They are named, once, and the sync stops.
                 failed += plan.pull.drop(index).map { it.name }
+                wireFault = true
                 break
             }
             // The host's own name, and nothing added to it. The host's `SENDING` answer names the copy it
@@ -369,12 +383,30 @@ class ChainSync(
                         ledger.record(phoneName(file.name), file, target.length(), quality, hostCopyRev)
                         onLanded(file)
                     }
-                } else failed += file.name
+                } else {
+                    failed += file.name
+                    // The host's own refusal ("File not found or not an audio file") is a no this phone
+                    // cannot retry into a yes; the wire giving up under the file is the opposite, and it
+                    // is worth saying so while the note is still in reach.
+                    //
+                    // And a `SENDING` that named a different recording than the one asked for is neither.
+                    // It is the wire answering one ask behind: the bytes that landed were another file's,
+                    // they were written under the name that answer promised, and every checksum the phone
+                    // could run on them passed, because the promise and the bytes were a matched pair for
+                    // that other recording. So the row on the phone's page names one track and the file
+                    // behind it plays another, and the recording this ask was for is not on the phone under
+                    // any name. The connection is already put away by the time this is read, so the rest of
+                    // the folder is accounted for the way a socket that went away mid-folder is - and the
+                    // ask again that follows this outcome finds the host on a fresh connection, which is
+                    // the only way the recording that was skipped over ever gets asked for.
+                    if (result.answeredOtherFile || SyncFault.connectionDropped(result.note)) wireFault = true
+                }
 
             } catch (problem: Exception) {
                 // A take that threw is a file the phone does not have, which is what a failed pull is.
                 // It is named, and the files it is not standing between are left where they are.
                 failed += file.name
+                if (SyncFault.connectionDropped(problem)) wireFault = true
             } finally {
                 if (wire.isConnected) wire.startWarm()
             }
@@ -418,6 +450,7 @@ class ChainSync(
             deleted = deleted,
             kept = plan.keep.size,
             failed = failed,
+            wireFault = wireFault,
             words = words(pulled, deleted, plan.keep.size, failed, fullCopies, stoppedForShape, leftAlone),
             fullCopies = fullCopies,
             stoppedForShape = stoppedForShape,
