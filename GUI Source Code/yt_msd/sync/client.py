@@ -717,18 +717,28 @@ class SyncClientWorker:
         return True, ''
 
     @staticmethod
-    def _host_index(sock: socket.socket, timeout: float = 25.0) -> Tuple[Optional[List[dict]], str]:
+    def _host_index(sock: socket.socket, timeout: float = 25.0) -> Tuple[Optional[List[dict]], int, str]:
         """Ask this host for its file list, and say what went wrong if it did not give one.
 
-        Returns (the list, what to report if there is no list). The timeout is longer than an ordinary
-        socket read because answering this means hashing the whole hosted folder, which is a slow drive
-        doing a lot of work rather than a dead connection.
+        Returns (the list, how many files the host said it could not read, what to report if there is no
+        list). The timeout is longer than an ordinary socket read because answering this means hashing the
+        whole hosted folder, which is a slow drive doing a lot of work rather than a dead connection.
+
+        The second answer is the reason a short list is not the same news as an empty folder. A host that
+        could not stat or could not hash one recording leaves it out of the list it sends, and a Mirror
+        client reading that list as the whole folder calls the missing recording a track its host stopped
+        offering. The count is the host saying its list is short, and a client that hears it pulls what it
+        was offered and deletes nothing.
         """
         send_json_msg(sock, {'cmd': 'GET_INDEX'})
         index_resp = recv_json_msg(sock, timeout=timeout)
         if not index_resp or index_resp.get('status') != 'OK':
-            return None, "Failed to retrieve file index from host."
-        return index_resp.get('files', []), ''
+            return None, 0, "Failed to retrieve file index from host."
+        try:
+            unreadable = int(index_resp.get(protocol.INDEX_INCOMPLETE_KEY) or 0)
+        except (TypeError, ValueError):
+            unreadable = 0
+        return index_resp.get('files', []), max(unreadable, 0), ''
 
     @staticmethod
     def fetch_config(chain_config: dict,
@@ -824,7 +834,7 @@ class SyncClientWorker:
 
             if status_cb:
                 status_cb("Fetching file index from host...")
-            host_files_list, index_error = SyncClientWorker._host_index(sock)
+            host_files_list, index_unreadable, index_error = SyncClientWorker._host_index(sock)
             if host_files_list is None:
                 return False, index_error, 0, 0
 
@@ -872,11 +882,12 @@ class SyncClientWorker:
                         # again before anything is removed.
                         if status_cb:
                             status_cb("Re-reading the host's index after the push...")
-                        refreshed, refresh_error = SyncClientWorker._host_index(sock)
+                        refreshed, refreshed_unreadable, refresh_error = SyncClientWorker._host_index(sock)
                         if refreshed is None:
                             return False, (f"{push_note} The host's file list could not be read again "
                                            "after the push."), pushed, push_refused
                         host_files = refreshed
+                        index_unreadable = refreshed_unreadable
                         host_files_map = {f['name']: f for f in host_files}
                         local_files = filter_audio_files(dest_folder)
                         local_files_map = {f.name: f for f in local_files}
@@ -899,9 +910,19 @@ class SyncClientWorker:
             # Mirror chain deletes at all, so an Additive chain never reaches the question, and a
             # removable-media sync (which pulls from here but writes to a drive) is handed neither the
             # decision callback nor a confirm_cb and so is never held up asking either.
-
+            #
+            # A host that could not read part of its folder is left with nothing to delete here. Its list
+            # is short by the number of recordings it could not stat or could not hash, and a track that is
+            # missing from a short list is not a track the host stopped offering - deleting it would take a
+            # recording off this PC that the host still holds, and the next sync would pull it straight back.
             doomed = [name for name in local_files_map if name not in host_files_map] \
                 if deletion_mode == 'mirror' else []
+            if doomed and index_unreadable:
+                if status_cb:
+                    status_cb(f"Host could not read {index_unreadable} of its own file(s) - its list is "
+                              f"short, so the {len(doomed)} track(s) it does not name are left where they are")
+                doomed = []
+
             limit = delete_confirm_limit(chain_config)
 
             if doomed:
@@ -1090,7 +1111,7 @@ class SyncClientWorker:
 
             if status_cb:
                 status_cb("Fetching file index from host...")
-            host_files_list, index_error = SyncClientWorker._host_index(sock)
+            host_files_list, _index_unreadable, index_error = SyncClientWorker._host_index(sock)
             if host_files_list is None:
                 return False, index_error, 0, 0
             host_files_map = {f['name']: f for f in host_files_list}

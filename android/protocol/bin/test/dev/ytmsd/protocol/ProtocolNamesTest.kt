@@ -112,4 +112,61 @@ class ProtocolNamesTest {
         assertEquals(null, Protocol.answeredProtocolVersion(frame(true)))
         assertEquals(1, Protocol.answeredProtocolVersion(frame(1)))
     }
+
+    @Test
+    fun `the copy recipe and the short-list count are the names and the answers the host gives them`() {
+        // Two facts a phone cannot work out off its own disk, and so has to be told: which recipe the host's
+        // small copies come out of, and how many of its own files the host could not read while it was listing
+        // them. Both are the host's words for the same risk - a phone agreeing about a folder it is not looking
+        // at - and both are read off the wire by name here so a rename on the PC shows up as a failure.
+        val python = pythonAssignments()
+        assertEquals(Protocol.COPY_REV_KEY, python["PHONE_COPY_REV_KEY"])
+        assertEquals(Protocol.INDEX_INCOMPLETE_KEY, python["INDEX_INCOMPLETE_KEY"])
+
+        val numbers = mutableMapOf<String, String>()
+        PhoneSession.pythonProtocolSource()!!.readLines().forEach { line ->
+            val match = Regex("^([A-Z][A-Z0-9_]+)\\s*=\\s*([0-9]+)").find(line.trim())
+            if (match != null) numbers[match.groups[1]!!.value] = match.groups[2]!!.value
+        }
+        assertEquals(Protocol.COPY_REV.toLong(), numbers["PHONE_COPY_REV"]?.toLong())
+        assertEquals(Protocol.LEGACY_COPY_REV.toLong(), numbers["LEGACY_PHONE_COPY_REV"]?.toLong())
+
+        fun recipe(rev: Any): kotlinx.serialization.json.JsonObject =
+            kotlinx.serialization.json.buildJsonObject { put(Protocol.COPY_REV_KEY, rev.toString()) }
+        fun shortList(count: Any): kotlinx.serialization.json.JsonObject =
+            kotlinx.serialization.json.buildJsonObject { put(Protocol.INDEX_INCOMPLETE_KEY, count.toString()) }
+
+        // A host that names no recipe is a host from before the field, which is the recipe every copy it ever
+        // made came out of - the one without a recording's own picture in it. That absence has one reading, and
+        // a phone that read it as "current" is a phone holding files it should be re-pulling.
+        assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(null))
+        assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(
+            kotlinx.serialization.json.buildJsonObject { put("status", Protocol.STATUS_OK) }))
+        assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(recipe("not a number")))
+        assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(recipe(0)))
+        assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(recipe(-2)))
+        assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(recipe(1)))
+        assertEquals(Protocol.COPY_REV, Protocol.answeredCopyRev(recipe(Protocol.COPY_REV)))
+        // A host older than this build's own recipe still says what it runs, rather than being guessed at.
+        assertEquals(3, Protocol.answeredCopyRev(recipe(3)))
+
+        // Only a newer recipe makes a phone ask again. A host that names the recipe the copy already came out
+        // of is a host that would send the same bytes, and a host that names an older one than the phone holds
+        // is a host that went backwards - which the phone's own copy cannot be out of date about.
+        assertTrue(Protocol.copyRevOutdated(Protocol.COPY_REV, Protocol.LEGACY_COPY_REV))
+        assertTrue(!Protocol.copyRevOutdated(Protocol.LEGACY_COPY_REV, Protocol.LEGACY_COPY_REV))
+        assertTrue(!Protocol.copyRevOutdated(Protocol.LEGACY_COPY_REV, Protocol.COPY_REV))
+        assertTrue(Protocol.copyRevOutdated(3, Protocol.COPY_REV))
+
+        // A host that says nothing about its own folder is a host that read all of it. Only a number above
+        // zero is a short list, and nothing negative or misspoken is read as one.
+        assertEquals(0, Protocol.indexUnreadable(null))
+        assertEquals(0, Protocol.indexUnreadable(
+            kotlinx.serialization.json.buildJsonObject { put("status", Protocol.STATUS_OK) }))
+        assertEquals(0, Protocol.indexUnreadable(shortList("not a number")))
+        assertEquals(0, Protocol.indexUnreadable(shortList(0)))
+        assertEquals(0, Protocol.indexUnreadable(shortList(-1)))
+        assertEquals(1, Protocol.indexUnreadable(shortList(1)))
+        assertEquals(417, Protocol.indexUnreadable(shortList(417)))
+    }
 }

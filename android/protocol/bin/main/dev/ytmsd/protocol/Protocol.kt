@@ -235,5 +235,48 @@ object Protocol {
         return "$stem-$wanted$TRANSCODE_SUFFIX${suffix.ifEmpty { ".mp3" }}"
     }
 
+    // -- what a host's small copies are made by, and how much of its folder it could read ----------
+    //
+    // Two facts a host learns off its own disk and a phone cannot work out for itself.
+    //
+    // The first is the revision of the conversion recipe. A phone's 96k copy of a recording and the 96k
+    // copy of the same recording made a month later are the same name under the same folder, and both are
+    // smaller than the host's own file; the checksum a phone is handed for a small copy belongs to the
+    // copy, so it matches nothing in the index. The one way a phone can learn that the copies it holds were
+    // made by an older recipe is for the host to say which recipe it runs, and `AUTH` is the frame both ends
+    // read before a phone decides anything about a folder.
+    //
+    // The second is how many files a host could not read while it was listing that folder. A list with
+    // recordings missing from it is not a folder that stopped offering them, and a mirror that deletes
+    // against a short list deletes recordings its host still holds - then pulls them straight back next time.
+    // Mirrors `protocol.py`'s `PHONE_COPY_REV*` and `INDEX_INCOMPLETE_KEY`.
+
+    const val COPY_REV_KEY = "copy_rev"                  // on the OK answer to AUTH
+    const val COPY_REV = 2                               // the conversion recipe this build runs
+    const val LEGACY_COPY_REV = 1                        // every build before the cover was carried, and any host that names none
+    const val INDEX_INCOMPLETE_KEY = "incomplete"        // on the OK answer to GET_INDEX
+
+    /**
+     * The conversion revision [message] names, or [LEGACY_COPY_REV] when it names none.
+     *
+     * A host built before this field existed made small copies with no picture in them, and that is exactly
+     * what revision 1 means - so the absence of the field has one honest reading, and a phone that read it
+     * as "up to date" would go on playing covers it never fetched from the file that carries them.
+     */
+    fun answeredCopyRev(message: JsonObject?): Int {
+        val value = message?.get(COPY_REV_KEY)?.let(NumberRead::whole) ?: return LEGACY_COPY_REV
+        return if (value > 0) value else LEGACY_COPY_REV
+    }
+
+    /** Does [message] name a conversion recipe newer than the one a phone's copies were made by? */
+    fun copyRevOutdated(answeredRev: Int, pulledUnderRev: Int): Boolean = answeredRev > pulledUnderRev
+
+    /** How many of its own files a host said it could not read while it was listing a chain's folder. */
+    fun indexUnreadable(message: JsonObject?): Int {
+        val value = message?.get(INDEX_INCOMPLETE_KEY)?.let(NumberRead::whole) ?: return 0
+        return if (value > 0) value else 0
+    }
+
+
 }
 

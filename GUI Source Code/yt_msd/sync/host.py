@@ -587,7 +587,12 @@ class SyncHostServer:
                 'status': 'OK',
                 'chain_name': matching_chain.get('name', 'Audio Playlist'),
                 'files_count': len(audio_files),
-                'protocol_version': protocol.PROTOCOL_VERSION
+                'protocol_version': protocol.PROTOCOL_VERSION,
+                # What this machine's small copies are made by, so a phone can tell that the copies it is
+                # holding came from an older recipe and ask for them again. A phone has no other way to know:
+                # its copy of a recording is smaller than the hosted file under any recipe, and the checksum
+                # of a small copy matches nothing in the index.
+                protocol.PHONE_COPY_REV_KEY: protocol.PHONE_COPY_REV,
             })
 
             if self.on_client_activity_cb:
@@ -623,6 +628,7 @@ class SyncHostServer:
                                              'reason': 'This host is being rebuilt from another PC; try again in a moment'})
                         continue
                     index = []
+                    unreadable = 0
 
                     for f in filter_audio_files(folder_path):
                         try:
@@ -638,8 +644,14 @@ class SyncHostServer:
                                 'title': tit
                             })
                         except Exception:
-                            pass
-                    send_json_msg(sock, {'status': 'OK', 'files': index})
+                            # Left out of the list, and counted. A file that will not stat or will not hash
+                            # cannot be offered - there is no size or checksum to offer it with - but a client
+                            # that read this list as the whole folder would call it a track this host stopped
+                            # offering, and a Mirror client would delete it. The count is the list saying it
+                            # is short, and the client that reads it deletes nothing this cycle.
+                            unreadable += 1
+                    send_json_msg(sock, {'status': 'OK', 'files': index,
+                                         protocol.INDEX_INCOMPLETE_KEY: unreadable})
 
                 elif cmd == 'PULL_FILE':
                     filename = req.get('filename', '')

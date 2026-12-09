@@ -71,6 +71,25 @@ class SmallCopyHost(
      * asked for a small copy at all, and says so without meaning to.
      */
     private val protocolVersion: String? = Protocol.VERSION.toString(),
+
+    /**
+     * What this host says its small copies are made by, on its answer to `AUTH`. Null is nothing at all - a
+     * host from before the field existed, which is what a phone reads as the legacy recipe.
+     *
+     * Read when a phone authenticates, and so changeable between one connection and the next: that is the
+     * whole of what a check needs to stand for the PC being updated - the same folder, the same files, and a
+     * conversion recipe the phone's own copies did not come out of.
+     */
+    var copyRev: Int? = null,
+
+    /**
+     * How many of its own files this host says it could not read when it lists its folder.
+     *
+     * A real host answers this number when a recording will not stat or will not hash - a drive that went to
+     * sleep, a file another program has open. A check uses it to prove what a phone does with a list that is
+     * short: the tracks a short list leaves out are not tracks the host stopped offering.
+     */
+    private val indexUnreadable: Int = 0,
 ) {
 
     private val server = ServerSocket().apply {
@@ -85,6 +104,16 @@ class SmallCopyHost(
 
     /** Every `SENDING` answer this host sent, so a check can name the shape and the name it answered. */
     val answered = CopyOnWriteArrayList<JsonObject>()
+
+    /**
+     * The names this host will not send.
+     *
+     * A file is refused the way a real PC refuses it - an `ERROR` answer and no bytes - which is what a
+     * recording on a drive that has gone to sleep, or one another program has open, gets a phone to. A check
+     * adds a name here to stand for one file that will not come over, and to see what the sync does with the
+     * rest of the folder while it sits there.
+     */
+    val refuses = CopyOnWriteArrayList<String>()
 
     private var thread: Thread? = null
     @Volatile private var running = true
@@ -141,6 +170,7 @@ class SmallCopyHost(
         return buildJsonObject {
             put("status", Protocol.STATUS_OK)
             put("files", JsonArray(files))
+            put(Protocol.INDEX_INCOMPLETE_KEY, indexUnreadable)
         }
     }
 
@@ -167,6 +197,9 @@ class SmallCopyHost(
                     // A host that names no protocol version of itself says so by not saying it: the key is
                     // absent, which is what the phone reads as "this PC is older than the small copies".
                     protocolVersion?.let { put(Protocol.VERSION_KEY, it) }
+                    // And the same for the recipe its small copies come out of: absent is the legacy recipe,
+                    // which is what every host predating the field actually runs.
+                    copyRev?.let { put(Protocol.COPY_REV_KEY, it) }
                 })
                 Protocol.CMD_GET_INDEX -> channel.send(indexAnswer())
                 Protocol.CMD_PING -> channel.send(buildJsonObject { put("status", Protocol.STATUS_PONG) })
@@ -191,6 +224,16 @@ class SmallCopyHost(
     private fun pull(channel: FrameChannel, frame: JsonObject) {
         asked.add(frame)
         val name = FrameRead.text(frame, "filename")
+        // A recording this host will not send: the answer a drive that has gone to sleep, or a file another
+        // program has open, gets on a real PC - an `ERROR` and no bytes. The ask is still in [asked], which is
+        // what tells a check that the phone asked once and not a hundred times.
+        if (refuses.contains(name)) {
+            channel.send(buildJsonObject {
+                put("status", Protocol.STATUS_ERROR)
+                put("reason", "not readable on host: $name")
+            })
+            return
+        }
         // A host that cannot convert hears the ask and answers it with its own file, as a PC with no ffmpeg
         // answers it and as every install predating the small copies answers it: the ask is still there to be
         // read in [asked] - what is missing is the shape in the answer.

@@ -171,6 +171,21 @@ host trusts: the address a push is trusted from is the peer address of the socke
 chooses to name in a message. `chain_name` is what the host calls this chain, and a client that joined by
 code alone has no way of learning it except from this answer.
 
+A host that makes small copies for phones (`profile` on `PULL_FILE`) says so here, with the revision of the
+recipe it makes them by:
+
+```json
+{"status": "OK", "chain_name": "Kitchen", "files_count": 412, "protocol_version": 1, "copy_rev": 2}
+```
+
+`copy_rev` (`PHONE_COPY_REV`) is a fact only the host has, and a phone cannot work out for itself: a phone's
+96k copy of a recording made by recipe 1 and the 96k copy of the same recording made by recipe 2 are the same
+name under the same folder, both smaller than the host's own file, and the checksum the phone is handed for a
+small copy belongs to the copy and matches nothing in the index. A host that names no `copy_rev` is a host from
+before the field, which is revision 1 (`LEGACY_PHONE_COPY_REV`) - the recipe every copy it has ever made came
+out of. A client that treats a copy it pulled under an older revision as current is a client holding files it
+should be asking for again.
+
 Anything that is not `AUTH`, sent first, is refused: `{"status": "ERROR", "reason": "Expected AUTH command"}`.
 A host that refuses answers **once** and closes; a client must read one answer and stop.
 
@@ -189,6 +204,23 @@ Mirror chain that compares against it deletes real files.
 
 The rule every client has always judged a file by: re-fetch when it is missing, or its size differs, or the
 host's copy is newer and the hashes differ. A hash match is a match.
+
+That rule needs the list to be the host's whole list. A host that could not read part of the folder it is
+listing says how many files it could not read, on the same answer:
+
+```json
+{"status": "OK", "files": [ …410 of 412… ], "incomplete": 2}
+```
+
+`incomplete` (`INDEX_INCOMPLETE_KEY`) is a sleep-mode drive, a file another program has open, a recording whose
+header will not parse. A track missing from a short list is not a track the host stopped offering, and a Mirror
+chain that deletes against a short list deletes recordings its host still holds and then pulls them straight
+back. A client that deletes on the host's word that its own list was short has deleted files on an absence of
+evidence; a client that reports the number and waits is a client that says which machine could not answer.
+
+A phone keeping small copies compares against neither the host's size nor the host's checksum, because its file
+is a different, smaller file under the same name. It keeps its own record beside each chain's folder of the
+host's row it pulled under - see §12 - and holds a file until one of those facts stops matching.
 
 ### `PULL_FILE` - take one file
 
@@ -444,6 +476,20 @@ The wire is the small part. What a phone brings to it:
     closed this connection - pair with it again", not a refusal the host never made. A read that merely
     timed out is the one case that is not a lost host - a slow drive hashing a library is a host that is
     there and slow, and the desktop client reads a timeout as no answer and keeps the connection.
+  - **A record of what it pulled, and where its own deletions stop.** A desktop Mirror chain can ask its own
+    disk: the file it holds is the host's file, so the host's size and checksum answer for it. A phone keeping
+    96k copies is not - its copy is a different, smaller file under the same name, and its checksum was named
+    once, in the `SENDING` answer, and never in the index. So the phone writes what it pulled beside each
+    chain's folder: `.ytmsd-sync.json`, holding per file the host's `sha256` and size at the moment it was
+    asked for, the bytes that landed, the `profile` they were asked for in, and the `copy_rev` they were made
+    under. Every one of those is comparable against the next `GET_INDEX` without reading the phone's own audio,
+    which matters when a timed sync walks 400 files on a battery. The file is no audio suffix, so nothing that
+    rows, counts, weighs or deletes music ever sees it, and it travels with the folder: cross the chain off and
+    its record goes with its files. A record that cannot be parsed is read as no record at all, which costs a
+    re-pull and cannot cost a file. Two things stop a phone's deletions - a host that lists nothing, and a host
+    that named an `incomplete` count (§5). What does not stop them is a file that failed to arrive: a file that
+    failed is still a name on the host's list, and a removal only ever touches names the host has stopped
+    naming.
 
 ## 13. Machine-readable anchors
 
@@ -459,6 +505,7 @@ and as checks, so that a change here has to be made in every one of them at once
 | `android/protocol/src/main/kotlin/dev/ytmsd/protocol/` | `Protocol.kt` (names and version rules), `Json.kt`, `Wire.kt`, `WireClient.kt`, `Transfer.kt`, `Lan.kt`, `Beacon.kt`, `Discovery.kt`, `Keys.kt`, `Restore.kt` | `android/protocol/src/test/kotlin/...` |
 | `android/protocol/src/testFixtures/kotlin/dev/ytmsd/protocol/testing/` | `PhoneSession.kt` (the recording, loaded), `ScriptedHost.kt` (a host that answers out of the recording on a loopback socket), `FixtureLibrary.kt` (the MP3s the recording names) | used by the checks above and by the app's own checks |
 | `android/app/src/main/kotlin/mkd/ytmsd/phone/SyncViewModel.kt` | the phone's side of a session as state: hosts found, the host's list, the pull into the app's own library folder, the player | `android/app/src/test/kotlin/mkd/ytmsd/phone/SyncViewModelTest.kt`, under Robolectric against `ScriptedHost` |
+| `android/app/src/main/kotlin/mkd/ytmsd/phone/ChainSync.kt`, `ChainLedger.kt` | what a chain's folder has to change to read as its host's list - the per-file record beside the folder, the shape and recipe it is judged by, and the two things that stop a deletion | `ChainSyncTest.kt` and `ChainLedgerTest.kt`, against `SmallCopyHost` (a host that transcodes, refuses one file, and says its own list was short) |
 
 Running them, on a desktop with no phone:
 

@@ -17,6 +17,7 @@ package mkd.ytmsd.phone
 
 import dev.ytmsd.protocol.FrameRead
 import dev.ytmsd.protocol.Protocol
+import dev.ytmsd.protocol.Transfer
 import dev.ytmsd.protocol.WireClient
 import dev.ytmsd.protocol.testing.FixtureLibrary
 import dev.ytmsd.protocol.testing.PhoneSession
@@ -26,6 +27,7 @@ import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -68,26 +70,39 @@ class ChainSyncTest {
         transcodes: Boolean = true,
         /** Passed to the host: null names no protocol version at all - a yt-msd before the small copies. */
         protocolVersion: String? = Protocol.VERSION.toString(),
+        /** Passed to the host: null names no conversion recipe at all - a yt-msd before the field existed. */
+        copyRev: Int? = null,
+        /** Passed to the host: how many of its own files it says it could not read when it lists them. */
+        indexUnreadable: Int = 0,
     ) {
         val folder = File(root, "$tag chain").apply { mkdirs() }
+        /** The hosted library, so a check can take a recording off the PC or change one on it. */
+        val hosted = File(root, "$tag host library").apply { mkdirs() }
         val host: SmallCopyHost
         val phone: WireClient
         val files: List<HostFile>
 
         init {
-            val hosted = File(root, "$tag host library").apply { mkdirs() }
             library.forEach { (name, bytes) ->
                 File(hosted, name).writeBytes(ByteArray(bytes) { index -> (index % 251).toByte() })
             }
-            host = SmallCopyHost(hosted, transcodes = transcodes, protocolVersion = protocolVersion)
-                .also { it.start() }
-            phone = WireClient("127.0.0.1", host.port, "7301", clientIp = "10.0.0.5")
-            phone.connect()
-            phone.authenticate()
-            files = phone.index().first.map {
-                HostFile(FrameRead.text(it, "name"), FrameRead.long(it, "size", 0L), FrameRead.text(it, "sha256"))
-            }
+            host = SmallCopyHost(hosted, transcodes = transcodes, protocolVersion = protocolVersion,
+                copyRev = copyRev, indexUnreadable = indexUnreadable).also { it.start() }
+            phone = connected()
+            files = list(phone)
             transcodings.add(this)
+        }
+
+        /** A second connection to the same PC, which is what the next sync of a chain walks through. */
+        fun connected(): WireClient =
+            WireClient("127.0.0.1", host.port, "7301", clientIp = "10.0.0.5").also {
+                it.connect()
+                it.authenticate()
+            }
+
+        /** What the PC's list says right now, as the phone reads a list. */
+        fun list(wire: WireClient): List<HostFile> = wire.index().first.map {
+            HostFile(FrameRead.text(it, "name"), FrameRead.long(it, "size", 0L), FrameRead.text(it, "sha256"))
         }
 
         fun close() {
@@ -95,9 +110,16 @@ class ChainSyncTest {
             host.stop()
         }
 
-        /** The names the phone ended up holding, which is what these checks read. */
-        fun landed(): List<String> = folder.listFiles().orEmpty().map { it.name }.sorted()
+        /**
+         * The names of the recordings the phone ended up holding, which is what these checks read.
+         *
+         * A chain's folder also holds that chain's own record of what it pulled (see [ChainLedger]), which is
+         * not a recording and which nothing in the app lists - these checks read the folder the way the app
+         * does, so a record cannot be mistaken for a file the sync was meant to bring or throw away.
+         */
+        fun landed(): List<String> = Transfer.audioFiles(folder).map { it.name }.sorted()
 
+        /** How many bytes the phone is holding under one name. */
         fun bytesOf(name: String): Long = File(folder, name).length()
     }
 
@@ -262,7 +284,7 @@ class ChainSyncTest {
         val folder = File(root, "128k chain")
         val files = hostedFiles()
         val outcome = ChainSync(folder, Protocol.PULL_PROFILE_128K).run(phone, files)
-        val landed = folder.listFiles().orEmpty().map { it.name }
+        val landed = Transfer.audioFiles(folder).map { it.name }
 
         assertFalse("a sync that pulled a full copy to throw it away called itself finished: " +
             outcome.words, outcome.ok)
@@ -357,7 +379,7 @@ class ChainSyncTest {
         assertFalse("the card says full copies arrived on a chain that asked for them: " + outcome.words,
             outcome.words.contains("full copies"))
         assertEquals("the file is not the host's own name", files.single().name,
-            folder.listFiles().orEmpty().single().name)
+            Transfer.audioFiles(folder).single().name)
     }
 
     @Test
@@ -435,5 +457,230 @@ class ChainSyncTest {
         // A file that went away between the listing and the weighing is not counted for what it used to be: the
         // number a card gives is what this phone is holding, and a pruned folder is smaller than it was.
         assertEquals(79L, ChainSync.bytesOf(files + File(folder, "three.mp3")))
+    }
+
+    // -- what a sync does with a folder its host has changed -----------------------------------------
+    //
+    // A chain's folder is not a list of names to be filled in once. The host changes its files, updates the
+    // recipe it makes a phone's copies with, and stops offering recordings it used to offer; the phone's folder
+    // has to end up reading as the host's folder through all of that, and not sit on the files it took the
+    // first time it looked. These are the things a name and a size cannot tell a phone, checked against a host
+    // that does each of them - plus what a phone does with the files that never came over.
+
+    /**
+     * The sync of one scene's folder, with everything the phone learned at its door passed into it.
+     *
+     * [stored] is the shape the folder is in when the sync starts, which the chain's own record carries and
+     * which is the shape the next sync is asked to keep. Nothing here passes a default a real sync would not.
+     */
+    private fun syncingOn(
+        scene: Transcoding,
+        wire: WireClient,
+        quality: String = Protocol.PULL_PROFILE_96K,
+        stored: String? = quality,
+    ): ChainSync = ChainSync(
+        scene.folder, quality, stored,
+        hostCopyRev = wire.hostCopyRev,
+        hostIndexIsShort = wire.lastIndexUnreadable > 0,
+    )
+
+    @Test
+    fun `a recording the host changed is asked for again, and one the host did not change is not`() {
+        val scene = Transcoding("host-changed", mapOf("a.mp3" to 9_000, "b.mp3" to 9_000))
+        val first = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+        assertTrue("the folder's first sync did not fill it: " + first.words, first.ok)
+        assertEquals(listOf("a.mp3", "b.mp3"), scene.landed())
+
+        // The PC re-normalizes one recording - the loudness pass a person runs over a folder, a re-rip of a
+        // file that came off a bad rip - and leaves the other alone. The phone's copies are both the size they
+        // were, and both under the names they were filed under; only the host's row for one of them moved.
+        File(scene.hosted, "a.mp3").writeBytes(ByteArray(9_000) { (it % 197).toByte() })
+        val askedBefore = scene.host.asked.size
+        val wire = scene.connected()
+        val outcome = syncingOn(scene, wire).run(wire, scene.list(wire))
+
+        assertTrue("the sync of a changed folder stopped: " + outcome.words, outcome.ok)
+        assertEquals("a phone re-pulled every file in a folder whose one changed file it could have named: " +
+            outcome.pulled, 1, outcome.pulled)
+        assertEquals("the file the phone asked its host for again is not the file the host changed: " +
+            scene.host.asked.drop(askedBefore).map { FrameRead.text(it, "filename") },
+            listOf("a.mp3"), scene.host.asked.drop(askedBefore).map { FrameRead.text(it, "filename") })
+        assertEquals("a sync that had work to do left the folder short: " + scene.landed(),
+            listOf("a.mp3", "b.mp3"), scene.landed())
+
+        // And the phone remembers what it took this time: the folder that was changed is now the folder it has.
+        val again = scene.connected()
+        val settled = syncingOn(scene, again).run(again, scene.list(again))
+        assertEquals("a phone that has the host's current file asked for it again: " + settled.words,
+            0, settled.pulled)
+        assertTrue("a folder that reads as its host does is not reported in sync: " + settled.words,
+            settled.fullyInSync)
+    }
+
+    @Test
+    fun `a phone holding copies from before the host changed how it makes them asks for its folder again`() {
+        // A phone's 96k copy carries no mark of the recipe that made it. When yt-msd on the PC starts putting
+        // a recording's own picture into the copy it makes - which is the whole reason a phone stops going and
+        // fetching a cover of its own - the copy on the phone is the same name, the same number of bytes, and
+        // the old recipe. Only the host knows, and it says so on its answer to `AUTH`.
+        val scene = Transcoding("copy-rev", mapOf("sermon.mp3" to 9_000), copyRev = Protocol.LEGACY_COPY_REV)
+        assertEquals("a host that names the legacy recipe was read as naming something else",
+            Protocol.LEGACY_COPY_REV, scene.phone.hostCopyRev)
+        val first = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+        assertTrue("the folder's first sync did not fill it: " + first.words, first.ok)
+        assertEquals(1, first.pulled)
+        assertEquals("the phone did not remember the recipe its copy came out of",
+            Protocol.LEGACY_COPY_REV, ChainLedger.read(scene.folder).entry("sermon.mp3")?.copyRev)
+
+        // The same PC, the same files, an updated recipe - the way a person's PC looks the morning after an
+        // update, to a phone that has not been connected since.
+        scene.host.copyRev = Protocol.COPY_REV
+        val wire = scene.connected()
+        assertEquals("a phone did not read the recipe its host now runs",
+            Protocol.COPY_REV, wire.hostCopyRev)
+        val files = scene.list(wire)
+        val again = syncingOn(scene, wire).run(wire, files)
+
+        assertTrue("a sync of a folder whose recipe went stale stopped: " + again.words, again.ok)
+        assertEquals("a phone holding an old recipe's copy agreed it was up to date: " + again.words,
+            1, again.pulled)
+        assertEquals("the re-brought copy is not on the phone under the host's own name: " + scene.landed(),
+            listOf("sermon.mp3"), scene.landed())
+        assertEquals("the phone kept writing down the old recipe for a file it just re-brought: " +
+            ChainLedger.read(scene.folder).entry("sermon.mp3"), Protocol.COPY_REV,
+            ChainLedger.read(scene.folder).entry("sermon.mp3")?.copyRev)
+
+        // The next sync of the same folder asks for nothing, which is the half that keeps a phone from
+        // re-pulling a library every time its host's recipe number is read.
+        val settled = scene.connected()
+        val third = syncingOn(scene, settled).run(settled, scene.list(settled))
+        assertEquals("a phone holding the host's current recipe pulled its folder again: " + third.words,
+            0, third.pulled)
+        assertTrue("a folder on the current recipe is not reported in sync: " + third.words, third.fullyInSync)
+    }
+
+    @Test
+    fun `a sync that could not bring one file still throws out the recordings the host stopped offering`() {
+        val scene = Transcoding("failed-delete", mapOf("one.mp3" to 9_000, "two.mp3" to 9_000))
+        val first = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+        assertTrue("the folder's first sync did not fill it: " + first.words, first.ok)
+        assertEquals(listOf("one.mp3", "two.mp3"), scene.landed())
+
+        // Three things happen on the PC while the phone is in a bag: `two.mp3` comes off the drive, `one.mp3`
+        // is re-riped so the phone has to ask for it again, and the drive stops answering for `one.mp3` at all.
+        // The phone is holding a copy of a recording its host no longer has, and there is a file it cannot
+        // bring. The second has never had anything to do with the first.
+        File(scene.hosted, "two.mp3").delete()
+        File(scene.hosted, "one.mp3").writeBytes(ByteArray(9_000) { (it % 197).toByte() })
+        scene.host.refuses += "one.mp3"
+        val wire = scene.connected()
+        val outcome = syncingOn(scene, wire).run(wire, scene.list(wire))
+
+        assertFalse("a sync whose file the host refused called itself finished: " + outcome.words, outcome.ok)
+        assertEquals("the file that would not come over is not the file the card is told about: " +
+            outcome.failed, listOf("one.mp3"), outcome.failed)
+        assertEquals("the recording the host stopped offering is still on the phone behind a stubborn file: " +
+            scene.landed(), listOf("one.mp3"), scene.landed())
+        assertEquals("the phone deleted the file it could not bring: " + scene.landed(),
+            2_700L, scene.bytesOf("one.mp3"))
+        assertEquals("the removal the phone made is not the number the card counts", 1, outcome.deleted)
+        assertTrue("the sentence does not say a file did not arrive: " + outcome.words,
+            outcome.words.contains("did not arrive"))
+        assertTrue("the sentence does not say what was removed anyway: " + outcome.words,
+            outcome.words.contains("were removed"))
+    }
+
+    @Test
+    fun `a host that could not read part of its own folder gets nothing deleted off the phone`() {
+        // The host's list says the same thing a person sees on the Sync page when a drive has gone to sleep:
+        // here are the files I could read, and this many I could not. A recording that is on the phone and not
+        // in that list is in one of two groups, and the phone cannot tell which - so it deletes nothing, and
+        // says which machine is the one that could not answer.
+        val scene = Transcoding("short-index", mapOf("one.mp3" to 9_000), indexUnreadable = 1)
+        File(scene.folder, "retired.mp3").writeBytes(ByteArray(2_700) { (it % 251).toByte() })
+        val wire = scene.connected()
+        val files = scene.list(wire)
+        assertTrue("the phone read a host's own word that its list was short as nothing at all: " +
+            wire.lastIndexUnreadable, wire.lastIndexUnreadable == 1)
+        val outcome = syncingOn(scene, wire).run(wire, files)
+
+        assertTrue("the phone deleted a recording on a list its host said was short: " + scene.landed(),
+            File(scene.folder, "retired.mp3").isFile)
+        assertEquals("a removal the phone withheld was counted as a removal", 0, outcome.deleted)
+        // The pulls are not what a short list is a warning about: the host can still send the files it named.
+        assertEquals("a host with a short list was not asked for the file it did name: " + outcome.words,
+            1, outcome.pulled)
+        assertTrue("the card does not say files were left where they are: " + outcome.words,
+            outcome.words.contains("left where they are"))
+        assertTrue("the card does not say whose folder could not be read: " + outcome.words,
+            outcome.words.contains("this host could not read part of its own folder"))
+    }
+
+    @Test
+    fun `a full copy with no record of its own is kept when it hashes to what the host promised`() {
+        val scene = Transcoding("full-kept", mapOf("sermon.mp3" to 9_000))
+        // Bytes the host has, under the name the host gives them, filed by a build that wrote no record - or
+        // copied onto the phone by a person with a cable. A full copy IS the host's file, so the host's own
+        // checksum answers for it, once, ever.
+        File(scene.hosted, "sermon.mp3").copyTo(File(scene.folder, "sermon.mp3"))
+
+        val plan = ChainSync(scene.folder).plan(scene.files)
+        assertTrue("a chain holding the host's exact bytes was told to pull them again: " +
+            plan.pull.map { it.name }, plan.pull.isEmpty())
+        assertEquals("the file the phone is holding was not counted as kept: " + plan.keep.map { it.name },
+            listOf("sermon.mp3"), plan.keep.map { it.name })
+
+        val outcome = ChainSync(scene.folder).run(scene.phone, scene.files)
+        assertEquals("a phone holding the host's file pulled it over the radio: " + outcome.words,
+            0, outcome.pulled)
+        assertTrue("a folder that reads as its host is not reported in sync: " + outcome.words,
+            outcome.fullyInSync)
+    }
+
+    @Test
+    fun `a full copy that does not hash to the host's is asked for again`() {
+        val scene = Transcoding("full-stale", mapOf("sermon.mp3" to 9_000))
+        // The same number of bytes, a different file - a recording trimmed and re-saved on the PC, or a copy
+        // that came over a cable half-way. Size alone says this file is the host's file; the host's checksum
+        // is what says it is not.
+        File(scene.folder, "sermon.mp3").writeBytes(ByteArray(9_000) { (it % 197).toByte() })
+
+        val plan = ChainSync(scene.folder).plan(scene.files)
+        assertEquals("a chain holding a file the host's checksum does not match was left alone: " +
+            plan.pull.map { it.name }, scene.files.map { it.name }, plan.pull.map { it.name })
+
+        val outcome = ChainSync(scene.folder).run(scene.phone, scene.files)
+        assertTrue("the re-pull of a full copy stopped: " + outcome.words, outcome.ok)
+        assertEquals("the bytes on the phone are not the file the host promised",
+            9_000L, scene.bytesOf("sermon.mp3"))
+        assertTrue("the phone kept no record of the full copy it brought: " + outcome.words,
+            ChainLedger.read(scene.folder).entry("sermon.mp3") != null)
+    }
+
+    @Test
+    fun `a host that lists nothing takes nothing off the phone, and nothing off its own record`() {
+        val scene = Transcoding("empty-list", mapOf("sermon.mp3" to 9_000))
+        val first = syncingOn(scene, scene.phone).run(scene.phone, scene.files)
+        assertTrue("the folder's first sync did not fill it: " + first.words, first.ok)
+        assertEquals(listOf("sermon.mp3"), scene.landed())
+        assertNotNull("a sync brought a file and wrote no record of it",
+            ChainLedger.read(scene.folder).entry("sermon.mp3"))
+
+        // The PC's hosted folder is standing empty - a person moved the library to another drive and has not
+        // pointed yt-msd at it yet. The phone keeps the copy it is holding, and it keeps the record of that
+        // copy: a record emptied against a nothing-list is a phone that has forgotten what it is holding, and
+        // the moment the drive comes back it asks its host for the whole folder over again.
+        val wire = scene.connected()
+        val outcome = syncingOn(scene, wire).run(wire, emptyList())
+        assertEquals("a host that listed nothing had files deleted off the phone", 0, outcome.deleted)
+        assertEquals("a host that listed nothing emptied the phone's folder: " + scene.landed(),
+            listOf("sermon.mp3"), scene.landed())
+        assertNotNull("the record of a file the phone is still holding was thrown away with nothing to replace it",
+            ChainLedger.read(scene.folder).entry("sermon.mp3"))
+
+        val again = scene.connected()
+        val second = syncingOn(scene, again).run(again, scene.list(again))
+        assertEquals("a phone that had its record emptied asked its host for a file it is holding: " +
+            second.words, 0, second.pulled)
     }
 }

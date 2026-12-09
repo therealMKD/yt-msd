@@ -63,6 +63,30 @@ class WireClient(
     var hostProtocolVersion: Int? = null
         private set
 
+    /**
+     * The conversion recipe the host named in its answer to `AUTH`, or [Protocol.LEGACY_COPY_REV] when it
+     * named none.
+     *
+     * A phone keeps a small copy under the host's plain name, and the copy of a recording made by one recipe
+     * is indistinguishable from the copy of it made by the next: same name, same folder, both smaller than
+     * the host's file, and the checksum that came with either belongs to the copy and matches nothing in the
+     * index. So this is the one way a phone can learn that the copies it holds are older than the host's way
+     * of making them - which, as of 9 Dec 2026, is the difference between a file that carries its own cover
+     * and one that makes the phone go and fetch a picture of itself.
+     */
+    var hostCopyRev: Int = Protocol.LEGACY_COPY_REV
+        private set
+
+    /**
+     * How many of its own files the host said it could not read while answering the last [index].
+     *
+     * A short list is not a folder that stopped offering those tracks, and a mirror that deletes against one
+     * deletes recordings its host still holds only to ask for them back. A caller that deletes compares this
+     * with zero.
+     */
+    var lastIndexUnreadable: Int = 0
+        private set
+
     val isConnected: Boolean get() = channel != null
 
     // -- the connection -------------------------------------------------------------------
@@ -223,19 +247,28 @@ class WireClient(
         if (FrameRead.status(answer) == Protocol.STATUS_OK) {
             chainName = FrameRead.text(answer, "chain_name").trim()
             hostProtocolVersion = Protocol.answeredProtocolVersion(answer)
+            hostCopyRev = Protocol.answeredCopyRev(answer)
         }
         return answer
     }
 
-    /** Ask for the host's file list. The long timeout is the desktop client's: answering this means hashing
-     *  the whole hosted folder, which is a slow drive working, not a dead connection. */
+    /**
+     * Ask for the host's file list. The long timeout is the desktop client's: answering this means hashing
+     * the whole hosted folder, which is a slow drive working, not a connection that has gone quiet.
+     *
+     * The answer also says how many of the host's own files it could not read, and that lands in
+     * [lastIndexUnreadable] for the caller to weigh before it deletes anything: a list with tracks missing
+     * from it is a short list, not a host that stopped offering them.
+     */
     fun index(timeoutMs: Int = Protocol.INDEX_TIMEOUT_MS): Pair<List<JsonObject>, String> {
         speak(buildJsonObject { put("cmd", Protocol.CMD_GET_INDEX) })
         val answer = withReadTimeout(timeoutMs) { answer() }
         if (FrameRead.status(answer) != Protocol.STATUS_OK) {
+            lastIndexUnreadable = 0
             return emptyList<JsonObject>() to
                 FrameRead.reason(answer).ifEmpty { "the host did not answer with a file list" }
         }
+        lastIndexUnreadable = Protocol.indexUnreadable(answer)
         return FrameRead.array(answer, "files").map { it as JsonObject } to ""
     }
 

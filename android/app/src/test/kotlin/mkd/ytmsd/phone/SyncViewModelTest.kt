@@ -14,6 +14,7 @@ package mkd.ytmsd.phone
 
 import android.content.Context
 import dev.ytmsd.protocol.Protocol
+import dev.ytmsd.protocol.Transfer
 import dev.ytmsd.protocol.testing.FixtureLibrary
 import dev.ytmsd.protocol.testing.PhoneSession
 import dev.ytmsd.protocol.testing.ScriptedHost
@@ -223,7 +224,7 @@ class SyncViewModelTest {
             val chain = scene.connect()
             val folder = scene.model.folderFor(chain)
             assertTrue("the sync did not fill the chain's folder: " + folder.name,
-                folder.isDirectory && folder.listFiles().size == 2)
+                folder.isDirectory && Transfer.audioFiles(folder).size == 2)
 
             // A person who cleaned up after themselves, and then presses Take on the file they cleaned up.
             val gone = File(folder, "one.mp3")
@@ -266,7 +267,7 @@ class SyncViewModelTest {
             val chain = scene.connect()
             val folder = scene.model.folderFor(chain)
             assertTrue("the sync did not fill the chain's folder: " + folder.name,
-                folder.isDirectory && folder.listFiles().size == 2)
+                folder.isDirectory && Transfer.audioFiles(folder).size == 2)
 
             // The phone asks for 128k. The host in this recording answers with its own file and its own
             // name - which is what a host with no ffmpeg does, and what every host built before the small
@@ -636,7 +637,7 @@ class SyncViewModelTest {
         try {
             val chain = scene.connect()
             val folder = scene.model.folderFor(chain)
-            assertEquals(2, folder.listFiles().size)
+            assertEquals(2, Transfer.audioFiles(folder).size)
 
             scene.model.deleteChain(chain)
             assertTrue("the chain is still on the cards: " + scene.model.chains.value,

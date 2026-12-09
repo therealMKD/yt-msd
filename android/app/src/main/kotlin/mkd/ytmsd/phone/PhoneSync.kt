@@ -120,12 +120,19 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         if (folder.absolutePath == root.absolutePath || folder.parentFile?.absolutePath != root.absolutePath) {
             return 0
         }
-        val gone = folder.walkTopDown().filter { it.isFile }.count { it.delete() }
+        // Forced here, and not at the sentence below: `walkTopDown` is a lazy sequence, and a walk of a folder
+        // this function is about to delete from under it is a walk of nothing.
+        val takenOff = folder.walkTopDown().filter { it.isFile }
+            .mapNotNull { file -> file.takeIf { file.delete() } }.toList()
         // The folders the files lived in, now empty, and the chain's own folder with them. A file that
         // refused to be deleted keeps its folder standing, which is the truth about a half-cleared folder
         // and not a folder the app pretends is gone.
         folder.deleteRecursively()
-        return gone
+        // What the sentence this count feeds says came off the phone is music, and the total it comes down
+        // against is music too (see [filesIn]). The chain's own record of what it pulled comes off with the
+        // rest of the folder - nothing else could use it - but it is not a recording, and counting it would
+        // make the card say one more file left the phone than the phone's own music total just lost.
+        return takenOff.count { it.extension.lowercase() in dev.ytmsd.protocol.Transfer.AUDIO_SUFFIXES }
     }
 
     /**
@@ -253,6 +260,7 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
             openedChain = chain
             openedChainName = wire.chainName
             openedVersion = wire.hostProtocolVersion
+            openedCopyRev = wire.hostCopyRev
             wire.startWarm()
             true to ""
         } catch (problem: Exception) {
@@ -275,6 +283,10 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         try {
             val (rows, problem) = wire.index(timeoutMs)
             if (problem.isNotEmpty()) return emptyList<HostFile>() to problem
+            // The same answer's other half: how many of its own files the host could not read. A list that is
+            // short by that number is not a host that stopped offering them, and a sync that deletes against it
+            // would delete its own files and ask for them back.
+            openedIndexIsShort = wire.lastIndexUnreadable > 0
             val files = rows.map { row ->
                 HostFile(
                     name = FrameRead.text(row, "name").trim(),
@@ -304,6 +316,22 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
 
     /** The protocol version the host answered with. Null is a host that named none, which says an old host. */
     var openedVersion: Int? = null
+        private set
+
+    /**
+     * The conversion recipe the host named on its answer to `AUTH`, or [Protocol.LEGACY_COPY_REV] when it
+     * named none - which is what a host predating the field is, and predates small copies carrying a picture.
+     */
+    var openedCopyRev: Int = Protocol.LEGACY_COPY_REV
+        private set
+
+    /**
+     * Did the last list this phone read come from a host that could not read part of its own folder?
+     *
+     * A short list is the one thing that makes "the host does not name this file" mean nothing, so it holds
+     * a sync's deletions and nothing else.
+     */
+    var openedIndexIsShort: Boolean = false
         private set
 
     /** The host's list from the last [files] or [syncChain], so a window can show it without asking again. */
@@ -355,6 +383,11 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
             // answers every such ask with the file as it lies in its hosted folder. The sync is told so it
             // can say so before the first byte of a person's library is pulled for the bin.
             hostSpeaksShapes = openedVersion != null,
+            // Which recipe the host's small copies came out of. Copies this phone holds from an older one are
+            // re-pulled, because nothing else on the wire tells a phone its own folder is out of date.
+            hostCopyRev = openedCopyRev,
+            // And whether the list the plan is about to be made from is the whole folder.
+            hostIndexIsShort = openedIndexIsShort,
         ).run(wire, host, onProgress, onLanded)
     }
 
@@ -373,7 +406,11 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         if (!opened) return Triple(false, why, folderFor(chain))
         val target = File(folderFor(chain), ChainSync.phoneName(file.name))
         val first = pullOnce(file, target, chain.quality, onProgress)
-        if (first.first || !hostClosedTheWire(first.second)) return first
+        if (first.first) {
+            recordPulled(chain, file, target)
+            return first
+        }
+        if (!hostClosedTheWire(first.second)) return first
 
         // The half minute a person spent reading the list is exactly the half minute a host's command read
         // times out in, and a phone cannot see the host close its side. So the socket the press was made on
@@ -384,7 +421,21 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         val (again, reason) = open(chain)
         if (!again) return Triple(false, first.second + "  " + reason, target)
         val second = pullOnce(file, target, chain.quality, onProgress)
+        if (second.first) recordPulled(chain, file, target)
         return if (second.first) second else Triple(false, first.second + "  " + second.second, target)
+    }
+
+    /**
+     * Write a hand-taken file into its chain's record of what the phone pulled.
+     *
+     * A file a person took from the file page is the same bytes in the same place as a file a sync pulled, and
+     * a record that does not know about it is a record that makes the next sync ask for it all over again.
+     */
+    private fun recordPulled(chain: PhoneChain, file: HostFile, target: File) {
+        val folder = folderFor(chain)
+        val ledger = ChainLedger.read(folder)
+        ledger.record(target.name, file, target.length(), chain.quality, openedCopyRev)
+        ledger.write(folder)
     }
 
     /** One `PULL_FILE` on the connection this phone has open, with the words to show for it. */
@@ -444,6 +495,8 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
         openedChain = null
         openedChainName = ""
         openedVersion = null
+        openedCopyRev = Protocol.LEGACY_COPY_REV
+        openedIndexIsShort = false
         lastHostFiles = emptyList()
     }
 }

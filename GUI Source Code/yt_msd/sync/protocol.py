@@ -269,6 +269,53 @@ TRANSCODE_BITRATES = {"128k": "128k", "96k": "96k"}
 TRANSCODE_SUFFIX = "-phone"
 
 
+# The revision of the conversion recipe this host runs.
+#
+# A phone cannot tell one small copy of a recording from another. Both live under the host's plain name,
+# both are smaller than the host's own file, and the checksum a phone is handed for a small copy belongs to
+# the copy - it matches nothing in the index, whose checksum is of the file as the host keeps it. So the one
+# fact about a small copy a phone can hold on to and compare is the revision of the recipe that made it. It
+# rides on the answer to `AUTH`, because that is the frame both ends read before a phone decides anything
+# about a folder, and a phone whose copies came from an older recipe re-asks for them.
+#
+# This is 2 from 9 Dec 2026, when the conversion began carrying the source recording's own picture
+# (`transcode._carry_art`). Before that, a copy made from a file that carries a cover reached a phone with
+# no cover in it, and the phone answered by fetching the cover of a file it was already holding from a
+# storefront. Revision 1 is every build before that, and a host too old to name a revision at all is a
+# revision 1 host.
+#
+# This is not the protocol version and it does not move it. A client that ignores this field is answered
+# exactly as it always was; only a client that reads it learns that its own folder is out of date.
+PHONE_COPY_REV_KEY = "copy_rev"                      # on the OK answer to AUTH
+PHONE_COPY_REV = 2                                   # the recipe this host runs
+LEGACY_PHONE_COPY_REV = 1                            # every build before the cover was carried, and any host that names none
+
+
+def answered_phone_copy_rev(answer: Optional[Dict[str, Any]]) -> int:
+    """The conversion revision a host named, or the legacy one when it named none.
+
+    A host built before this field existed made pictureless small copies, which is exactly what revision 1
+    means, so an absent field is not a mystery to be guessed at - it has one honest reading.
+    """
+    if not answer:
+        return LEGACY_PHONE_COPY_REV
+    try:
+        revision = int(answer.get(PHONE_COPY_REV_KEY))
+    except (TypeError, ValueError):
+        return LEGACY_PHONE_COPY_REV
+    return revision if revision > 0 else LEGACY_PHONE_COPY_REV
+
+
+# How many files a host could not read while it was listing a chain's folder.
+#
+# `GET_INDEX` builds its list file by file, and a file that will not stat or will not hash is left out - a
+# recording on a drive that has gone to sleep, a file another program has open for writing. A client that
+# reads that list as the whole folder treats the missing file as a track the host stopped offering, and a
+# Mirror chain deletes it and asks for it back next time, every time. The count is the host saying its list
+# is short; a client that hears it keeps its files and syncs nothing away.
+INDEX_INCOMPLETE_KEY = "incomplete"                  # on the OK answer to GET_INDEX
+
+
 def normalize_pull_profile(requested) -> str:
     """The profile this host will answer, out of whatever a client named.
 

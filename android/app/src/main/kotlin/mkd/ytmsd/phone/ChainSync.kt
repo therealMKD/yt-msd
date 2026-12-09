@@ -16,8 +16,10 @@
 // phone's chain folder holds only files this app pulled from that chain - `filesDir/yt-msd/chains/
 // <chain>`, which nothing else writes into, and which is the same app-owned folder `android/README.md`
 // has always named - and every deletion below is a file that arrived over this wire. The two guards a
-// phone's deletions do have are in [plan] and [run]: an empty host list deletes nothing, and a sync that
-// failed to bring a file the host offers deletes nothing.
+// phone's deletions do have are in [plan] and [run]: an empty host list deletes nothing, and a host that said
+// it could not read part of its own folder - so its list is missing tracks it still holds - deletes nothing.
+// A file that failed to come down is not a guard, because a file that failed is still a name on the host's
+// list, and the removals below only ever touch names the host has stopped naming.
 package mkd.ytmsd.phone
 
 import dev.ytmsd.protocol.Protocol
@@ -131,6 +133,26 @@ class ChainSync(
      * door instead of learned from one file of a person's library per sync.
      */
     private val hostSpeaksShapes: Boolean = true,
+
+    /**
+     * The conversion recipe the host says it runs, from `copy_rev` on its answer to `AUTH`.
+     *
+     * A phone's 96k copy of a recording carries no mark of the recipe that made it, and the next recipe's
+     * output is the same name in the same folder. This is what tells a phone that the copies it holds came
+     * out of a host that did not yet put a recording's own picture into its small copies, and therefore that
+     * the files it is holding are the ones that make the phone go and fetch a cover of themselves.
+     */
+    private val hostCopyRev: Int = Protocol.LEGACY_COPY_REV,
+
+    /**
+     * Did the host say it could not read part of this chain's folder while it was listing it?
+     *
+     * A short list is not a host that stopped offering the missing tracks, and the deletions below are driven
+     * by exactly one question - which names the host no longer offers. So a short list holds the deletions and
+     * not the pulls: a phone that deleted against it would delete recordings its host still holds, then ask
+     * for them straight back.
+     */
+    private val hostIndexIsShort: Boolean = false,
 ) {
 
     /**
@@ -141,6 +163,12 @@ class ChainSync(
      * deleted. A chain whose shape has changed pulls its whole folder again, because a full copy and a
      * 96k copy are the same name now, and a pull lands on top of the file it is replacing.
      *
+     * "Is this file here?" is asked of the folder's own record of what it pulled, not of the file's name and
+     * size alone (see [ChainLedger]). That is the phone's shape of the desktop's size-then-checksum test, and
+     * it is what makes a chain notice the three things a name and a size cannot tell it: that the host's copy
+     * of a recording has since changed, that the copy in hand is bytes the phone itself no longer has, and
+     * that the host now converts recordings differently from the recipe this copy came out of.
+     *
      * A copy this phone filed under the old suffixed name (`title-128k-phone.mp3`) is renamed, not
      * re-pulled: the bytes are already the shape the chain is keeping, and a phone that re-downloaded a
      * library to change a name on it would be a phone using a person's radio to do nothing.
@@ -150,8 +178,21 @@ class ChainSync(
      * no person asked for. The desktop's own client worker has the same rule - the `not host_files`
      * path of `SyncClientWorker.sync_chain` reports and deletes nothing - and the phone copies it.
      */
-    fun plan(host: List<HostFile>): SyncPlan {
-        val present = folder.listFiles()?.filter { it.isFile }.orEmpty().sortedBy { it.name }
+    fun plan(host: List<HostFile>): SyncPlan = plan(host, ChainLedger.read(folder))
+
+    /**
+     * The same plan, read against a record the caller is holding.
+     *
+     * The record is an argument because [run] carries one through a whole sync, adding to it as files land,
+     * and because settling a full copy this phone has no record of means reading that file's own checksum - a
+     * fact worth writing into the record the moment it is learned, so one file is never hashed twice for the
+     * same reason.
+     */
+    private fun plan(host: List<HostFile>, ledger: ChainLedger): SyncPlan {
+        // The music in the folder. The folder also holds this chain's own record of what it pulled, and that
+        // is not a recording: it is read and written here, and nothing that rows, counts or deletes files ever
+        // sees it, because none of them looks past an audio suffix.
+        val present = Transfer.audioFiles(folder)
         if (host.isEmpty()) return SyncPlan(emptyList(), present, emptyList())
         val byName = present.associateBy { it.name }
         // The name this phone used to file a host's file under, and the plain name it files it under now.
@@ -161,27 +202,65 @@ class ChainSync(
             { phoneName(it.name) },
         )
         val wantedNames = host.map { phoneName(it.name) }.toSet()
+        // The host's row for each of the phone's names. A host lists its own folder by name and its names are
+        // unique, so this is one-to-one - and the row, which is a name's size and checksum, is what every
+        // comparison below is made against.
+        val rowsByName = host.associateBy { phoneName(it.name) }
         val rename = present.filter { it.name in filedBefore && filedBefore.getValue(it.name) !in byName }
         val renaming = rename.map { it.name }.toSet()
         val reshaped = storedQuality != null &&
             Protocol.normalizePullProfile(storedQuality) != Protocol.normalizePullProfile(quality)
-        // Is the file the phone is holding under this name the shape the chain is keeping? A small copy
-        // is smaller than the host's own file, which is the one thing that tells it from a full copy once
-        // both are named `title.mp3`.
-        fun holdsTheShape(file: File, plain: String): Boolean {
-            val hostBytes = host.firstOrNull { phoneName(it.name) == plain }?.size ?: return true
-            return quality.isEmpty() || file.length() < hostBytes
-        }
         fun heldByThePhone(plain: String): File? =
             byName[plain] ?: rename.firstOrNull { filedBefore.getValue(it.name) == plain }
-        val pull = host.filter { file ->
+
+        // Is the file this phone holds for the host's [row] the bytes that row describes, now?
+        //
+        // This is the phone's version of the desktop client's size-then-checksum test in
+        // `SyncClientWorker.sync_chain`, made against what this phone wrote down when it pulled the file
+        // rather than against the host's file, which the phone is not holding. Every promise the record made
+        // has to still hold - the host's checksum and size for that recording, the number of bytes that
+        // landed, the shape and the recipe those bytes came out of - or the phone asks again. The test this
+        // replaces, "there is a file of this name here and it is smaller than the host's", passed for a copy
+        // of a recording no matter how stale, which is why a chain could sit for months on files its host had
+        // long since changed and call that up to date.
+        fun holdsTheBytes(row: HostFile): Boolean {
+            val plain = phoneName(row.name)
+            val kept = heldByThePhone(plain) ?: return false
+            val record = ledger.entry(plain)
+            if (record == null) {
+                // Pulled by a build that kept no record, or put here by hand.
+                if (quality.isEmpty()) {
+                    // A full copy is the host's file, so the host's own checksum answers the question. It is
+                    // the one comparison here that reads the phone's own audio, it is paid once per file ever,
+                    // and it is what keeps a chain that has always kept full copies from re-pulling its whole
+                    // library the first time this build looks at it.
+                    val identical = row.sha256.isNotEmpty() && kept.length() == row.size &&
+                        runCatching { Transfer.sha256Hex(kept) == row.sha256.lowercase() }.getOrDefault(false)
+                    if (identical) ledger.record(plain, row, kept.length(), quality, hostCopyRev)
+                    return identical
+                }
+                // A small copy cannot be compared with the host's file at all - it is a different file - so the
+                // recipe stands in for the checksum. A host running no newer recipe than the copy in hand is
+                // answered by what it makes; a host naming a newer recipe is not answered by anything this
+                // phone holds. A host that names no recipe is a host from before that field existed, and so is
+                // the copy on the phone - for those two, the size test is still the honest one.
+                if (hostCopyRev <= Protocol.LEGACY_COPY_REV) return kept.length() < row.size
+                return false
+            }
+            if (Protocol.normalizePullProfile(record.quality) != Protocol.normalizePullProfile(quality)) return false
+            if (quality.isNotEmpty() && Protocol.copyRevOutdated(hostCopyRev, record.copyRev)) return false
+            return record.storedSize == kept.length() &&
+                (row.sha256.isEmpty() || record.hostSha256 == row.sha256.lowercase()) &&
+                (row.size <= 0L || record.hostSize == row.size)
+        }
+
+        val pull = host.filter { row ->
             if (reshaped) return@filter true
-            val kept = heldByThePhone(phoneName(file.name))
-            kept == null || !holdsTheShape(kept, phoneName(file.name))
+            !holdsTheBytes(rowsByName.getValue(phoneName(row.name)))
         }
         val keep = if (reshaped) emptyList() else present.filter {
-            (it.name in wantedNames && it.name !in renaming && holdsTheShape(it, it.name)) ||
-                it.name in renaming
+            (it.name in wantedNames && it.name !in renaming &&
+                holdsTheBytes(rowsByName.getValue(it.name))) || it.name in renaming
         }
         val delete = present.filter {
             it.name !in wantedNames && it.name !in renaming && it.extension.lowercase() in AUDIO_SUFFIXES
@@ -193,9 +272,10 @@ class ChainSync(
      * Run the sync over a connection that has already been authenticated.
      *
      * The plan is made from the host's list before a file is moved, the renames go first, the pulls go
-     * next, and the deletions happen only once every file the host offers is on the phone. A phone that
-     * deleted its copy of a file before the host's copy of it arrived has, for the length of a sync, held
-     * a library that exists on neither machine.
+     * next, and the deletions go last. The deletions are last for the reason they are also independent of
+     * whether the pulls went well: a deletion is only ever a file the host does not name at all, so no file
+     * this sync was trying to bring is a candidate, and no folder is ever left holding less than it started
+     * with plus what arrived.
      *
      * [progress] is called as the sync goes, with the words a card shows, and [onLanded] is called once
      * for every file the phone has kept. The window's file list is built from the files on the phone, so
@@ -221,13 +301,21 @@ class ChainSync(
                 words = noSmallCopyHostWords(quality),
             )
         }
-        val plan = plan(host)
+        // What this folder has pulled, read once here and written once at the end of the cycle - see
+        // [ChainLedger] for why it is not rewritten after every file.
+        val ledger = ChainLedger.read(folder)
+        val hostByPlain = host.associateBy { phoneName(it.name) }
+        val plan = plan(host, ledger)
         folder.mkdirs()
         plan.rename.forEach { (file, plain) ->
             progress("Naming " + file.name + " as " + plain)
             val moved = File(folder, plain)
             if (moved.isFile) moved.delete()
             file.renameTo(moved)
+            // The bytes never changed hands, so the host's row for this recording is still the row the copy was
+            // pulled under. That is worth writing down: a migration is a rename, and a renamed file with no
+            // record of its own would otherwise be asked for again over the radio.
+            hostByPlain[plain]?.let { ledger.record(plain, it, moved.length(), quality, hostCopyRev) }
         }
         var pulled = 0
         val failed = mutableListOf<String>()
@@ -276,6 +364,9 @@ class ChainSync(
                         break
                     } else {
                         pulled++
+                        // Written the moment the bytes are down and hashed, so a sync that is canceled or
+                        // dropped by a radio after this file does not have to ask for it again.
+                        ledger.record(phoneName(file.name), file, target.length(), quality, hostCopyRev)
                         onLanded(file)
                     }
                 } else failed += file.name
@@ -290,24 +381,44 @@ class ChainSync(
             index++
         }
         var deleted = 0
-        // The two guards on a deletion, in the phone's own words at the top of this file: a host that lists
-        // nothing deletes nothing, and a sync that could not bring the files the host offers deletes nothing.
-        // A sync that stopped because the host cannot make the shape the chain keeps is that second guard -
-        // the files are on the PC and not on the phone, and a phone that deleted its way to an empty folder
-        // after asking for one file would have done the person's disc for it.
-        if (failed.isEmpty() && !stoppedForShape) {
+        var leftAlone = 0
+        // The two guards a deletion has, in the phone's own words at the top of this file: a host that lists
+        // nothing deletes nothing, and a host that said it could not read part of its own folder gets nothing
+        // deleted either - its list is short, and a track missing from a short list is not a track it stopped
+        // offering. What a file that failed to arrive has to do with the tracks a host has stopped offering is
+        // nothing at all: a file that failed to come down is still a name on the host's list, so it is not a
+        // candidate for deletion here. Withholding every removal until a whole folder came down is what left a
+        // person's phone holding tracks its PC had deleted, for as long as one stubborn file stayed stubborn.
+        //
+        // A sync that stopped because the host cannot make the shape this chain keeps is the one failure that
+        // still holds the deletions: that sync never worked through the folder at all.
+        if (!stoppedForShape && !hostIndexIsShort) {
             plan.delete.forEach { file ->
                 progress("Removing " + file.name)
-                if (file.delete()) deleted++
+                if (file.delete()) {
+                    deleted++
+                    ledger.forget(file.name)
+                }
             }
+        } else if (!stoppedForShape) {
+            leftAlone = plan.delete.size
         }
+        // The record is put down whether the cycle brought everything or nothing: what it says is what this
+        // phone holds, and a half-finished cycle's record is the honest starting point of the next one.
+        //
+        // The names it keeps are the names the host offers - and only when it offered any. A host that listed
+        // nothing deletes no files ([plan] says so, and the person's library stays on the phone), so a record
+        // emptied against a nothing-list would be a record of files the folder is still holding, and every one
+        // of them would come back over the radio the moment the host started answering again.
+        if (host.isNotEmpty()) ledger.prune(host.map { phoneName(it.name) }.toSet())
+        ledger.write(folder)
         return SyncOutcome(
             ok = failed.isEmpty() && !stoppedForShape,
             pulled = pulled,
             deleted = deleted,
             kept = plan.keep.size,
             failed = failed,
-            words = words(pulled, deleted, plan.keep.size, failed, fullCopies, stoppedForShape),
+            words = words(pulled, deleted, plan.keep.size, failed, fullCopies, stoppedForShape, leftAlone),
             fullCopies = fullCopies,
             stoppedForShape = stoppedForShape,
             storedQuality = quality,
@@ -322,6 +433,7 @@ class ChainSync(
         failed: List<String>,
         fullCopies: List<String>,
         stoppedForShape: Boolean,
+        leftAlone: Int,
     ): String {
         // A sync that stopped itself has one thing to say, and it is the thing the person can act on. The
         // files it did not bring are not named: nobody asked for them and nothing about them happened.
@@ -330,9 +442,12 @@ class ChainSync(
                 "  " + failed.size + " file(s) did not arrive either."
         }
         val done = when {
+            // A file that did not come down is reported, and so is everything the host stopped offering -
+            // which this sync removed anyway, because the two have nothing to do with one another.
             failed.isNotEmpty() ->
                 "Sync stopped - " + failed.size + " file(s) did not arrive: " +
-                    failed.take(3).joinToString(", ") + if (failed.size > 3) " ..." else ""
+                    failed.take(3).joinToString(", ") + (if (failed.size > 3) " ..." else "") +
+                    (if (deleted > 0) "  $deleted file(s) the host stopped offering were removed." else "")
             // A sync that brought nothing it kept is not "up to date" - the files the host offers are on
             // the host and not on the phone - so the count and the shape come first, in the sentence that
             // says what happened to them.
@@ -340,10 +455,16 @@ class ChainSync(
             pulled == 0 && deleted == 0 -> "Up to date - $kept file(s) on the phone."
             else -> "Synced - $pulled file(s) pulled, $deleted file(s) removed."
         }
+        // Tracks the host does not name, left on the phone because the host's own list said it was short. A
+        // person reading "up to date" while their PC's deleted track is still in their phone needs to be told
+        // which of the two machines is the one that could not answer.
+        val shortListed = if (leftAlone == 0) "" else
+            "  $leftAlone file(s) were left where they are - this host could not read part of its own folder," +
+                " so its list may be short."
         // A small-copy chain that was answered with full copies has to say so, and name the two things the
         // person can change: the yt-msd on the PC, and this chain's shape. Everything about it is on the PC.
         return if (failed.isEmpty() && fullCopies.isNotEmpty())
-            "$done ${fullCopyWords(fullCopies.size, quality)}" else done
+            "$done ${fullCopyWords(fullCopies.size, quality)}$shortListed" else "$done$shortListed"
     }
 
     companion object {
