@@ -3849,9 +3849,17 @@ check("WN-P2 a start throws away every small copy the last session left, in the 
       and transcode._LAST_USE == {},
       (_start_count, [p.name for p in _CACHE_ROOT.iterdir()], transcode.phone_copy_root()))
 
-_cache_idle = _cache_entry("idle-128k-1700000000-4096.mp3", _HOUR_AGO)
-_cache_dead_part = _cache_entry("dead-96k-1700000000-4096.mp3.part", _HOUR_AGO)
-_cache_young = _cache_entry("working-128k-1700000000-4096.mp3", time.time())
+# The names carry this build's recipe tag (`-r2-`). The sweep the window runs drops entries made by a
+# recipe this build does not run before it looks at anything's age
+# (`transcode.drop_phone_copies_from_other_recipes`, the second half of the pair WN-P8 reads), and an
+# entry whose name carries no tag at all is read as the first recipe there ever was - so three fixtures
+# in the pre-tag shape are all "another recipe's bytes", and the sweep takes the young one with the old
+# ones. The check would then be measuring the age rule over a folder the recipe rule had already emptied,
+# which is how it failed from `9ec4292` - when these fixtures were written - until the tag went into the
+# names in `8ad2465`.
+_cache_idle = _cache_entry("idle-128k-r2-1700000000-4096.mp3", _HOUR_AGO)
+_cache_dead_part = _cache_entry("dead-96k-r2-1700000000-4096.mp3.part", _HOUR_AGO)
+_cache_young = _cache_entry("working-128k-r2-1700000000-4096.mp3", time.time())
 
 
 def _run_sweep_and_wait(window):

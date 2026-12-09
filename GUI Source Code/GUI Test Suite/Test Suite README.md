@@ -13,7 +13,7 @@ as the program.
 From `GUI Source Code`:
 
 ```powershell
-python "GUI Test Suite\probe_playback.py"      # 612 playback / search / search-row / seam checks. No visible window, no network, no library writes. AM is the thumbnail a row asks for and no other row asks for twice: the claim that keeps one fetch per video, the tries a failed download gets before the row rests, the cancel that gives the place back without marking the video failed, and the sweep that asks for visible rows before any prefetch. AN is a stream resolution that failed: which errors mean ask again after a wait and which mean ask again after a beat and which mean do not ask again, the ladder of YouTube clients the asks work down, and the ranged fetch every stream link has to pass before the player is handed it. AO is what happens when the stream dies mid-song: the reload that spends a recovery attempt, the same track asked for again keeping the spend, the new track that resets it, and the real seconds of media - not the answered request - being the only thing that can pay it back.
+python "GUI Test Suite\probe_playback.py"      # 625 playback / search / search-row / seam checks. No visible window, no network, no library writes. AM is the thumbnail a row asks for and no other row asks for twice: the claim that keeps one fetch per video, the tries a failed download gets before the row rests, the cancel that gives the place back without marking the video failed, and the sweep that asks for visible rows before any prefetch. AN is a stream resolution that failed: which errors mean ask again after a wait and which mean ask again after a beat and which mean do not ask again, the ladder of YouTube clients the asks work down, and the ranged fetch every stream link has to pass before the player is handed it. AO is what happens when the stream dies mid-song: the reload that spends a recovery attempt, the same track asked for again keeping the spend, the new track that resets it, and the real seconds of media - not the answered request - being the only thing that can pay it back.
 python "GUI Test Suite\probe_sync.py"          # 257 sync-chain checks. Loopback sockets only, fixture folders only, no LAN broadcast and no removable device; the Restore Host exchange runs as a real client socket against a real host server over two fixture folders.
 python "GUI Test Suite\probe_phone_wire.py"    # 70 sync-protocol checks for a client that is not this program: the Qt-free wire layer driven against a real host over a real loopback socket - discovery, the whole offline-playback session, the refusals at the door, a keepalive, a Restore Host rebuild, a coded push and a code-free one, and the recorded session compared with `fixtures/protocol/phone_session.json`. `PW51`-`PW57` is how long a small copy lives: the half-hour idle window, the sweep that takes an idle entry and the `.part` a killed conversion left, the touch a cache hit writes, and the names a sweep may delete. `PW62`-`PW65` is the conversion recipe written into that name: an entry names the recipe that made it, an entry made by another recipe is never the file this host names for the same recording (which is what makes a phone that re-asks after `copy_rev` moved be answered with the new bytes and not the pictureless old ones), and the drop takes another recipe's entries while the name guard still refuses a shape this module never wrote. `PW66`-`PW70` is the queue a phone's own copy used to wait behind: a conversion holds no cache lock, so two recordings convert at once and a `PULL_FILE` is not the width of an ffmpeg run; a second asker of one recording waits on the conversion running instead of writing a second copy of it into the same `.part`; a clear and a sweep leave the entry and the `.part` a conversion owns alone, so the app's start and shutdown clears cannot pull a file out from under ffmpeg; a prefetch runs on `PREFETCH_LANES` and asks ffmpeg for no more than `FFMPEG_THREADS_CAP` however big the Settings thread count is; and one prefetch warms a folder per cache folder and profile, and stands down when the connection that started it goes.
 python "GUI Test Suite\probe_windows.py"       # 379 window checks: the settings window, the three chain builders, the sync manager and the visibility badge on a hosted card, the tray bubble, the three update windows, the rename window, the two promises made to the machine - which file Windows starts, which yt-dlp is looked for - what MainApp is assembled from since wave 6, the question a sync asks before it deletes, the window that searches the network for a host and how big it makes itself, and the main window's own start when there is a saved search and no saved session to go with it, and the three windows the Restore Host answer puts on screen and the main-window handlers that drive them, and the filters the Import button opens with - which is what puts a gui_config.json in the list without touching a dropdown. `WN-P` is the phone-copy cache: the start that clears it before the host takes a connection, the close that clears it through the window's whole shutdown, and the sweep an open window runs on a worker. `WN-A26`-`WN-A32` are the ON THIS MACHINE half of the settings window: that the page carries no path of its own any more - the folder label, the Open Folder button and their handler are gone, and the dialog module asks nothing at all about where the program was started from - that the heading still heads the tags box and the button beside it, in that order down the page, and that the words the next copy is started with are saved exactly as typed, a word this build has never heard of saved as honestly as one it has, and handed over at the moment Relaunch Now is pressed rather than as they were when the window opened.
@@ -851,17 +851,18 @@ sold - which is also, going by the folders this pass runs over, the art least of
 
 ## A phone's own copy queued behind copies it never asked for (9 Dec 2026)
 
-`probe_phone_wire.py` went 65 to **70** and the gate is now **1636 checks** - 612 + 257 + 70 + 379 + 91 + 70 +
+`probe_phone_wire.py` went 65 to **70** and the gate is now **1637 checks** - 612 + 257 + 70 + 379 + 91 + 70 +
 45 + 16 + 22 + 14 + 61 - and `run_suite.py`'s expected counts moved with them. (The header's 1624 was itself
-seven behind: the recipe wave moved `probe_phone_wire.py` to 65 in `run_suite.py` and left the sum alone.)
+eight behind: the recipe wave moved `probe_phone_wire.py` from 57 to 65 in `run_suite.py` and left the sum
+alone, and this wave's five are the rest.)
 
 The person's report was a sync of the 126-file Christian chain that failed on the phone *while the phone was
 awake and in the app*, with the PC hosting, and failed the same way on every retry - which is not the sleep
 path, the radio, or a host that stopped answering. The chain's record said `pull_profile: "128k"`, so the phone
 was asking for small copies, and the host's cache folder had never existed: this machine has never published
 one. `GUI Test Suite/measure_copy_queue.py` says why, on the real folder: **the phone's first ask was answered
-in 58.0 s under the old discipline** - and the phone gave up at 12 s. It is now answered in **1.3 s** with a
-whole-folder prefetch running.
+in 48.11 s under the old discipline** - and the phone gave up at 12 s. It is now answered in **1.28 s** with a
+whole-folder prefetch running, and the installed host answered the same ask over a real socket in **5.7 s**.
 
 - **A conversion holds no cache lock.** `_CACHE_LOCK` used to be taken for the whole of an ffmpeg run, which
   made the cache the width of one conversion: every other ask, and every prefetch worker, queued behind
@@ -883,6 +884,41 @@ whole-folder prefetch running.
   `answerTimeoutMs` and `hangUp()` for the case where the phone's patience runs out while the host's `SENDING` is
   still on its way, and a `withReadTimeout` that stops a socket that has already gone from turning "the host
   answered nothing" into a socket error. Four Kotlin checks in `CopyAnswerWaitTest`.
-- The full story, the measured numbers and what is still not fixed are in
-  `docs/voice-2026-12-09-phone-sync-starved-its-own-conversions.md`.
+- Everything above is reproducible on a real folder: `python "GUI Test Suite/measure_copy_queue.py"` prints the
+  per-file conversion costs, the old-discipline first ask, the new first ask, and how long the prefetch takes to
+  stand down after the phone goes away. It converts about four minutes of audio and writes nothing outside its
+  own cache folder.
+
+
+## A stream that was playing got re-fetched out from under the listener (9 Dec 2026)
+
+`probe_playback.py` went 612 to **625** and the gate is now **1650 checks** - 625 + 257 + 70 + 379 + 91 + 70 +
+45 + 16 + 22 + 14 + 61 - and `run_suite.py`'s expected counts moved with them.
+
+The report was the opposite trouble from the one above: a track fetched fine, started, and was being listened to
+when yt-msd decided to fetch it again - "Re-fetching stream: ..." over a track that was playing. The watchdog's
+own rule was the cause. `STREAM_STALL_SECONDS` of libVLC reporting `Playing` with a position that has not moved
+was read as a dead stream, and a dead stream was reloaded on the spot. A reported position is the only evidence
+there is, and it does not tell a stopped stream apart from one refilling its buffer, or one whose reported
+position has fallen behind the audio still on its way out of VLC - and on those last two the listener is hearing
+music while a fetch replaces the media under him.
+
+- **The hard gate.** `_recover_stream_if_possible()` asks one question before anything else, and it is the
+  player's own report rather than an inference of this app's: `_player_says_playing()` is
+  `player.get_state() == vlc.State.Playing`. While that is true, nothing in this program re-fetches that track.
+  `Y32` proves the refusal and `Y36` that the gate is the first thing the function asks; `Y28`-`Y31` are what
+  that question answers - Playing passes however stale its position, an ending and an Error do not, and a player
+  that will not answer reports nothing.
+- **What a stall does instead of fetching.** It is still noticed and still said, so the listener knows something
+  is wrong, but with the play-button wording: `_mark_stream_dead(auto=False)` says
+  "Stream stopped responding - Play will reload it". `X22`, `X22a`, `Y35b`.
+- **What a listener can still do, exactly as before.** `_stream_needs_renew()` is not gated that way - he asked -
+  so his Play press and his dragged bar re-resolve the same track at the position it stopped at. `X23`, `Y33`.
+- **What still self-heals, exactly as before.** `vlc.State.Error`, and an ending more than `STREAM_END_SLACK_MS`
+  short of the track's own length: neither of those is the player saying the track is playing. `X28`, `X36`,
+  `Y34`, `Y35`.
+- Four checks that had been using a stall verdict to start a self-heal (`X33`/`X34` and `X40`-`X43`) now drive
+  the same assertions off an `Error`, because that is the verdict that still reloads a track by itself. `Y9` and
+  `Y11` keep their convictions and lose their fetches, and say so in their labels.
+
 

@@ -5547,6 +5547,10 @@ class MainApp(BootstrapMixin,
     # relying on - the highlighted row, playback_index, shuffle_history, the stop-after state,
     # the decided successor - stays exactly where it is, and only the URL libVLC is reading is
     # swapped for a freshly resolved one of the same video.
+    # And the rule that decides whether this block acts by itself at all, asked before anything
+    # else is: never while libVLC reports the media on the player as Playing. See the hard gate in
+    # _recover_stream_if_possible, and _stream_needs_renew for what the listener's Play and seek bar
+    # are allowed to ask for.
 
     def _note_loaded_stream(self, vid_id, url=None, user_agent=None, url_age=0.0,
                             keep_pending_seek=False):
@@ -5649,6 +5653,28 @@ class MainApp(BootstrapMixin,
             return False
         return self._stream_is_moving()
 
+    def _player_says_playing(self):
+        """Whether libVLC reports the media on the player as Playing, at this moment.
+
+        The player's own report and nothing else - the position is not looked at. That is what
+        makes it a different question from _stream_is_playing_now(), which asks whether the media
+        can be *shown* to be advancing and is the evidence that refuses a re-resolution the
+        listener asked for. This is the hard gate in front of the re-resolutions the app starts by
+        itself: while the player says the track is playing, nothing in this app goes and fetches
+        that same track again, however long its reported position has sat still. A stream that is
+        genuinely frozen answers neither a play nor a seek, and the listener who presses Play or
+        drags the bar gets a fresh URL in the same second, because both of those go through
+        _stream_needs_renew() - what the app will not do is decide from a number that a track the
+        player says is playing has stopped, and replace media the listener is hearing.
+        """
+        player = getattr(self, 'vlc_player', None)
+        if player is None:
+            return False
+        try:
+            return player.get_state() == vlc.State.Playing
+        except Exception:
+            return False  # a player that will not answer is not one that reports anything
+
     def _stream_is_switching(self):
         """True while the player is already being handed something else: a track still being
         fetched, or a dead stream already being re-resolved. Nothing in this block acts during
@@ -5672,6 +5698,12 @@ class MainApp(BootstrapMixin,
         a YouTube URL lasts. Never for a local file, and never while a fetch or a refresh is
         already under way.
 
+        This is also where a frozen stream is recovered now. A position that stopped moving while
+        libVLC still reported the media Playing is noticed by the watchdog and refused by the hard
+        gate in _recover_stream_if_possible, so the track is never fetched from under a listener who
+        may be hearing it - and this is the question that turns his next Play press or dragged bar
+        into the fresh URL that same track needs, at the position it stopped at.
+
         The age of the URL only means something for a stream that has been listened to and has
         then stopped. A track preloaded at start up by the session restore, or one paused within
         the life of its URL, is media nobody is currently hearing: its URL grows old on the
@@ -5691,16 +5723,25 @@ class MainApp(BootstrapMixin,
             return False
         return bool(getattr(self, '_stream_listened', False))
 
-    def _mark_stream_dead(self):
-        """Say once, in the status line, that the loaded stream has stopped delivering audio."""
+    def _mark_stream_dead(self, auto=True):
+        """Say once, in the status line, that the loaded stream has stopped delivering audio.
+
+        auto is whether anything is going to be done about it by itself. It is True for the two
+        verdicts that are the stream's own doing - it fell to vlc.State.Error, or it ended well
+        short of its own length - and False for the one this app only infers: a reported position
+        that has stopped moving while the player still says Playing. The inferred one is said with
+        the play-button wording, because the hard gate in _recover_stream_if_possible is not
+        going to fetch a track the player reports as playing, whatever its position says.
+        """
         if getattr(self, '_stream_dead', False):
             return
         self._stream_dead = True
         title = (getattr(self, 'current_playing_title', '') or 'this track')
-        if not getattr(self, 'is_playing', False):
-            # Nothing reloads itself while the listener has the track stopped - the self-heal is
-            # only for a stream he never asked to stop - so what this one needs is the play button,
-            # which goes through the same verdict the watchdog just made.
+        if not getattr(self, 'is_playing', False) or not auto:
+            # Nothing reloads itself here: either the listener has the track stopped, or the only
+            # thing wrong with it is a position that stopped moving while the player still says
+            # Playing, which the hard gate will not let this app fetch behind. Either way what this
+            # track needs is the play button, which goes through the same verdict just made.
             self._on_status_update(f"Stream stopped responding - Play will reload it: {title}", False, "#FF8C00")
         elif getattr(self, '_stream_refetch_attempts', 0) < STREAM_REFETCH_LIMIT:
             self._on_status_update(f"Stream stopped responding - reloading it: {title}", False, "#FF8C00")
@@ -5728,12 +5769,17 @@ class MainApp(BootstrapMixin,
         Read off a clock that kept counting through the pause, a track paused for longer than
         STREAM_STALL_SECONDS was convicted on the first tick after Play, before it had had the
         chance to reconnect and catch up, which re-fetched a stream that was still perfectly
-        playable. A resumed track gets STREAM_RESUME_GRACE for the same reason. A dead stream the
-        listener never asked to stop is reloaded on its own.
+        playable. A resumed track gets STREAM_RESUME_GRACE for the same reason. A stall is now only
+        a noticing and a saying: this app does not fetch a track the player still reports as
+        Playing (see _recover_stream_if_possible), and what turns a noticed stall into a fresh URL
+        is the listener's own play button or seek bar, which goes through the same verdict the
+        watchdog just made.
         """
         if not getattr(self, '_loaded_stream', None) or self._stream_is_switching():
             return
         if state == vlc.State.Error:
+            # The stream's own report that it failed, which is why this one is allowed to ask for a
+            # reload: the player is not claiming this media is playing.
             self._mark_stream_dead()
             self._recover_stream_if_possible()
             return
@@ -5774,7 +5820,11 @@ class MainApp(BootstrapMixin,
         allowed = STREAM_RESUME_GRACE if getattr(self, '_stream_resuming', False) else STREAM_STALL_SECONDS
         if still_for > allowed:
             self._stream_resuming = False  # the verdict is made; what follows is judged as ordinary playback
-            self._mark_stream_dead()
+            # Notice it, say it, and stop there. The player reports this media as Playing, so the
+            # hard gate in _recover_stream_if_possible turns down the reload asked for below: what
+            # this verdict buys is the listener being told, and a play button and a seek bar that
+            # re-resolve this same track, at this same position, the moment either is used.
+            self._mark_stream_dead(auto=False)
             self._recover_stream_if_possible()
 
     def _note_stream_renewed_ok(self, ms):
@@ -5810,11 +5860,26 @@ class MainApp(BootstrapMixin,
                        "point: this track may heal itself again")
 
     def _recover_stream_if_possible(self):
-        """Reload a dead stream by itself, and only while the listener never asked it to stop.
+        """Reload a dead stream by itself, and only where the app is allowed to.
+
+        The hard gate comes first, and it is the player's own report rather than anything this app
+        infers: while libVLC says the media on the player is Playing, nothing here re-fetches that
+        track. A position that has stopped moving is the only evidence a stream has given up, and
+        it is not evidence that tells a stopped stream apart from one refilling its buffer or one
+        whose reported position has fallen behind the audio still on its way out of the player -
+        and on the last two the listener is hearing music while a fetch replaces the media under
+        it. So the watchdog's stall verdict is refused here, and a frozen stream is recovered by the
+        listener instead: his Play press and his dragged bar both go through _stream_needs_renew(),
+        which is not gated this way because he asked, and they get this same track re-resolved at
+        the position it stopped at. What still reloads itself with no help is a stream that reports
+        its own failure - vlc.State.Error, or an ending well short of the track's own length -
+        because neither of those is the player saying the track is playing.
 
         STREAM_REFETCH_LIMIT is what keeps a genuinely unplayable track - one yt-dlp can no
         longer resolve at all - from turning into a fetch that retries itself forever.
         """
+        if self._player_says_playing():
+            return False  # the player says this track is playing, so it is not this app's to replace
         if not getattr(self, 'is_playing', False):
             return False
         if getattr(self, '_stream_refetch_attempts', 0) >= STREAM_REFETCH_LIMIT:

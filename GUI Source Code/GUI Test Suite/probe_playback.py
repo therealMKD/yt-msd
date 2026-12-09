@@ -1483,10 +1483,15 @@ app = stream_app(ms=523000, length=900000, age=3600.0,
                  moved=mod.STREAM_STALL_SECONDS + 3)   # 8:43 into a 15:00 track, and it froze
 app.update_player_ui()
 check("X22 a position that has stopped moving while the track is wanted playing is noticed",
-      any("stopped responding" in text and "reloading" in text for text, _p, _c in app.status_messages),
+      any("stopped responding" in text and "Play will reload it" in text
+          for text, _p, _c in app.status_messages),
       app.status_messages)
-check("X23 and the same track is re-resolved on its own",
-      wait_for(lambda: RESOLVE_CALLS) and RESOLVE_CALLS == ["vid0"], RESOLVE_CALLS)
+check("X22a and nothing whatsoever is fetched about it - the player still reports this media Playing",
+      app._stream_dead is True and RESOLVE_CALLS == [] and app.vlc_player.media is None,
+      (app._stream_dead, RESOLVE_CALLS, app.vlc_player.media))
+check("X23 the same track is re-resolved the moment the listener asks, and by nothing before that",
+      app._stream_needs_renew() is True and (app.toggle_playback() or True)
+      and wait_for(lambda: RESOLVE_CALLS) and RESOLVE_CALLS == ["vid0"], RESOLVE_CALLS)
 check("X24 it finished", wait_for(lambda: app.stream_refreshed_signal.calls))
 app.update_player_ui()
 check("X25 the track resumes where it stopped rather than from the start",
@@ -1561,7 +1566,10 @@ check("X32 twenty drags across a dead stream cost one yt-dlp call",
       RESOLVE_CALLS == ["vid0"], RESOLVE_CALLS)
 
 RESOLVE_CALLS.clear()
-app = stream_app(age=0.0, moved=mod.STREAM_STALL_SECONDS + 5, attempts=mod.STREAM_REFETCH_LIMIT)
+# Driven by the stream's own report of failure, which is the one verdict still reloaded by itself:
+# a stalled position is no longer an automatic fetch at all (see X22a), so it is not the thing that
+# can run a track's allowance of tries out.
+app = stream_app(state=mod.vlc.State.Error, attempts=mod.STREAM_REFETCH_LIMIT)
 app.update_player_ui()
 check("X33 a track that cannot be reloaded stops trying, rather than fetching forever",
       RESOLVE_CALLS == [], RESOLVE_CALLS)
@@ -1600,7 +1608,9 @@ check("X39 a local file is never treated as a died stream",
 
 RESOLVE_CALLS.clear()
 RESOLVE_HOLD[0] = 0.4          # keeps the self-heal in flight across the tick being checked
-app = stream_app(age=3600.0, moved=mod.STREAM_STALL_SECONDS + 3, mode=mod.STOP_AFTER_ONCE)
+# What a self-heal leaves alone is proved on a stream that reports its own failure - the only thing
+# that still reloads itself now, since a stalled position is never fetched by itself (see X22a).
+app = stream_app(mode=mod.STOP_AFTER_ONCE, state=mod.vlc.State.Error)
 app.is_shuffled = True
 app.shuffle_history = [0, 2]
 app._prefetch_decision = ("vid0", 3, {"id": "vid3"})
@@ -1734,7 +1744,7 @@ check("Y7 the first moving position pays for the grace and the track is an ordin
       (app._stream_resuming, app._stream_seen_ms, app._stream_dead))
 
 RESOLVE_CALLS.clear()
-RESOLVE_HOLD[0] = 1.0        # keeps the self-heal in flight while the verdict is read
+RESOLVE_HOLD[0] = 1.0        # would hold a self-heal in flight; none is allowed to start from here
 app = stream_app(ms=40000, length=100000, age=60.0,
                  moved=mod.STREAM_STALL_SECONDS + 4, resuming=True)   # resumed, still for 12 s
 app.update_player_ui()
@@ -1742,23 +1752,21 @@ check("Y8 a resumed track inside its grace is not convicted",
       app._stream_dead is False and RESOLVE_CALLS == [], (app._stream_dead, RESOLVE_CALLS))
 app._stream_moved_at = time.monotonic() - (mod.STREAM_RESUME_GRACE + 3)   # ...and still for 23 s
 app.update_player_ui()
-check("Y9 a resumed track still past its grace is convicted, and reloads itself",
-      app._stream_dead is True and wait_for(lambda: RESOLVE_CALLS) and RESOLVE_CALLS == ["vid0"],
-      (app._stream_dead, RESOLVE_CALLS))   # RESOLVE_HOLD keeps the self-heal in flight while this is read
+check("Y9 a resumed track still past its grace is convicted - and convicted is all it is",
+      app._stream_dead is True and RESOLVE_CALLS == [], (app._stream_dead, RESOLVE_CALLS))
 check("Y10 and it is the same track on the player, not the playlist moved on",
       (app.current_video_id, app.playback_index) == ("vid0", 0))
-wait_for(lambda: app.stream_refreshed_signal.calls)
 RESOLVE_HOLD[0] = 0.0
 
 RESOLVE_CALLS.clear()
-RESOLVE_HOLD[0] = 1.0
 app = stream_app(ms=40000, length=100000, age=60.0, moved=mod.STREAM_STALL_SECONDS + 3)  # never paused
 app.update_player_ui()
 check("Y11 a stream that stopped moving while it had been playing all along is still convicted at once",
       app._stream_dead is True and app._stream_resuming is False,
       (app._stream_dead, app._stream_resuming))
-wait_for(lambda: app.stream_refreshed_signal.calls)
-RESOLVE_HOLD[0] = 0.0
+check("Y11a and a conviction the player disagrees with is never a fetch of that track",
+      RESOLVE_CALLS == [] and app.stream_refreshed_signal.calls == [],
+      (RESOLVE_CALLS, app.stream_refreshed_signal.calls))
 
 RESOLVE_CALLS.clear()
 app = stream_app(ms=40000, length=100000, age=60.0, moved=None,
@@ -1827,6 +1835,68 @@ check("Y26 fresh media does not inherit a resumed track's grace",
 check("Y27 the grace is a constant, in the same commented block as the window it replaces",
       "STREAM_RESUME_GRACE = 20" in _source
       and "STREAM_RESUME_GRACE" in _source[:_source.index("STREAM_SEEK_RESTORE_TIMEOUT")])
+
+# ---------------------------------------------------------------------------
+# The hard gate in front of every re-resolution the app starts by itself: while libVLC reports
+# the media on the player as Playing, this app does not fetch that track. The listener's own Play
+# press and seek bar are still answered - a frozen stream answers neither of them - and a stream
+# that reports its own failure (vlc.State.Error, or an ending well short of its length) still
+# reloads itself, because neither of those is the player saying the track is playing.
+# ---------------------------------------------------------------------------
+RESOLVE_CALLS.clear()
+_gate = stream_app(ms=40000, length=100000, age=60.0, moved=None)   # Playing, and stuck at 40 s
+check("Y28 the gate asks only what the player reports, so a Playing media passes it however stale",
+      _gate._player_says_playing() is True)
+_gate.vlc_player.state = mod.vlc.State.Ended
+check("Y29 an ending - the other thing this app reloads by itself - does not pass it",
+      _gate._player_says_playing() is False)
+_gate.vlc_player.state = mod.vlc.State.Error
+check("Y30 neither does a stream reporting its own failure", _gate._player_says_playing() is False)
+_gate.vlc_player.state = mod.vlc.State.Playing
+_gate.vlc_player.get_state = lambda: (_ for _ in ()).throw(RuntimeError("the player will not answer"))
+check("Y31 and a player that will not answer is not one that reports anything",
+      _gate._player_says_playing() is False)
+
+RESOLVE_CALLS.clear()
+_gate2 = stream_app(ms=40000, length=100000, age=3600.0, dead=True,
+                    moved=mod.STREAM_STALL_SECONDS + 3)   # held dead, still reporting Playing
+check("Y32 a stream held dead while the player still says Playing is never fetched by the app",
+      _gate2._recover_stream_if_possible() is False and RESOLVE_CALLS == [],
+      (_gate2._stream_dead, RESOLVE_CALLS))
+check("Y33 and the listener's own ask is still answered: the same app re-resolves it on request",
+      (_gate2.toggle_playback() or True) and wait_for(lambda: RESOLVE_CALLS)
+      and RESOLVE_CALLS == ["vid0"], RESOLVE_CALLS)
+
+RESOLVE_CALLS.clear()
+_gate3 = stream_app(ms=40000, length=100000, age=3600.0, moved=mod.STREAM_STALL_SECONDS + 3)
+_gate3.vlc_player.state = mod.vlc.State.Error     # the stream saying it failed, instead of Playing
+check("Y34 the same refusal is not applied to a stream that reports its own failure",
+      _gate3._recover_stream_if_possible() is True and wait_for(lambda: RESOLVE_CALLS == ["vid0"]),
+      RESOLVE_CALLS)
+_err = stream_app(ms=40000, length=100000, age=3600.0, state=mod.vlc.State.Error)
+_err.update_player_ui()
+check("Y35 and that one is still said as a reload, which is what a stall may no longer say",
+      any("stopped responding" in text and "reloading it" in text
+          for text, _p, _c in _err.status_messages),
+      _err.status_messages)
+
+_stall = stream_app(ms=40000, length=100000, age=3600.0,
+                    moved=mod.STREAM_STALL_SECONDS + 3)   # and the player still says Playing
+_stall.update_player_ui()
+check("Y35b while the stall the player disagrees with is said as a promise about the play button",
+      any("stopped responding" in text and "Play will reload it" in text
+          for text, _p, _c in _stall.status_messages)
+      and not any("reloading it" in text for text, _p, _c in _stall.status_messages),
+      _stall.status_messages)
+
+check("Y36 the gate is the first question _recover_stream_if_possible asks",
+      "if self._player_says_playing():"
+      in _source[_source.index("def _recover_stream_if_possible"):][:3000])
+check("Y37 and the stall verdict is the one that marks the stream dead without asking to reload it",
+      "self._mark_stream_dead(auto=False)"
+      in _source[_source.index("def _watch_stream_liveness"):][:5200]
+      and "self._mark_stream_dead()\n            self._recover_stream_if_possible()"
+      in _source[_source.index("def _watch_stream_liveness"):][:5200])
 
 unpatch()
 

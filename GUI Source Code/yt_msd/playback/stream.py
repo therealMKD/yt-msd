@@ -6,12 +6,23 @@
 # it stops answering, and libVLC reports that as nothing useful. The media on the player
 # either falls to vlc.State.Error or goes on claiming Playing with a position that has
 # stopped moving, and in both cases scrubbing does nothing and Play does nothing, so the only
-# way back was to pick the track again. The rule every re-resolution is measured against first
-# is the opposite one: a stream that is measurably answering is left alone, which
-# _stream_is_playing_now() is the question of (see _stream_needs_renew). STREAM_STALL_SECONDS is
-# how long a reported position may stand still while the player claims Playing before the stream
-# counts as dead; a dead stream the listener never asked to stop is re-resolved by itself,
-# keeping its position, up to STREAM_REFETCH_LIMIT times per track. STREAM_RESUME_GRACE is how
+# way back was to pick the track again. Two rules sit in front of every re-resolution the app
+# starts by itself. The first is the opposite one: a stream that is measurably answering is left
+# alone, which _stream_is_playing_now() is the question of (see _stream_needs_renew). The second is
+# the hard gate, and it is the player's own report rather than any inference of this app's: while
+# libVLC says the media on the player is Playing, nothing here re-fetches that track. The reason is
+# that a position which has stopped moving is the only evidence there is, and it is not evidence
+# that tells a stopped stream apart from one refilling its buffer, or one whose reported position
+# has fallen behind the audio still on its way out of VLC - and the listener is hearing the last two
+# while a fetch replaces the media under them. So a still position is noticed, said out loud, and
+# left alone: the listener's own Play press or scrub goes through the same verdict this watchdog
+# just made and re-resolves that same track, at that same position, in the same second. Only a
+# stream that reports its own failure reloads itself - vlc.State.Error, or an ending well short of
+# the track's own length (see _stream_ended_short) - keeping its position, up to
+# STREAM_REFETCH_LIMIT times per track. STREAM_STALL_SECONDS is how long a reported position may
+# stand still while the player claims Playing before this app calls that stream dead enough to say
+# so; it no longer decides whether to fetch anything, because nothing fetches behind the player's
+# back. STREAM_RESUME_GRACE is how
 # long a track the listener had stopped gets once it is playing again - a paused stream has to
 # reconnect before it reports a moving position, so the first still position after a resume is not
 # the evidence a still position is in a track that has been running the whole time. Neither clock
