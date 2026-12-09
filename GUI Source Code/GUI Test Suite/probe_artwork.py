@@ -259,8 +259,8 @@ import json                                                     # noqa: E402  (a
 from yt_msd.constants import ART_SOURCES                        # noqa: E402
 from yt_msd.audio import artwork as artwork_mod                  # noqa: E402
 from yt_msd.audio.artwork import (ART_COUNT_KEYS, ArtworkCache, ArtworkHit, ArtworkQuery,   # noqa: E402
-                                  CoverAnswer, OUTCOME_ERROR, OUTCOME_FOUND, OUTCOME_NONE,
-                                  OUTCOME_RATE_LIMITED, AppleSource, DeezerSource,
+                                  ChainOfSources, CoverAnswer, OUTCOME_ERROR, OUTCOME_FOUND,
+                                  OUTCOME_NONE, OUTCOME_RATE_LIMITED, AppleSource, DeezerSource,
                                   art_summary_line, cover_key, default_chain, is_cache_entry,
                                   prepare_image, run_art_pass, same_recording)
 
@@ -616,7 +616,7 @@ for song in ("Song One", "Song Two", "Song Three"):
     reports.append(on_call.report)
 apple_asks = [url for url in apple_at_its_limit.urls if "itunes.apple.com" in url]
 deezer_asks = [url for url in apple_at_its_limit.urls if "api.deezer.com/search" in url]
-check("AR-47 a storefront at its limit is asked once and never again, and the tracks behind it get covers",
+check("AR-47 a storefront at its limit is asked once, and the tracks straight behind it are covered anyway",
       covers == [JPEG_ONE, JPEG_ONE, JPEG_ONE] and len(apple_asks) == 1
       and len(deezer_asks) == 3 and on_call.retired == ["apple"],
       "apple=%d deezer=%d retired=%r sizes=%r"
@@ -668,6 +668,138 @@ check("AR-52 MusicBrainz and its archive leave no name, no number and no address
       and "coverartarchive.org" not in artwork_source.lower(),
       repr(left_behind))
 
+# ------------------------------------- a set-aside storefront is asked again, ten tracks later
+# "Not asked again while this run lives" was the first answer to a storefront at its limit, and the way it
+# went wrong shows up on Deezer and not on Apple: Deezer is the flakier of the two, it is the last ask there
+# is, and it is the one that carries the Japanese pressings, the soundtracks and the rest of what a US
+# storefront never listed. One bad minute of Deezer's cost the rest of a folder its deepest catalogue, and
+# the summary said nothing was wrong. So the chain now sets a refusing storefront aside, walks ten tracks,
+# and asks it the one question that says whether it has come round - back in the chain the moment it
+# answers, one wasted ask per interval while it does not, and every track in between still offered to
+# whoever is standing. These six are that, held still.
+
+class FakeWebOnce(FakeWeb):
+    """`FakeWeb` with each row spent by the ask that used it, so one address can answer differently the
+    second and tenth time. A fake web that answers the same way forever cannot be used to check polling at
+    all: the first ask is a refusal and the tenth is not, and both of them go to the same address."""
+
+    def fetch(self, url, agent):
+        self.urls.append(url)
+        self.agents.add(agent)
+        for index, (needle, answer) in enumerate(self.answers):
+            if needle in url:
+                del self.answers[index]           # spent - the next ask of this address is answered below
+                return answer
+        return CoverAnswer(404)                   # a spent table is a storefront with nothing to say
+
+
+def storefronts(web):
+    """The two real storefronts, stood behind one fake web."""
+    return [AppleSource(fetch=web.fetch, sleep=web.sleep, clock=web.clock),
+            DeezerSource(fetch=web.fetch, sleep=web.sleep, clock=web.clock)]
+
+
+def walked(chain, titles, artist="Adele"):
+    """The chain walked over `titles`, keeping what it said about each lookup: the cover, the report,
+    whether the answer came in shortened, and which storefronts were set aside when it finished."""
+    looks = []
+    for title in titles:
+        looks.append({"cover": chain.cover_for(ArtworkQuery(artist, title)),
+                      "report": chain.report, "limited": chain.limited,
+                      "retired": list(chain.retired)})
+    return looks
+
+
+def asks_of(web, host):
+    """How many times this fake web was asked something of one service."""
+    return len([url for url in web.urls if host in url])
+
+
+APPLE_NONE_ROW = ("itunes.apple.com/search", CoverAnswer(200, json.dumps(APPLE_MISS).encode("utf-8")))
+DEEZER_NONE_ROW = ("api.deezer.com/search", CoverAnswer(200, json.dumps({"data": []}).encode("utf-8")))
+DEEZER_FOUR = {"data": [{"title": title, "artist": {"name": "Adele"},
+                         "album": {"cover_big": "https://e/big.jpg"}}
+                        for title in ("Song One", "Song Two", "Song Three", "Song Four")]}
+
+back_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),     # the track it was refused on
+                        APPLE_NONE_ROW,                                    # the poll: it answers now
+                        ("api.deezer.com/search",
+                         CoverAnswer(200, json.dumps(DEEZER_FOUR).encode("utf-8"))),
+                        DEEZER_COVERS])
+back_chain = ChainOfSources(storefronts(back_web), retry_tracks=2)
+back_looks = walked(back_chain, ("Song One", "Song Two", "Song Three", "Song Four"))
+check("AR-53 a set-aside storefront is polled again behind the tracks it missed, and is back once it answers",
+      asks_of(back_web, "itunes.apple.com") == 3
+      and asks_of(back_web, "api.deezer.com/search") == 4 and back_chain.retired == []
+      and back_looks[0]["report"].startswith("apple=rate_limited")
+      and back_looks[1]["report"].startswith("apple=retired")
+      and back_looks[2]["report"].startswith("apple=none")
+      and back_looks[3]["report"].startswith("apple=none"),
+      "apple=%d deezer=%d retired=%r reports=%r"
+      % (asks_of(back_web, "itunes.apple.com"), asks_of(back_web, "api.deezer.com/search"),
+         back_chain.retired, [look["report"] for look in back_looks]))
+check("AR-54 the tracks behind it keep getting covers, and the answer stops being half one when the poll answers",
+      back_looks[0]["cover"] == JPEG_ONE and [look["cover"] for look in back_looks[1:]] == [None] * 3
+      and [look["limited"] for look in back_looks] == [True, True, False, False],
+      "covers=%r limited=%r" % ([len(look["cover"] or b"") for look in back_looks],
+                                [look["limited"] for look in back_looks]))
+
+still_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),     # the refusal that set it aside
+                         ("itunes.apple.com/search", CoverAnswer(503)),     # the first poll: still no
+                         APPLE_NONE_ROW])                                   # the second poll: it has come
+still_chain = ChainOfSources(storefronts(still_web), retry_tracks=2)
+still_looks = walked(still_chain, ("Song One", "Song Two", "Song Three", "Song Four", "Song Five"))
+check("AR-55 a poll that is refused again keeps it set aside, says so differently, and is tried again later",
+      [look["report"].split()[0] for look in still_looks]
+      == ["apple=rate_limited", "apple=retired", "apple=still_rate_limited", "apple=retired",
+          "apple=none"]
+      and asks_of(still_web, "itunes.apple.com") == 3
+      and [look["retired"] for look in still_looks[:4]] == [["apple"]] * 4
+      and still_chain.retired == [] and still_chain.limited is False,
+      "reports=%r apple=%d retired=%r" % ([look["report"] for look in still_looks],
+                                          asks_of(still_web, "itunes.apple.com"), still_chain.retired))
+
+shipped_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429))])
+shipped_chain = ChainOfSources(storefronts(shipped_web))
+shipped_looks = walked(shipped_chain, ["Song %d" % song for song in range(1, 12)])
+check("AR-56 the shipped interval is ten tracks, and a chain built with it asks on the first, the "
+      "eleventh, and neither in between",
+      constants_mod.ART_SOURCE_RETRY_TRACKS == 10
+      and default_chain().retry_tracks == constants_mod.ART_SOURCE_RETRY_TRACKS
+      and shipped_chain.retry_tracks == 10 and asks_of(shipped_web, "itunes.apple.com") == 2
+      and all(look["report"].startswith("apple=retired") for look in shipped_looks[1:10])
+      and shipped_looks[10]["report"].startswith("apple=none") and shipped_chain.retired == [],
+      "apple=%d reports=%r" % (asks_of(shipped_web, "itunes.apple.com"),
+                              [look["report"].split()[0] for look in shipped_looks]))
+
+flaky_folder = FIX / "flaky"
+flaky_folder.mkdir(parents=True, exist_ok=True)
+for track in range(4):
+    tagged("flaky/t%d.mp3" % track, ".mp3", "Flaky Set", "Track %d" % track)
+flaky_web = FakeWebOnce([("api.deezer.com/search", CoverAnswer(429)),      # Deezer: the flakier of the two
+                         DEEZER_NONE_ROW])                                 # the poll: it has come round
+flaky_cache = ArtworkCache(folder=FIX / "cache-flaky")
+flaky_spoken = []
+flaky_counts = run_art_pass(flaky_folder, chain=ChainOfSources(storefronts(flaky_web), retry_tracks=2),
+                            cache=flaky_cache, say=flaky_spoken.append)
+check("AR-57 Deezer at its limit costs the tracks it covers and not the folder, and the cache hears "
+      "nothing until Deezer has answered",
+      flaky_counts["rate_limited"] == 2 and flaky_counts["not_found"] == 2
+      and flaky_counts["added"] == 0
+      and asks_of(flaky_web, "api.deezer.com/search") == 3
+      and asks_of(flaky_web, "itunes.apple.com") == 4
+      and flaky_cache.state(cover_key("Flaky Set", "Track 0")) is None
+      and flaky_cache.state(cover_key("Flaky Set", "Track 1")) is None
+      and flaky_cache.state(cover_key("Flaky Set", "Track 2")) == OUTCOME_NONE,
+      "counts=%r deezer=%d apple=%d remembered=%r"
+      % (flaky_counts, asks_of(flaky_web, "api.deezer.com/search"),
+         asks_of(flaky_web, "itunes.apple.com"),
+         [flaky_cache.state(cover_key("Flaky Set", "Track %d" % track)) for track in range(3)]))
+check("AR-58 and the folder is told once about it, in the words the chain then goes on to keep",
+      len([line for line in flaky_spoken if "at its limit" in line]) == 1
+      and "set aside and asked again in %d tracks" % constants_mod.ART_SOURCE_RETRY_TRACKS
+      in "".join(flaky_spoken),
+      repr(flaky_spoken))
 print()
 print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))
 if FAILS:

@@ -230,6 +230,17 @@ ART_READ_SECONDS = 15
 # can walk it is ten asks inside one second if nothing spaces them.
 ART_PACING_SECONDS = 0.4
 
+# A storefront that said it is at its limit is not asked about every track after that, and not given up on
+# either. The chain sets it aside and asks it one question this many lookups later, to find out whether the
+# limit has lifted - and it comes back into the chain the moment it actually answers. The number is this
+# rather than never because Deezer, the flakier of the two and the last ask there is, has the deeper
+# catalogue: a chain that stopped asking it for the rest of a folder wrote off the storefront it most needs
+# for one bad minute, and gave up the Japanese pressings and the soundtracks that Apple never listed. It is
+# this rather than every track because a service that has just said "come back later" should not be leaned
+# on, and a folder walked as fast as a loop walks it is four hundred leans a minute. Ten tracks, one ask,
+# and the cache never hears about a recording whose answer is still only half in.
+ART_SOURCE_RETRY_TRACKS = 10
+
 # How many ranked answers a search is asked for. The gate wants a few to choose between, and no more.
 ART_SEARCH_LIMIT = 5
 

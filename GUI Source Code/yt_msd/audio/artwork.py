@@ -27,7 +27,9 @@ release and came out of it on measurement: four asks a second apart was the whol
 503 among those asks was enough to take every recording after it out of the run, and the pictures that
 did come back were the ones a person overrode by hand most often - a release search answers with the
 releases no storefront ever sold, which is also the releases nobody is listening to. Two storefronts, two
-asks apiece at most, and a recording neither of them has a picture of is a recording this pass skips.
+asks apiece at most, and a recording neither of them has a picture of is a recording this pass skips. A
+storefront that says it is at its limit is set aside for ten tracks and then asked one question again,
+because the flakier of the two is the one with the catalogue the other never carried.
 
 The gate is not decoration. A storefront answers the words it was
 given rather than the recording meant: `Celine Dion - Goodbye My Love` comes back as "The Power of
@@ -63,8 +65,8 @@ from yt_msd.constants import (ART_CACHE_FOLDER, ART_CACHE_INDEX, ART_CACHE_KEY_H
                               ART_CACHE_SUFFIX, ART_CONNECT_SECONDS, ART_HOME_FOLDER,
                               ART_JPEG_QUALITY, ART_MAX_BODY_BYTES, ART_MAX_PIXELS, ART_NAME_LIMIT,
                               ART_PACING_SECONDS, ART_PICTURE_SIZE, ART_RATE_LIMIT_CODES,
-                              ART_READ_SECONDS, ART_SEARCH_LIMIT, ART_USER_AGENT, AUDIO_EXTENSIONS,
-                              TAGGABLE_EXTENSIONS)
+                              ART_READ_SECONDS, ART_SEARCH_LIMIT, ART_SOURCE_RETRY_TRACKS,
+                              ART_USER_AGENT, AUDIO_EXTENSIONS, TAGGABLE_EXTENSIONS)
 from yt_msd.util import trace
 from yt_msd.util.console import Colors
 
@@ -576,16 +578,22 @@ class ChainOfSources:
     recording neither storefront has a picture of is a recording this pass skips, and answers with
     `OUTCOME_NONE`, which is the answer the pass has always given for "there is no cover for this".
 
-    A storefront that says it is at its limit is put away for the rest of the run, and the recording is
-    offered to the one behind it. That is the whole of what a bad afternoon now costs. It used to cost the
-    folder: a 429 out of Apple stopped the pass over the 449 files behind it to be polite to a service
-    that had already refused this one. Being asked about the same recording twice is what a limit is a
-    reason not to do, so the limit is honoured by never asking that service again while every recording
-    left in the folder is still asked about, by the storefront that is standing.
+    A storefront that says it is at its limit is set aside - not asked about on the tracks straight after
+    it - and then asked one question `retry_tracks` lookups later to find out whether the limit has lifted.
+    It comes back into the chain on the first lookup where it actually answers, and it stays out for another
+    `retry_tracks` on every lookup where it refuses or fails to answer. That is the whole of what a bad
+    afternoon now costs: one wasted ask per interval, and covers from the storefront that is standing in the
+    meantime. It used to cost the folder - a 429 out of Apple stopped the pass over the 449 files behind it -
+    and before that, the number in `ART_SOURCE_RETRY_TRACKS` is why it is not simply asked again every track:
+    Deezer is the flakier of the two, it is the last ask there is, and it is the one with the catalogue Apple
+    never carried, so writing it off for a whole folder is the more expensive mistake of the two.
 
     `limited` says whether this recording's answer was shortened by a limit rather than by there being no
-    cover - which is what lets the pass hold its cache entry back without stopping anything else.
+    cover - a storefront sitting out its interval shortens the answer exactly as much as one that refused -
+    which is what lets the pass hold its cache entry back without stopping anything else.
 
+    `retired` is the storefronts currently set aside, and `waiting` how many lookups each has sat out so
+    far; both are kept on the chain so a check can see the polling without a clock or a network.
     A service that throws is asked no more of than a service that answers with nothing, and the next one is
     asked regardless - this is a renamer and not a monitoring service. But when nothing answered a
     recording at all, the chain says `OUTCOME_ERROR` and not `OUTCOME_NONE`: two storefronts that never
@@ -597,27 +605,38 @@ class ChainOfSources:
     they could not see.
     """
 
-    def __init__(self, sources):
+    def __init__(self, sources, retry_tracks=ART_SOURCE_RETRY_TRACKS):
         self.sources = list(sources)
+        self.retry_tracks = max(1, int(retry_tracks))
         self.outcome = OUTCOME_NONE
         self.matched = None
         self.report = ""
         self.limited = False
         self.retired = []
+        self.waiting = {}
 
     def cover_for(self, query):
         said = []
-        # A storefront retired earlier in this run shortens every answer after it and not only the one it
-        # refused: what Deezer alone said "no" to is not the same sentence as two storefronts saying it,
-        # and only the second one is worth writing into a cache.
+        # A storefront sitting out its interval shortens this answer just as much as one that refused on
+        # this lookup: what Deezer alone said "no" to is not the same sentence as two storefronts saying
+        # it, and only the second one is worth writing into a cache.
         limited = bool(self.retired)
         asked_of = 0
         silent = 0
         for source in self.sources:
             label = getattr(source, "name", "") or "source"
+            polled = False
             if label in self.retired:
-                said.append("%s=retired" % label)
-                continue
+                waited = self.waiting.get(label, 0) + 1
+                if waited < self.retry_tracks:
+                    self.waiting[label] = waited
+                    said.append("%s=retired" % label)
+                    continue
+                # The interval is up, so the set-aside storefront gets asked one question about this
+                # recording. That is the whole cost of finding out whether it has come round: one ask, and
+                # this recording still goes on to whoever is left standing if it has not.
+                self.waiting[label] = 0
+                polled = True
             asked_of += 1
             fell = ""
             try:
@@ -626,9 +645,22 @@ class ChainOfSources:
                 fell = ":%s" % type(problem).__name__.lower()
                 data = None
             how = OUTCOME_FOUND if data else getattr(source, "outcome", OUTCOME_NONE)
-            said.append("%s=%s%s" % (label, how, fell))
+            if polled and how == OUTCOME_RATE_LIMITED:
+                # Asked whether the limit had lifted and told no again, which is a different sentence from
+                # the refusal that put it away - and the trace is where a person reads that difference.
+                said.append("%s=still_rate_limited" % label)
+            else:
+                said.append("%s=%s%s" % (label, how, fell))
             if fell or getattr(source, "unanswered", False):
                 silent += 1
+            if label in self.retired and how != OUTCOME_RATE_LIMITED:
+                # It answered - a cover, a "no", a "that is not searchable", anything but a refusal - so it
+                # is back in the chain and every storefront has now had its say about this recording. A
+                # storefront that would not answer at all is not put back by this: it never refused, and the
+                # no-answer rule below is what catches that one.
+                self.retired.remove(label)
+                self.waiting.pop(label, None)
+                limited = bool(self.retired)
             if how == OUTCOME_FOUND:
                 self.outcome = OUTCOME_FOUND
                 self.matched = getattr(source, "matched", None)
@@ -636,10 +668,12 @@ class ChainOfSources:
                 self.report = " ".join(said)
                 return data
             if how == OUTCOME_RATE_LIMITED:
-                # Refused once, and never asked again while this chain lives. The recording goes on to the
-                # storefront behind it, and so does every recording after it.
+                # Refused. Set aside for another interval, and the recording goes on to the storefront
+                # behind it - which is where every recording in the folder goes in the meantime.
                 limited = True
-                self.retired.append(label)
+                if label not in self.retired:
+                    self.retired.append(label)
+                self.waiting[label] = 0
         # Nothing answered this recording at all - every ask threw, timed out, or found no signal - so the
         # honest answer is that there was no answer, not that both storefronts have never heard of it. The
         # pass counts it as a failure and writes no cache entry, so the next run asks again.
@@ -656,8 +690,8 @@ def default_chain(fetch=None, sleep=time.sleep, clock=time.monotonic):
 
     Built once per run and kept, because the gap each service is kept to is measured across the
     recordings a pass walks, and a chain built afresh for every file is a chain that has forgotten how
-    recently it last asked - and because a storefront put away for the afternoon is put away for the run,
-    not for the one file that happened to ask it first."""
+    recently it last asked - and because a storefront set aside for having a bad afternoon is counted in
+    tracks of this folder, and not in the one file that happened to ask it first."""
     return ChainOfSources([
         AppleSource(fetch=fetch, sleep=sleep, clock=clock),
         DeezerSource(fetch=fetch, sleep=sleep, clock=clock),
@@ -1019,9 +1053,10 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
     next file is asked about, and the answer is remembered so that neither of them is asked again next
     run. A chain that says its answer was shortened by a limit - `chain.limited`, or an outcome of
     `OUTCOME_RATE_LIMITED` - has had a storefront refuse it, so that recording is skipped as well but
-    remembered as nothing, and left for a later run to ask about. `cache` is an `ArtworkCache`, or None to
-    keep nothing. `say` is where a line goes. Nothing here raises: a pass that dies on file 90 of 120 has
-    taught a person nothing about the other 30.
+    remembered as nothing: the storefront is set aside and asked again in `retry_tracks` tracks, and the
+    recording is asked about from scratch whether that has come round by then or a later run asks it.
+    `cache` is an `ArtworkCache`, or None to keep nothing. `say` is where a line goes. Nothing here raises:
+    a pass that dies on file 90 of 120 has taught a person nothing about the other 30.
     """
     folder = Path(folder)
     if say is None:
@@ -1154,9 +1189,12 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
             asked[dedupe] = (OUTCOME_RATE_LIMITED, None)
             counts["rate_limited"] += 1
             if counts["rate_limited"] == 1:
-                say("  %sA music service is at its limit (%s) - this file is skipped, and that service "
-                    "will not be asked again this run.%s"
-                    % (Colors.YELLOW, report or "no answer", Colors.END))
+                # Said once and not once per file, because a folder of files nobody will answer for is one
+                # sentence and not four hundred - and its wording is the promise the chain then keeps, which
+                # is that the storefront is asked again in ART_SOURCE_RETRY_TRACKS tracks and not never.
+                say("  %sA music service is at its limit (%s) - this file is skipped, and that service is "
+                    "set aside and asked again in %d tracks.%s"
+                    % (Colors.YELLOW, report or "no answer", ART_SOURCE_RETRY_TRACKS, Colors.END))
         else:
             # Both storefronts were asked and neither had a picture of this recording. That is an answer
             # and not a shrug, so it is written down: neither this file nor another copy of the same
