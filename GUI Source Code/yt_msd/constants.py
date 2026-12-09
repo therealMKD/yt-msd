@@ -2,13 +2,13 @@
 # Part of the yt-msd GUI package (yt_msd.constants).
 
 # Internal version number - the numeric part of the latest GitHub release tag.
-# (RELEASE-3.5 is tagged as "RELEASE-3.5" and read here as "3.5":
+# (RELEASE-4.0 is tagged as "RELEASE-4.0" and read here as "4.0":
 # _extract_version_number() reduces both sides to their numbers before comparing
 # them, so a tag is still recognised as this version or as a newer one. The same
 # numbers are what build_gui_exe.py puts in the installer and in the version
 # resource of the exe, so the app, the setup program and the file's own
 # Properties dialog all report one version.)
-APP_VERSION = "3.5"
+APP_VERSION = "4.0"
 
 
 # GitHub repository whose releases page is polled for newer versions.
