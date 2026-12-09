@@ -48,6 +48,12 @@ SRC = os.path.join(os.path.dirname(HERE), "yt-msd-gui.pyw")    # the master copy
 SRC_DIR = os.path.dirname(SRC)       # GUI Source Code, which now also holds the yt_msd package
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)      # the copy below imports that package, so it must be reachable
+
+# The package's own names for the protocol's numbers, so a check never hardcodes a constant the host
+# answers with. `copy_rev` on an `AUTH` answer is one of those: it is documented in
+# `docs/sync-protocol.md`, every host sends it, and an expectation written as an exact dict has to name it.
+from yt_msd.sync import protocol as sync_protocol                                    # noqa: E402
+
 COPY_DIR = os.path.join(HERE, "copy")
 os.makedirs(COPY_DIR, exist_ok=True)
 TMP_PY = os.path.join(COPY_DIR, "yt_msd_sync_under_test.py")
@@ -507,7 +513,8 @@ check("SY-G2 a sync code this machine does not host is refused by name",
 
 answers = _host_round([{"cmd": "AUTH", "sync_code": "4821"}, {"cmd": "PING"}], 2)
 check("SY-G3 a hosted chain answers with its name and how many tracks it holds",
-      answers[0] == {"status": "OK", "chain_name": "Kitchen", "files_count": 2, "protocol_version": 1},
+      answers[0] == {"status": "OK", "chain_name": "Kitchen", "files_count": 2,
+                     "protocol_version": 1, "copy_rev": sync_protocol.PHONE_COPY_REV},
       answers)
 check("SY-G4 a hosted chain stays reachable between commands", answers[1] == {"status": "PONG"}, answers)
 
@@ -564,8 +571,13 @@ check("SY-G15 a client that names the version it speaks is answered, and is told
       and answers[1] == {"status": "PONG"}, answers)
 
 answers = _host_round([{"cmd": "AUTH", "sync_code": "4821"}], 1)
+# "Exactly as it always was" now includes `copy_rev`, and that is not a contradiction: a key a client has
+# never heard of is a key it never reads, which is the rule `docs/sync-protocol.md` sets for adding a
+# field. What this check guards is that the frame is otherwise the frame of a 3.0 client's host - the
+# same four keys, no version refusal, and the connection left open.
 check("SY-G16 a client that names no version is a 3.0-and-later client and is answered exactly as it always was",
-      answers[0] == {"status": "OK", "chain_name": "Kitchen", "files_count": 2, "protocol_version": 1},
+      answers[0] == {"status": "OK", "chain_name": "Kitchen", "files_count": 2,
+                     "protocol_version": 1, "copy_rev": sync_protocol.PHONE_COPY_REV},
       answers)
 
 # The two halves are read in the order the exchange happens and not sent together: a host that refuses at

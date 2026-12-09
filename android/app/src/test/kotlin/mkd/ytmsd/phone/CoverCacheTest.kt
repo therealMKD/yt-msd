@@ -30,6 +30,7 @@
 //   C11  the name guard is a key and this cache's suffix, and nothing else
 //   C12  the Settings line is made of the two numbers, and says none when there are none
 //   C13  a cover with no bytes is the bar's note, and not a picture
+//   C14  one recording's kept cover is taken back, and only that recording's
 package mkd.ytmsd.phone
 
 import java.io.File
@@ -186,6 +187,31 @@ class CoverCacheTest {
         assertEquals("No covers cached.", cache.wordsForReadout())
         // The folder is not made by a clearing, so a phone that has never fetched a cover has no folder.
         assertFalse(root.exists())
+    }
+
+    @Test
+    fun `one recording's kept cover is taken back and only that recording's`() {
+        // A chain's copy of a recording arrives carrying its own cover, and from that moment a web answer
+        // about the same recording is the same picture twice on the phone. Taking it back is the whole of
+        // the reclaiming, and it is asked for by the two names - so taking one recording's cover back must
+        // leave every other recording's alone, and leave anything the cache did not write alone as well.
+        val root = folder("ytmsd-cover-drop")
+        val cache = CoverCache(root)
+        cache.write("A2O Lite", "Yesterday", ByteArray(3))
+        cache.write("A2O Lite", "Today", ByteArray(4))
+        val foreign = File(root, "keepme.txt").apply { writeBytes(byteArrayOf(1, 1, 1, 1, 1)) }
+        assertEquals("the kept cover's own bytes, and nobody else's", 3L, cache.drop("A2O Lite", "Yesterday"))
+        assertNull("the same two names, spelled the second PC's way, find nothing now",
+            cache.bytesFor("a2o lite ", "yesterday"))
+        assertEquals("the other recording is still kept", 1, cache.coverCount())
+        assertEquals(4L, cache.bytesUsed())
+        assertTrue("a file this cache did not write is not this cache to delete", foreign.exists())
+        // Asking twice is not twice the freeing: the second asking finds nothing kept and says nought.
+        assertEquals(0L, cache.drop("A2O Lite", "Yesterday"))
+        // A recording named by one name has no key, so there is no file a drop of it could reach - which
+        // is the guard every other path in this class runs through, keeping its promise here too.
+        assertEquals(0L, cache.drop("", "Yesterday"))
+        assertEquals(0L, cache.drop("A2O Lite", ""))
     }
 
     @Test

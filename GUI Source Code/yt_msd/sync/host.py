@@ -407,6 +407,13 @@ class SyncHostServer:
         # its `normalization_threads` config value — the same Settings spin box the normalizer reads — so
         # a phone pulling 200 files at 128k gets N conversions at a time, not 18 seconds per file.
         self.normalization_threads: int = 1
+        # The whole-folder prefetches this host is warming right now, by cache folder and shape, each with
+        # the event that tells it to stop. One per (folder, profile) rather than one per connection, and
+        # that is the whole fix for a phone that reconnects: a sync that drops after twenty files and
+        # tries again used to start a second whole-library prefetch beside the first one, and every retry
+        # after that added a third and a fourth, on a machine that had not finished the first.
+        self._prefetches: Dict[tuple, threading.Event] = {}
+        self._prefetch_lock = threading.Lock()
         self.server_sock: Optional[socket.socket] = None
         self.active_port: int = 0
         self._running = False
@@ -518,6 +525,14 @@ class SyncHostServer:
 
     def stop(self):
         self._running = False
+        # Every prefetch still walking a library is told to stop: this server is stopped when a person
+        # edits a chain or closes the window, and a background thread converting files nobody can be
+        # served any more is a machine still busy long after the window that asked for it has gone.
+        with self._prefetch_lock:
+            warming = list(self._prefetches.values())
+            self._prefetches.clear()
+        for warming_event in warming:
+            warming_event.set()
         if self.server_sock:
             try:
                 self.server_sock.close()
@@ -535,6 +550,11 @@ class SyncHostServer:
                 break
 
     def _handle_client(self, sock: socket.socket, client_ip: str):
+        # The prefetch this connection started, if it starts one - and declared before the `try` rather
+        # than where it is used, because every early return in this function runs the `finally` below, and
+        # a `finally` that names a variable the function never reached is a second exception on top of the
+        # first one. See `_start_prefetch` for what the event is for.
+        prefetch_stop: Optional[threading.Event] = None
         try:
             sock.settimeout(SYNC_SOCKET_TIMEOUT)
             first_msg = recv_json_msg(sock)
@@ -608,10 +628,10 @@ class SyncHostServer:
             # of each and the windows they open are different ones.
             push_offer = None
 
-            # Has this connection's first profile-bearing PULL_FILE already kicked off a parallel prefetch?
-            # One per connection, so a phone pulling 200 files gets them converted N-at-a-time in the
-            # background while it works through them one by one, and a second connection gets its own.
-            _prefetch_started = False
+            # `prefetch_stop` (declared at the top of this function) is the event that tells the folder's
+            # prefetch to stand down. The prefetch itself is one per chain folder and shape, held in
+            # `self._prefetches`, so a phone that reconnects after a dropped sync finds the prefetch it
+            # already started instead of adding a second whole library to the machine's day.
 
             while self._running:
                 req = recv_json_msg(sock, timeout=30.0)
@@ -665,21 +685,13 @@ class SyncHostServer:
                     elif not target_file.is_file() or target_file.suffix.lower() not in AUDIO_EXTENSIONS:
                         send_json_msg(sock, {'status': 'ERROR', 'reason': 'File not found or not an audio file'})
                     elif profile:
-                        # First small-copy request on this connection: start converting every file in the
-                        # hosted folder in parallel in a daemon thread, so the phone's sequential pulls
-                        # find conversions already in the cache. The cache lock makes it safe — a PULL_FILE
-                        # arriving mid-prefetch finds a finished conversion, not a half-written one.
-                        if not _prefetch_started:
-                            _prefetch_started = True
-                            if self.normalization_threads > 1:
-                                sources = [f for f in filter_audio_files(folder_path)
-                                           if f.suffix.lower() == '.mp3']
-                                if sources:
-                                    threading.Thread(
-                                        target=self._prefetch_worker,
-                                        args=(list(sources), profile),
-                                        daemon=True,
-                                    ).start()
+                        # The first small-copy ask this connection has made for this chain: start
+                        # converting the folder ahead of the phone's sequential pulls, so its asks land on
+                        # conversions that are already made. One prefetch per folder and shape, on a
+                        # handful of lanes, and stopped the moment the connection that started it goes away
+                        # - all of which is `_start_prefetch`'s business, not this branch's.
+                        if prefetch_stop is None:
+                            prefetch_stop = self._start_prefetch(folder_path, profile)
                         small, why = self._phone_copy(target_file, profile)
                         if small is None:
                             send_json_msg(sock, {'status': 'ERROR', 'reason': why})
@@ -974,10 +986,50 @@ class SyncHostServer:
         except Exception:
             pass
         finally:
+            # This connection is over, so there is nothing left to warm for. Its prefetch is told to stop
+            # before the socket is put away: a phone that walked out of range used to leave a whole library
+            # of conversions running, and each reconnect started another.
+            if prefetch_stop is not None:
+                prefetch_stop.set()
             try:
                 sock.close()
             except Exception:
                 pass
+
+    def _start_prefetch(self, folder_path: Path, profile: str) -> Optional[threading.Event]:
+        """Warm this folder's small copies in the background, and hand back the event that stops it.
+
+        `None` means this connection did not start a prefetch, either because the person has allowed only
+        one conversion at a time in Settings - which is a request to keep this machine's day free, and is
+        honoured - or because a prefetch of this folder and shape is already running, started by this
+        phone's own previous attempt or by another chain that points at the same folder.
+
+        The lanes are `transcode.PREFETCH_LANES` and never the Settings count. That number is how many
+        *jobs* a person will have in flight - thirty here - and thirty ffmpegs converting a library the
+        phone has not asked for yet is precisely how a sync started timing out on this machine on 9 Dec
+        2026: the conversion the phone was waiting for sat behind a queue of conversions it had not asked
+        for, and the phone gave up on it after twelve seconds and reconnected.
+        """
+        if self.normalization_threads < 2:
+            return None
+        key = (str(self.phone_copy_root or transcode.phone_copy_root()),
+               protocol.normalize_pull_profile(profile))
+        with self._prefetch_lock:
+            if key in self._prefetches:
+                return None
+            stop = threading.Event()
+            self._prefetches[key] = stop
+        sources = [f for f in filter_audio_files(folder_path) if f.suffix.lower() == '.mp3']
+        if not sources:
+            with self._prefetch_lock:
+                self._prefetches.pop(key, None)
+            return None
+        threading.Thread(
+            target=self._prefetch_worker,
+            args=(key, list(sources), profile, stop),
+            daemon=True,
+        ).start()
+        return stop
 
     def _phone_copy(self, target_file: Path, profile: str) -> Tuple[Optional[Path], str]:
         """The small copy of `target_file` to send a phone, and what to say when there is none.
@@ -999,21 +1051,32 @@ class SyncHostServer:
         transcode.set_threads(self.normalization_threads)
         return transcode.phone_copy(target_file, profile)
 
-    def _prefetch_worker(self, sources: List[Path], profile: str) -> None:
-        """Convert every file in `sources` in parallel, filling the cache for the phone's sequential pulls.
+    def _prefetch_worker(self, key: tuple, sources: List[Path], profile: str,
+                         stop: threading.Event) -> None:
+        """Convert the folder ahead of the phone's pulls, and take this prefetch off the host's list when done.
 
-        Runs on a daemon thread, launched once per connection at the first profile-bearing PULL_FILE.
-        The thread is the host's own: a client that disconnects mid-prefetch costs a handful of conversions
-        nobody asked for, and the cache is keyed on the source file's name + size + date + profile, so a
-        future phone that asks for the same file finds it ready.
+        Runs on a daemon thread, started by `_start_prefetch` at the first small-copy `PULL_FILE` for this
+        folder and shape. It converts while the phone pulls, and stops at the first file boundary after
+        `stop` is set - which the connection that started it sets on its way out, so a phone that walked
+        out of range costs the handful of conversions already inside ffmpeg and nothing more. The cache is
+        keyed on the source's name, size, date and profile, so a phone that asks later for one of those
+        files finds it ready and pays nothing for the conversions that never ran.
         """
         try:
             if self.phone_copy_root:
                 transcode.set_phone_copy_root(self.phone_copy_root)
             transcode.set_threads(self.normalization_threads)
-            transcode.prefetch_phone_copies(sources, profile)
+            transcode.prefetch_phone_copies(
+                sources, profile,
+                lanes=min(transcode.PREFETCH_LANES, self.normalization_threads),
+                should_stop=stop.is_set,
+            )
         except Exception:
             pass
+        finally:
+            with self._prefetch_lock:
+                if self._prefetches.get(key) is stop:
+                    self._prefetches.pop(key, None)
 
     def _restore_shortlist(self, folder_path: Path, offered: List[dict]) -> Tuple[List[str], int]:
         """Which of the client's files this folder still needs, and how many it already holds.

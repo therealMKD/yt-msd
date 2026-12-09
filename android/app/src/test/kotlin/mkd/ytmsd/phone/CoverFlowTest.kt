@@ -458,6 +458,28 @@ class CoverFlowTest {
     }
 
     @Test
+    fun `a file found to carry its own cover takes the kept web copy of it back out of the cache`() {
+        // The web is asked once, the answer is kept, and the same recording is played again - the road a
+        // chain's copy takes when its host starts carrying the recording's own picture into it. The phone
+        // asks the file before it asks the cache, so the second play never reaches the kept answer; and the
+        // kept answer is the same JPEG the file is now holding, so the ask that finds the file's own cover
+        // hands the duplicate back instead of leaving it on the phone for ever.
+        val file = track("01 - Yesterday.mp3")
+        coverOf(file)
+        awaits("the web answer is kept", 1) { cache().coverCount() }
+        val own = ByteArray(210) { (it % 101).toByte() }
+        model.embeddedSourceForChecks = object : CoverSource {
+            override val name: String get() = "embedded"
+            override fun coverFor(query: CoverQuery): ByteArray? = own
+        }
+        assertArrayEquals("the file's own cover, and not the kept one", own, coverOf(file)!!.bytes)
+        awaits("the kept copy of the same recording is taken back", 0) { cache().coverCount() }
+        assertEquals(0L, cache().bytesUsed())
+        assertEquals("No covers cached.", model.albumArtWordsForChecks())
+        assertEquals("and the web was never asked again", 1, web.asks.get())
+    }
+
+    @Test
     fun `a file that carries no cover is cached and fetched exactly as it always was`() {
         // The file's own picture is asked *before* the cache, so every file without one walks the road it
         // walked before this existed: the cache answers the second play, and the web answers the first.

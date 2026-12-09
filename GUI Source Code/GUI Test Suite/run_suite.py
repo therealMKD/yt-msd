@@ -48,14 +48,14 @@ SRC_DIR = os.path.dirname(HERE)                       # `GUI Source Code`, where
 LOG_DIR = os.path.join(HERE, "copy", "logs")
 
 # The gate, in the README's order, with the count each script is expected to report. These are the counts the
-# gate header quotes: they sum to 1624, measured across the eleven on 8 Dec 2026. A script that reports a
+# gate header quotes: they sum to 1636, measured across the eleven on 9 Dec 2026. A script that reports a
 # different number prints its own count with the expected one beside it; `--list` prints this table.
 # A script's real count is read out of its own last line; these numbers only say what to compare it to,
 # and a difference is printed rather than silenced.
 GATE = [
     ("playback", "probe_playback.py", 612),
     ("sync", "probe_sync.py", 257),
-    ("phone_wire", "probe_phone_wire.py", 65),
+    ("phone_wire", "probe_phone_wire.py", 70),
     ("windows", "probe_windows.py", 379),
     ("shell", "probe_shell.py", 91),
     ("export", "probe_export.py", 70),

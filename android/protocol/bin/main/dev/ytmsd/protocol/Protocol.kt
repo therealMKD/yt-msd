@@ -125,6 +125,24 @@ object Protocol {
     const val CONNECT_TIMEOUT_MS = 3_000
     const val SOCKET_TIMEOUT_MS = 12_000
     const val INDEX_TIMEOUT_MS = 25_000
+
+    /**
+     * How long a phone waits for the answer to a `PULL_FILE` that asked for a small copy.
+     *
+     * A host that makes a small copy makes it before it answers, because the `SENDING` frame promises a
+     * size and a checksum and both belong to the finished file. So the wait is the conversion's, and on
+     * the machine these copies were measured on a conversion of an hour-long recording runs about
+     * eighteen seconds - three times the twelve seconds every other exchange is given. A phone that gave
+     * up at twelve seconds was a phone that reported a working PC as a PC that would not send a file, on
+     * every long recording in the chain.
+     *
+     * It is not longer than that by much, either, and the reason is the person holding the phone: a wait
+     * is also how long a Cancel Sync, a dead chain and a wedged host take to be noticed. Three times the
+     * measured conversion is a slow drive and a cold cache with room; a host that needs more than a
+     * minute to answer one ask is a host the phone should say something about rather than sit on.
+     */
+    const val COPY_ANSWER_TIMEOUT_MS = 60_000
+
     const val HANDSHAKE_TIMEOUT_MS = 300_000
     const val CONFIRM_PING_INTERVAL_MS = 10_000
 

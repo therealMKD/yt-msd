@@ -148,6 +148,25 @@ class SmallCopyHost(
     private var thread: Thread? = null
     @Volatile private var running = true
 
+    /**
+     * The connection this host is answering right now, so a check can put it away.
+     *
+     * [hangUp] stands for the half minute a person spends reading a list - the half minute a real host's
+     * command read times out in, after which it closes the connection it was reading from and keeps
+     * listening. A phone cannot see any of that happen, so a check has to make it happen to see what the
+     * phone says about it.
+     */
+    @Volatile private var served: Socket? = null
+
+    /** Close the connection this host is answering, and go on answering whoever asks next. */
+    fun hangUp() {
+        try {
+            served?.close()
+        } catch (_: Exception) {
+            // A connection already gone is a connection already hung up on.
+        }
+    }
+
     fun start() {
         thread = Thread {
             while (running) {
@@ -205,6 +224,7 @@ class SmallCopyHost(
     }
 
     private fun serve(socket: Socket) {
+        served = socket
         val channel = FrameChannel(socket)
         while (true) {
             val frame = channel.receive() ?: break

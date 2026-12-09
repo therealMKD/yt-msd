@@ -68,7 +68,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from yt_msd.subproc import _hidden_window_kwargs
 from yt_msd.sync import protocol
@@ -97,34 +97,73 @@ _CACHE_SUFFIXES = (".mp3", ".part")
 # cover into its small copy; the entries written before this tag existed name no recipe at all.
 RECIPE_TAG_PREFIX = "r"
 
-# How many threads ffmpeg uses for each conversion, and how many conversions run in parallel.
-# Both are read from the host's `normalization_threads` (the same Settings value the normalizer uses):
-# a host with 8 threads has 8 cores to convert with, and a phone pulling 200 files at 128k should not
-# be waiting 18 seconds per file when 4 conversions can run at once.
+# How many threads ffmpeg is asked for per conversion, and how many conversions may run at once. Both
+# come from the host's `normalization_threads` (the same Settings value the normalizer uses) - but neither
+# of them is that number outright: see the two caps below, which is what the Settings count is allowed to
+# become. A host with 8 threads has 8 cores to convert with, and a phone pulling 200 files at 128k should
+# not be waiting 18 seconds per file when 4 conversions can run at once.
 _THREADS: int = 1
 
-# One lock over the whole cache, deliberately. Two chains can be syncing at the same moment, both
-# pointing at one hosted file, and the second of them must not read a half-written conversion. The
-# work the lock covers is a finished ffmpeg run and two file operations, so the chain that arrives
-# second waits for a rename - and the conversion it is waiting for is the conversion it needs.
+# How many threads one conversion may ask ffmpeg for, and how many conversions a prefetch may run at
+# once - and neither of them is `_THREADS`, which is what both were until 9 Dec 2026 and what made a
+# phone's first small-copy ask fail on this program's own machine.
+#
+# The number in Settings counts *jobs* a person is willing to have in flight at once - thirty
+# downloads, thirty normalizations - and on the machine this was measured on it is `30`. Read as
+# `ffmpeg -threads 30` it buys nothing at all: libmp3lame is a serial encoder, so thirty threads are
+# thirty times the thread bookkeeping and no extra speed. Read as the number of prefetch workers it is
+# worse than nothing: thirty ffmpeg processes converting one library at once is a machine that spends
+# its whole day converting, and the recording a phone is waiting for at the back of that queue is
+# announced long after the phone has given up on it.
+#
+# So a conversion asks for a handful of threads and a prefetch is allowed a handful of lanes, however
+# big the job count in Settings is. Both caps live here rather than in `host.py` because a conversion is
+# this module's business, and a probe that sets thirty threads is testing this module.
+FFMPEG_THREADS_CAP = 4
+PREFETCH_LANES = 3
+
+# One lock over the cache's own bookkeeping - the publish, and the sweeps that walk the folder. It is
+# deliberately NOT held while a conversion runs, and that is the whole point of this paragraph.
+#
+# It used to be. The first version of this module reasoned that two chains pointing at one hosted file
+# must not read a half-written conversion, so `phone_copy` took the lock, converted inside it, renamed,
+# and let go - which is true, and which quietly made the whole cache the width of one ffmpeg run. Every
+# phone asking for a second recording waited for the first recording's conversion to finish, and a
+# prefetch of a library - which converts hundreds of files - put a phone's own ask at the back of a
+# queue of hundreds of conversions. `host.py` starts that prefetch on the first small-copy ask of every
+# connection, so a phone that connects, asks, gives up after twelve seconds and reconnects adds another
+# whole-library prefetch to the queue it is waiting behind, and the machine never catches up with itself.
+#
+# What actually has to be atomic is the publish: a rename is atomic on one volume, so an asker either
+# sees no entry or sees the finished one, and the lock covers the rename and the sweeps. Two askers of
+# the *same* recording are settled by `_IN_FLIGHT` below, so the second waits for the copy instead of
+# writing a second copy of it under one name. Two askers of *different* recordings convert at the same
+# moment, which is what the pool was always for.
 _CACHE_LOCK = threading.Lock()
+
+# Which recording is being converted right now, and the event its waiters sleep on. Guarded by a lock
+# of its own rather than by `_CACHE_LOCK`, because the sweeps take `_CACHE_LOCK` and must be able to
+# ask this question - and answer it with "leave that `.part` alone, ffmpeg is in it" - while a
+# conversion is running.
+_WAIT_LOCK = threading.Lock()
+_IN_FLIGHT: "Dict[Path, threading.Event]" = {}
+
+# How long an asker waits for somebody else's conversion of the same recording before calling it lost:
+# the conversion's own ceiling, plus the publish and a phone's patience.
+_ASKER_GRACE_SECONDS = 30.0
 
 # When each cache entry was last asked for. The table is the point of `last_touch_for`: an entry's
 # date on disk is the date of the recording it was made from, which says nothing about whether
 # anybody is using it.
 #
-# Written and read without the cache lock, on purpose. `_note_use` is called from inside
-# `_CACHE_LOCK` on the cache-hit path of `phone_copy`, and `_CACHE_LOCK` is not reentrant, so a
-# locked touch would be a lock taken twice by one thread and a sync that never answers. A dict
-# item assignment and a `dict.get` are each one CPython bytecode, so they cannot interleave into a
-# torn value; the worst a sweep can do with a touch racing it is notice an entry one round later.
+# Written and read without the cache lock, on purpose. `_note_use` runs on the cache-hit path of
+# `phone_copy`, on the publish path of `_finish`, and on the path that waits for somebody else's
+# conversion - and none of them may be holding the cache lock while they do it, because that lock is
+# what the sweeps walk the folder under. A dict item assignment and a `dict.get` are each one CPython
+# bytecode, so they cannot interleave into a torn value; the worst a sweep can do with a touch racing it
+# is notice an entry one round later.
 _LAST_USE = {}
 
-
-# How long a conversion is allowed to take. Measured on 2026-11-29 with the ffmpeg 8.0.1 this machine
-# has: libmp3lame at 128k runs at roughly 200x realtime (106 seconds of audio in 0.6 seconds), so an
-# hour-long recording takes about 18 seconds and the 200-file fixture converts in a few seconds. Ten
-# minutes is that measured number with room for a slow drive, a spinning disk, and a machine doing
 
 def phone_copy_root() -> Path:
     """Where conversions are kept right now."""
@@ -294,11 +333,12 @@ def _conversion_command(ffmpeg: str, source: Path, profile: str, sink: Path) -> 
     `-vn` because hosted audio travels in containers that carry pictures (`.m4a`, `.mp4`, `.webm` from
     yt-dlp) and a phone wants the audio and nothing else; `-c:a libmp3lame -b:a 128k` because MP3 is
     what every Android release this app has ever decoded; `-y` because the sink is a file this function
-    made and is on its second attempt if it is not empty; `-threads N` so the encoder uses the machine's
-    cores at the parallelism the person already chose for normalization — a host with 8 threads and a
-    phone pulling 200 files should not be single-threading every conversion.
+    made and is on its second attempt if it is not empty; and `-threads N` capped at
+    `FFMPEG_THREADS_CAP` - libmp3lame encodes serially, so asking it for the thirty threads a person
+    has allowed for downloads buys thread bookkeeping and no speed, and the parallelism a phone pull
+    wants comes from converting several recordings at once rather than one recording in thirty pieces.
     """
-    threads = str(_THREADS)
+    threads = str(max(1, min(FFMPEG_THREADS_CAP, _THREADS)))
     return [ffmpeg, "-v", "error", "-nostdin", "-y", "-threads", threads,
             "-i", str(source),
             "-vn", "-c:a", "libmp3lame", "-b:a", protocol.transcode_bitrate_for(profile),
@@ -352,9 +392,159 @@ def _carry_art(source: Path, sink: Path) -> None:
         trace.note("phone-copy art: %s could not take a cover from %s: %s"
                    % (sink.name, source.name, problem))
 
+# How long a conversion is allowed to take. Measured on 2026-11-29 with the ffmpeg 8.0.1 this machine
+# has: libmp3lame at 128k runs at roughly 200x realtime (106 seconds of audio in 0.6 seconds), so an
+# hour-long recording takes about 18 seconds and the 200-file fixture converts in a few seconds. Ten
+# minutes is that measured number with room for a slow drive, a spinning disk, and a machine doing
 # something else; a conversion that outlives it is a hung ffmpeg, and a phone waiting on a hung ffmpeg
 # is a sync that never answers.
+#
+# A phone is not left waiting this long in the dark: the client's own wait for a small copy is
+# `Protocol.COPY_ANSWER_TIMEOUT_MS`, which is long enough for an hour-long recording and short enough to
+# notice a machine that has stopped.
 CONVERT_TIMEOUT_SECONDS = 600.0
+
+def _copy_is_ready(target: Path) -> bool:
+    """Is there a finished conversion sitting at `target` right now?
+
+    Asked without the cache lock, and safe to ask that way: the only way an entry appears at a name is
+    `os.replace` of a finished `.part` onto it, and a rename within one folder is atomic. A caller
+    therefore sees either no entry or a whole one.
+    """
+    try:
+        return target.is_file() and target.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _conversions_in_flight() -> "Set[Path]":
+    """The names a conversion owns right now: the entry it means to publish, and the `.part` ffmpeg is
+    writing into it.
+
+    The three sweeps ask this before they delete anything. Without it a `clear_phone_copies` - the one
+    the app runs on the way in, and the one it runs on the way out - is a program deleting a file out
+    from under a running ffmpeg, which turns a conversion one second from finishing into a refusal a
+    phone has to read.
+    """
+    with _WAIT_LOCK:
+        owned: "Set[Path]" = set()
+        for target in _IN_FLIGHT:
+            owned.add(target)
+            owned.add(target.with_name(target.name + ".part"))
+        return owned
+
+
+def _claim(target: Path) -> Optional[threading.Event]:
+    """Say this thread is about to convert `target`, and answer what it has to wait for instead.
+
+    `None` when this thread is the first to ask and may go and run ffmpeg. Otherwise the caller is the
+    second asker of one recording - two chains pointing at one hosted file is the ordinary case - and
+    gets the first one's event: waiting for a conversion that is running is both cheaper than running a
+    second copy of it and the only way two writers do not land on one `.part`.
+    """
+    with _WAIT_LOCK:
+        running = _IN_FLIGHT.get(target)
+        if running is not None:
+            return running
+        _IN_FLIGHT[target] = threading.Event()
+        return None
+
+
+def _finish(target: Path, sink: Path, made: bool) -> None:
+    """Publish a finished conversion, or take the failed one off the disk, and wake whoever waited on it.
+
+    The rename is the publish, and it is the only part of a conversion the cache lock still covers - one
+    `os.replace`, and every reader of the cache sees the entry or sees its absence. Waiters are woken
+    once the entry is on disk and out of `_IN_FLIGHT`, so the first thing a woken asker does is find a
+    finished file rather than a name still owned by somebody else's ffmpeg.
+    """
+    if made:
+        with _CACHE_LOCK:
+            sink.replace(target)
+        _note_use(target)
+    else:
+        try:
+            sink.unlink(missing_ok=True)
+        except OSError:
+            pass
+    with _WAIT_LOCK:
+        waiting = _IN_FLIGHT.pop(target, None)
+    if waiting is not None:
+        waiting.set()
+
+
+def _ffmpeg_refusal(finished) -> str:
+    """The last line ffmpeg had to say about refusing a conversion, in the words it said it."""
+    detail = ""
+    try:
+        detail = (finished.stderr or b"").decode(errors="ignore").strip().splitlines()[-1:]
+        detail = detail[0] if detail else ""
+    except Exception:
+        detail = ""
+    return detail
+
+
+def _run_conversion(ffmpeg: str, source: Path, profile: str, sink: Path):
+    """One ffmpeg run, and nothing else: no lock, no cache, no opinion about who asked for it.
+
+    `_hidden_window_kwargs` because a host is a windowed program and ffmpeg is a console one: without it
+    a chain of small copies flashes a black window once per file, on the machine of the person whose
+    phone is asking for them. The same kwargs every other ffmpeg, yt-dlp and probe call in this package
+    passes uses - see `yt_msd.subproc`.
+    """
+    return subprocess.run(_conversion_command(ffmpeg, source, profile, sink),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          timeout=CONVERT_TIMEOUT_SECONDS,
+                          **_hidden_window_kwargs())
+
+
+def _make_copy(ffmpeg: str, source: Path, profile: str) -> Tuple[Optional[Path], str]:
+    """Convert `source` to `profile`, publish it, and hand back the file - or why there is none.
+
+    Runs with no cache lock held, from the first byte of ffmpeg to the rename that publishes the result.
+    That is the fix for a phone that could not get a chain onto it: a conversion used to hold the one
+    lock every other conversion, every cache hit and every prefetch worker in the process queued on, so
+    a phone asking for the second recording of a chain waited out the first recording's ffmpeg - and
+    behind a whole-library prefetch, for hundreds of ffmpegs. Two recordings convert at the same moment
+    now, which is what the host's pool was always for, and the asker of a recording somebody else has
+    already started waits on that one conversion rather than on every conversion in the machine.
+    """
+    target = cache_path_for(source, profile)
+    if _copy_is_ready(target):
+        _note_use(target)
+        return target, ""
+    waiting = _claim(target)
+    if waiting is not None:
+        # Somebody else is making this exact file. Their copy is the copy this caller wants, and the
+        # wait is the conversion's own ceiling with room for the publish, so a conversion that was
+        # killed by a clear leaves the asker with a reason rather than with a phone that never answers.
+        if waiting.wait(CONVERT_TIMEOUT_SECONDS + _ASKER_GRACE_SECONDS) and _copy_is_ready(target):
+            _note_use(target)
+            return target, ""
+        return None, (f"Another conversion of {source.name} to {profile} did not finish. Ask again and "
+                      f"this host will make it again")
+    sink = target.with_name(target.name + ".part")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        finished = _run_conversion(ffmpeg, source, profile, sink)
+    except subprocess.TimeoutExpired:
+        _finish(target, sink, made=False)
+        return None, (f"Converting {source.name} to {profile} took longer than "
+                      f"{int(CONVERT_TIMEOUT_SECONDS)} seconds and was stopped")
+    except OSError as problem:
+        _finish(target, sink, made=False)
+        return None, f"ffmpeg could not run: {getattr(problem, 'strerror', None) or problem}"
+    if finished.returncode != 0 or not sink.is_file() or sink.stat().st_size == 0:
+        detail = _ffmpeg_refusal(finished)
+        _finish(target, sink, made=False)
+        return None, (f"ffmpeg refused to convert {source.name} to {profile}"
+                      + (f": {detail}" if detail else ""))
+    # The recording's own cover, into the file about to be published, so a phone is not sent a
+    # pictureless copy of a file that had one (see `_carry_art`).
+    _carry_art(source, sink)
+    _finish(target, sink, made=True)
+    return target, ""
+
 
 def phone_copy(source, profile: str) -> Tuple[Optional[Path], str]:
     """The file to send a phone for `source` at `profile`, and what to say when there is none.
@@ -380,49 +570,7 @@ def phone_copy(source, profile: str) -> Tuple[Optional[Path], str]:
     if not ffmpeg:
         return None, ("This host has no ffmpeg, so it cannot make a small copy. Install ffmpeg, or set "
                       "this chain to the full copy")
-    target = cache_path_for(source, profile)
-    with _CACHE_LOCK:
-        if target.is_file() and target.stat().st_size > 0:
-            # The touch is written here and not in the caller: a cache hit is the one event that keeps
-            # an entry alive, and a hit that was not noticed is an entry a sweep deletes out from
-            # under a phone that is pulling its library one file at a time.
-            _note_use(target)
-            return target, ""
-        target.parent.mkdir(parents=True, exist_ok=True)
-        sink = target.with_name(target.name + ".part")
-        try:
-            # `_hidden_window_kwargs` because a host is a windowed program and ffmpeg is a console one:
-            # without it a chain of small copies flashes a black window once per file, on the machine of
-            # the person whose phone is asking for them. The same kwargs every other ffmpeg, yt-dlp and
-            # probe call in this package passes uses - see `yt_msd.subproc`.
-            finished = subprocess.run(_conversion_command(ffmpeg, source, profile, sink),
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                      timeout=CONVERT_TIMEOUT_SECONDS,
-                                      **_hidden_window_kwargs())
-
-        except subprocess.TimeoutExpired:
-            sink.unlink(missing_ok=True)
-            return None, (f"Converting {source.name} to {profile} took longer than "
-                          f"{int(CONVERT_TIMEOUT_SECONDS)} seconds and was stopped")
-        except OSError as problem:
-            sink.unlink(missing_ok=True)
-            return None, f"ffmpeg could not run: {getattr(problem, 'strerror', None) or problem}"
-        if finished.returncode != 0 or not sink.is_file() or sink.stat().st_size == 0:
-            detail = ""
-            try:
-                detail = (finished.stderr or b"").decode(errors="ignore").strip().splitlines()[-1:]
-                detail = detail[0] if detail else ""
-            except Exception:
-                detail = ""
-            sink.unlink(missing_ok=True)
-            return None, (f"ffmpeg refused to convert {source.name} to {profile}"
-                          + (f": {detail}" if detail else ""))
-        # The recording's own cover, into the file about to be published, so a phone is not sent a
-        # pictureless copy of a file that had one (see `_carry_art`).
-        _carry_art(source, sink)
-        sink.replace(target)
-        _note_use(target)
-        return target, ""
+    return _make_copy(ffmpeg, source, protocol.normalize_pull_profile(profile))
 
 
 def clear_phone_copies() -> int:
@@ -440,13 +588,15 @@ def clear_phone_copies() -> int:
     a daemon thread is killed at the interpreter exit that follows, and the files it had not deleted
     would stay where they are.
 
-    Only the entries this module wrote go (`is_cache_entry`). This is a folder a person can point
-    anywhere they like, and a clear of the cache has never been a clear of a library.
+    Only the entries this module wrote go (`is_cache_entry`), and never one a conversion is writing into
+    right now - `_conversions_in_flight` is asked first so a clear does not pull a `.part` out from under
+    an ffmpeg and turn a conversion one second from finishing into a refusal a phone has to read.
     """
+    owned = _conversions_in_flight()
     with _CACHE_LOCK:
         gone = 0
         for stray in [p for suffix in _CACHE_SUFFIXES for p in _ROOT.glob("*" + suffix)
-                      if is_cache_entry(p.name)]:
+                      if is_cache_entry(p.name) and p not in owned]:
             try:
                 stray.unlink()
                 gone += 1
@@ -474,10 +624,12 @@ def drop_phone_copies_from_other_recipes(revision: Optional[int] = None) -> int:
     pointed at a folder a person shares with other things keeps everything it was never told to hold.
     """
     wanted = int(protocol.PHONE_COPY_REV if revision is None else revision)
+    owned = _conversions_in_flight()
     with _CACHE_LOCK:
         gone = 0
         for stray in [p for suffix in _CACHE_SUFFIXES for p in _ROOT.glob("*" + suffix)
-                      if is_cache_entry(p.name) and entry_recipe(p.name) != wanted]:
+                      if is_cache_entry(p.name) and p not in owned
+                      and entry_recipe(p.name) != wanted]:
             try:
                 stray.unlink()
                 gone += 1
@@ -507,10 +659,11 @@ def sweep_phone_copies(idle_seconds: float = PHONE_COPY_IDLE_SECONDS) -> int:
     The entries this module wrote are the entries it deletes (`is_cache_entry`), whatever their age.
     """
     cutoff = time.time() - max(0.0, float(idle_seconds))
+    owned = _conversions_in_flight()
     with _CACHE_LOCK:
         gone = 0
         for stale in [p for suffix in _CACHE_SUFFIXES for p in _ROOT.glob("*" + suffix)
-                      if is_cache_entry(p.name)]:
+                      if is_cache_entry(p.name) and p not in owned]:
             if last_touch_for(stale) > cutoff:
                 continue
             try:
@@ -527,14 +680,28 @@ def phone_copy_sha256(path) -> str:
     return compute_file_sha256(Path(path))
 
 
-def prefetch_phone_copies(sources: List[Path], profile: str) -> int:
-    """Convert multiple files in parallel so the phone never waits for a conversion on PULL_FILE.
+def prefetch_phone_copies(sources: List[Path], profile: str, lanes: Optional[int] = None,
+                          should_stop: Optional[Callable[[], bool]] = None) -> int:
+    """Convert the recordings a phone is about to ask for, before it asks, and say how many landed.
 
-    Called by the host after answering GET_INDEX: the host knows what the phone is about to ask for,
-    and `normalization_threads` conversions run at once. The cache lock makes it safe for a PULL_FILE
-    arriving mid-prefetch to find a finished conversion (the one it is waiting for) and not a half-written
-    one (the cache rule: the rename is the publish, and the lock covers both). Returns the number of
-    conversions that landed.
+    `host.py` starts this on the first small-copy ask of a chain and walks the folder in its own order,
+    which is the order a phone walks its index in - so the conversions run ahead of the asks instead of
+    under them. Two rules keep that help from becoming the thing that breaks the sync:
+
+      **A handful of lanes, not the thread count from Settings.** A prefetch exists to stay ahead of one
+      sequential phone, and three lanes is already further ahead of a pull than anyone can reach. The
+      count in Settings on the machine this failed on is `30`, and thirty ffmpegs is a machine that
+      spends its whole day converting: the recording a phone is waiting for at the front of its own ask
+      is late for it, the phone gives up, reconnects, and starts another thirty.
+
+      **It stops when the caller says so.** A phone whose radio took a nap used to leave a prefetch of
+      the rest of a library converting for nobody, and each retry started another. `should_stop` is
+      asked before every file, and once it says yes the files that have not started are taken off the
+      queue; the ones already inside ffmpeg finish, and their entries are cache the next ask is glad of.
+
+    A `PULL_FILE` arriving mid-prefetch finds a finished conversion or makes its own and waits for
+    neither, because `_make_copy` converts with no cache lock held; the asker of a recording the prefetch
+    happened to start first waits on that one conversion and nothing else in the machine.
     """
     profile = protocol.normalize_pull_profile(profile)
     if not profile:
@@ -543,50 +710,29 @@ def prefetch_phone_copies(sources: List[Path], profile: str) -> int:
     if not ffmpeg:
         return 0
     _ROOT.mkdir(parents=True, exist_ok=True)
+    stopping = should_stop or (lambda: False)
 
     def _convert_one(source: Path) -> bool:
         """Convert one file; True if it landed (or was already cached)."""
-        target = cache_path_for(source, profile)
-        with _CACHE_LOCK:
-            if target.is_file() and target.stat().st_size > 0:
-                # Touched as a hit is: a prefetch that fills a cache the phone has not reached yet
-                # starts this entry's idle clock now, and the pull that arrives a minute later keeps
-                # it alive by touching it again.
-                _note_use(target)
-                return True
-            target.parent.mkdir(parents=True, exist_ok=True)
-            sink = target.with_name(target.name + ".part")
-            try:
-                finished = subprocess.run(
-                    _conversion_command(ffmpeg, source, profile, sink),
-                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                    timeout=CONVERT_TIMEOUT_SECONDS,
-                    **_hidden_window_kwargs())
-            except subprocess.TimeoutExpired:
-                sink.unlink(missing_ok=True)
-                return False
-            except OSError:
-                sink.unlink(missing_ok=True)
-                return False
-            if finished.returncode != 0 or not sink.is_file() or sink.stat().st_size == 0:
-                sink.unlink(missing_ok=True)
-                return False
-            # The same lift the one-at-a-time path makes: a prefetched copy is the copy a phone is
-            # pulled onto, and it has to carry its cover too (see `_carry_art`).
-            _carry_art(source, sink)
-            sink.replace(target)
-            _note_use(target)
-            return True
+        if stopping():
+            return False
+        made, _why = _make_copy(ffmpeg, source, profile)
+        return made is not None
 
-    workers = min(_THREADS, len(sources))
+    queued = [s for s in sources if s.suffix.lower() == ".mp3"]
+    workers = max(1, min(int(lanes) if lanes else PREFETCH_LANES, len(queued)))
     landed = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(_convert_one, s) for s in sources if s.suffix.lower() == ".mp3"]
+        futures = [pool.submit(_convert_one, s) for s in queued]
         for fut in as_completed(futures):
             try:
                 if fut.result():
                     landed += 1
             except Exception:
                 pass
+            if stopping():
+                for pending in futures:
+                    pending.cancel()
+                break
     return landed
 

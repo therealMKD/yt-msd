@@ -1146,6 +1146,12 @@ class SyncViewModel : ViewModel() {
             }
             if (own != null && own.isNotEmpty()) {
                 Log.i(MusicBrainz.TAG, MusicBrainz.logLine(query, true) + " (embedded=found)")
+                // A web answer kept for this recording is redundant from here on, and is taken out: the
+                // picture the phone fetched once is now the same picture twice on the phone, counted on the
+                // line beside a switch about fetching covers the file does not need. Nothing else notices
+                // this - the cache has no reason to look inside the audio of a chain - so this is where the
+                // space a season of pictureless copies cost gets handed back, one recording at a time.
+                if (cache.drop(artist, title, track.name) > 0L) publishAlbumArtReadout()
                 if (publish && token == coverToken.get()) publishCover(Cover(own, artist, title))
                 return@execute
             }

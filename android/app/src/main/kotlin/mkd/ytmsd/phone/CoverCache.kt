@@ -36,7 +36,8 @@ import java.security.MessageDigest
  * The covers this phone is holding, in [folder].
  *
  * [bytesFor] is the cache's answer and [write] is the cache's keeping; [bytesUsed] and [coverCount] are the
- * number the Settings page writes beside the switch; [clear] is what turning the switch off does.
+ * number the Settings page writes beside the switch; [clear] is what turning the switch off does; and [drop]
+ * takes one recording's kept cover back the moment the file itself turns out to carry its own picture.
  */
 class CoverCache(private val folder: File) {
 
@@ -72,6 +73,26 @@ class CoverCache(private val folder: File) {
     /** Keep a fetched cover, and answer with the cover to paint, or null when it was not kept. */
     fun putCover(artist: String, title: String, bytes: ByteArray, filenameHint: String = ""): Cover? =
         if (write(artist, title, bytes, filenameHint)) Cover(bytes, artist, title) else null
+
+    /**
+     * Take one recording's kept cover away, and say how many bytes that freed - nought when there was
+     * nothing kept for it.
+     *
+     * A file that carries its own picture has no further use for a web answer about the same recording:
+     * the bytes are already inside the file the phone is playing, and a kept cover beside it is the same
+     * picture twice on the phone - twice the space, and a bigger number on the line beside the switch
+     * than the switch is asking about. [SyncViewModel.coverAsk] calls this the moment a file's own cover
+     * answers, which is also the moment the phone knows the kept copy is redundant: nothing else does.
+     *
+     * The name guard runs here as it runs everywhere else in this class - see [clear]. A file in this
+     * folder that this cache did not write is not deleted by it.
+     */
+    fun drop(artist: String, title: String, filenameHint: String = ""): Long {
+        val file = fileFor(artist, title, filenameHint) ?: return 0L
+        if (!isCacheEntry(file.name) || !file.isFile) return 0L
+        val freed = file.length()
+        return if (file.delete()) freed else 0L
+    }
 
     /** The bytes this cache is holding. */
     fun bytesUsed(): Long = entries().sumOf { it.length() }

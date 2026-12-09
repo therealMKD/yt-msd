@@ -66,6 +66,19 @@ class WireClient(
     private var warmer: Keepalive? = null
     private var warmPingsDone = 0L
 
+    /**
+     * Did the last answer this client took come from a read that ran out of time?
+     *
+     * `answer` folds two different things into one frame on purpose - a host that is slow and a host that
+     * has gone are both "no answer", and a client that hung up on a PC for hashing its library would have
+     * to pair with it again for no reason. `pull` is the one place the two are not the same: a host that
+     * closed up shop has nothing left to deliver, while a host that is still converting one recording has
+     * that `SENDING` on its way to a socket the phone has already moved on from. A late `SENDING` read
+     * between two other asks answers every remaining file one ask behind, so a timed-out pull puts its
+     * socket away and a closed one leaves it where it is.
+     */
+    @Volatile private var answerRanOutOfTime = false
+
     /** What the host calls the chain this machine was let into, as `AUTH` answered it. */
     var chainName: String = ""
         private set
@@ -187,13 +200,16 @@ class WireClient(
      * thing: there is no connection to ask with.
      */
     private fun answer(): JsonObject {
+        answerRanOutOfTime = false
         val frame = try {
             wire().receive(trace)
         } catch (_: SocketTimeoutException) {
             // A host that has not answered inside the time allowed is a host that is still there - a slow
             // drive hashing a library, a chain being rebuilt - and this is the one case a client keeps its
             // connection for. The desktop client reads a timeout as no answer and carries on; a phone that
-            // hung up on a host for being slow would have to pair with it again for no reason.
+            // hung up on a host for being slow would have to pair with it again for no reason. The flag is
+            // what lets `pull` make the opposite call for a file, where a late answer is a hazard.
+            answerRanOutOfTime = true
             return noAnswer
         } catch (_: Exception) {
             // A read the socket refuses - an aborted connection, a reset - is the same host that is gone,
@@ -408,7 +424,8 @@ class WireClient(
      * the name a phone files it under and looks for next time.
      */
     fun pull(filename: String, target: File, profile: String = Protocol.PULL_PROFILE_RAW,
-             onProgress: ((Long, Long) -> Unit)? = null): PullResult {
+             onProgress: ((Long, Long) -> Unit)? = null,
+             answerTimeoutMs: Int = Protocol.COPY_ANSWER_TIMEOUT_MS): PullResult {
         speak(buildJsonObject {
             put("cmd", Protocol.CMD_PULL_FILE)
             put("filename", filename)
@@ -417,8 +434,24 @@ class WireClient(
         // The answer to this ask of the phone's own - which is not necessarily the next frame on the
         // socket, and is not necessarily about the file this ask asked for. Both are settled here, and
         // nothing that follows may read the socket again before they are.
-        val answer = answerToAsk()
+        //
+        // The read is given [answerTimeoutMs] rather than the connection's twelve seconds because a host
+        // that makes a small copy makes it before it can honestly answer: `SENDING` promises a size and a
+        // checksum, and both belong to the finished file. Measured on 2026-11-29, an hour-long recording
+        // takes about eighteen seconds to convert - and a phone that called that a refusal was a phone
+        // that dropped a working sync every long recording, then reconnected and asked again.
+        val answer = withReadTimeout(answerTimeoutMs) { answerToAsk() }
         if (FrameRead.status(answer) != Protocol.STATUS_SENDING) {
+            // A host that ran out of the phone's patience while converting one recording has that
+            // `SENDING` still on its way to this socket, and a socket that hands it over between two
+            // other asks answers every remaining file one ask behind - bytes of one recording filed
+            // under the name of another, every checksum passing, which is the fault `answeredOtherFile`
+            // exists to notice. So an ask that ran out of time puts the connection away: the next sync
+            // finds the host on a fresh socket, with that copy now sitting in its cache. A host that
+            // closed the connection instead of being slow has nothing left to deliver, and that socket
+            // is left exactly where it was - `PhoneSync.take` already reopens that one, and the words it
+            // answers a person with are made from the reason this returns.
+            if (answerRanOutOfTime) hangUp()
             return PullResult(false,
                 FrameRead.reason(answer).ifEmpty { "the host would not send $filename" }, filename)
         }
@@ -489,15 +522,40 @@ class WireClient(
         }
     }
 
-    /** A read that is allowed to take longer than usual - a whole library hash, a rebuild's shortlist. */
+    /**
+     * A read that is allowed to take longer than usual - a whole library hash, a rebuild's shortlist, a
+     * small copy still being converted.
+     *
+     * The socket options are touched defensively, and that is not shyness: a connection the host has
+     * already closed is a connection this client is about to read once more and then report. Asking a
+     * dead socket what its read timeout was used to throw `Socket is closed` out of here, which turned
+     * "the host answered nothing" - words `PhoneSync` turns into a reopen, and a reopen into the sentence
+     * a person can act on - into an exception about a socket, said out loud as if the socket were the
+     * thing that mattered. It is not. The ask is what matters, and the ask is still asked.
+     */
     private fun <T> withReadTimeout(timeoutMs: Int, block: () -> T): T {
         val socket = wire().socket
-        val previous = socket.soTimeout
-        socket.soTimeout = timeoutMs
+        val previous = try {
+            socket.soTimeout
+        } catch (_: Exception) {
+            -1
+        }
+        val changed = try {
+            socket.soTimeout = timeoutMs
+            true
+        } catch (_: Exception) {
+            false
+        }
         try {
             return block()
         } finally {
-            socket.soTimeout = previous
+            if (changed && previous >= 0) {
+                try {
+                    socket.soTimeout = previous
+                } catch (_: Exception) {
+                    // A socket that has gone does not need its old timeout back.
+                }
+            }
         }
     }
 

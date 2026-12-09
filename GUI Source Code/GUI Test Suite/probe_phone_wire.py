@@ -24,6 +24,11 @@ moves is driven here against a real `SyncHostServer` over a real socket.
                allowed to delete
   PW58 - PW61  the cover a recording carries: it travels into the small copy it is converted to, byte for
                byte, and a recording that carries none is converted without one
+  PW62 - PW65  the recipe written into every cache name, so the copies an older recipe made are not the
+               answers this host gives, and the sweep that throws those entries away on the way in
+  PW66 - PW70  what a conversion may and may not hold: no cache lock across an ffmpeg run, one conversion
+               between two askers of one recording, a clear that leaves a running `.part` alone, a prefetch
+               on a handful of lanes that stops when its connection goes
 
 Recipe, and it is the one suite in this folder that is different: this suite does not copy
 `GUI Source Code/yt-msd-gui.pyw` and does not use `harness_seam.py`. A phone speaks to the `yt_msd`
@@ -1042,6 +1047,253 @@ check("PW65 the drop keeps its name guard: a profile this host has never written
       not transcode.is_cache_entry(FAKE_CURRENT.name) and not transcode.is_cache_entry(FAKE_TAG.name)
       and FAKE_CURRENT.exists() and FAKE_TAG.exists() and KEEP_FOREVER.exists(),
       (FAKE_CURRENT.name, FAKE_TAG.name, [p.name for p in PHONE_COPIES.iterdir()]))
+
+# ---------------------------------------------------------------------------
+# PW66 - PW70: a conversion holds nothing the next conversion needs
+#
+# A person could not get a chain onto their PC, and the PC was the problem rather than the phone. The
+# answer to a small-copy ask waits for that recording's conversion, and every conversion in the program
+# queued behind one global lock that was held for the whole of an ffmpeg run. `host.py` starts a prefetch
+# of the entire hosted folder on the first small-copy ask, with as many workers as Settings' thread count
+# - thirty on the machine this failed on - so the one conversion the phone was waiting for sat behind
+# hundreds of conversions it had not asked for, the phone gave up at its twelve-second read timeout,
+# reconnected, and started a second whole-folder prefetch behind the first. These checks are the fix: the
+# lock covers the publish and the sweeps and not the ffmpeg, two askers of one recording share one
+# conversion, a sweep leaves a `.part` alone while its conversion runs, a prefetch runs on a handful of
+# lanes, and a prefetch stands down when the connection that started it goes away.
+#
+# No ffmpeg: what is measured is who is waiting on whom, and a fake `subprocess` hung from
+# `transcode.subprocess` measures it without a machine doing any audio work. Only that module attribute is
+# swapped - the real `subprocess` module is never touched - and everything is put back on the way out.
+# ---------------------------------------------------------------------------
+
+transcode.set_phone_copy_root(PHONE_COPIES)
+transcode.clear_phone_copies()
+CONVERSION_STUBS = FIXTURE_ROOT / "conversions that overlap"
+CONVERSION_STUBS.mkdir(parents=True, exist_ok=True)
+REAL_FFMPEG_PATH = transcode.ffmpeg_path
+REAL_SUBPROCESS = transcode.subprocess
+transcode.ffmpeg_path = lambda: "ffmpeg-that-never-runs"
+
+
+class FakeSubprocess:
+    """A `subprocess` module the cache can be asked to run, that keeps score of what it was asked for.
+
+    `slow` names a recording whose conversion is made to stand still inside the run - which is the state a
+    phone's ask used to be starved by - so a check can look at the rest of the machine while one conversion
+    is in the middle of itself. A `.part` is written before the wait, as ffmpeg writes one, so what a sweep
+    finds during the wait is what a sweep would have deleted out from under a running conversion.
+    """
+
+    DEVNULL = -3
+    PIPE = -1
+
+    class TimeoutExpired(Exception):
+        pass
+
+    class _Done:
+        returncode = 0
+        stderr = b""
+
+    def __init__(self):
+        self.counted = threading.Lock()
+        self.running = 0
+        self.most = 0
+        self.calls = {}
+        self.threads_asked = []
+        self.gate = threading.Event()
+        self.in_slow = threading.Event()
+        self.slow = None
+
+    def run(self, command, **kwargs):
+        source = Path(command[command.index("-i") + 1])
+        sink = Path(command[-1])
+        self.threads_asked.append(command[command.index("-threads") + 1])
+        sink.write_bytes(b"half a conversion")
+        with self.counted:
+            self.running += 1
+            self.calls[source.name] = self.calls.get(source.name, 0) + 1
+            self.most = max(self.most, self.running)
+        try:
+            if self.slow is not None and source.name == self.slow:
+                self.in_slow.set()
+                self.gate.wait(30.0)
+            sink.write_bytes(b"the bytes of a conversion")
+            return FakeSubprocess._Done()
+        finally:
+            with self.counted:
+                self.running -= 1
+
+
+def stub_recording(name):
+    """A hosted `.mp3` the fake will convert on request: the cache only ever stats the source."""
+    path = CONVERSION_STUBS / name
+    path.write_bytes(b"the bytes of a recording")
+    os.utime(path, (FIXED_MTIME, FIXED_MTIME))
+    return path
+
+
+# **A conversion in flight holds no cache lock.** Two recordings, one of them standing still: the other
+# must be converted and announced while the first is still running, and the cache lock must be free for
+# the sweeps to walk the folder under. Under the old lock discipline every part of this fails - the ask
+# for `fast.mp3` waited for the conversion of `slow.mp3`, which is the phone's sync timing out.
+SLOW = stub_recording("slow.mp3")
+FAST = stub_recording("fast.mp3")
+FAKE = FakeSubprocess()
+FAKE.slow = SLOW.name
+MADE_SLOW = {}
+try:
+    transcode.subprocess = FAKE
+    slow_worker = threading.Thread(
+        target=lambda: MADE_SLOW.update(copy=transcode.phone_copy(SLOW, "128k")), daemon=True)
+    slow_worker.start()
+    FAKE.in_slow.wait(10.0)
+    LOCK_FREE = transcode._CACHE_LOCK.acquire(timeout=1.0)
+    if LOCK_FREE:
+        transcode._CACHE_LOCK.release()
+    QUICK = transcode.phone_copy(FAST, "128k")
+    FAKE.gate.set()
+    slow_worker.join(10.0)
+finally:
+    FAKE.gate.set()
+    transcode.subprocess = REAL_SUBPROCESS
+check("PW66 a conversion in flight holds no cache lock - the next recording is converted while it is still running",
+      LOCK_FREE and QUICK[0] is not None and MADE_SLOW.get("copy", (None,))[0] is not None
+      and FAKE.most >= 2 and FAKE.calls.get("slow.mp3") == 1 and FAKE.calls.get("fast.mp3") == 1,
+      (LOCK_FREE, QUICK[1], FAKE.most, FAKE.calls))
+
+# **Two askers of one recording make one conversion.** The second waits for the file the first is writing
+# rather than writing a second copy of it into the same `.part`, and both are handed the entry published.
+SHARED = stub_recording("shared.mp3")
+FAKE_TWO = FakeSubprocess()
+FAKE_TWO.slow = SHARED.name
+MADE_SHARED = []
+try:
+    transcode.subprocess = FAKE_TWO
+    asker_one = threading.Thread(target=lambda: MADE_SHARED.append(transcode.phone_copy(SHARED, "96k")),
+                                 daemon=True)
+    asker_one.start()
+    FAKE_TWO.in_slow.wait(10.0)
+    asker_two = threading.Thread(target=lambda: MADE_SHARED.append(transcode.phone_copy(SHARED, "96k")),
+                                 daemon=True)
+    asker_two.start()
+    time.sleep(0.4)
+    # Both askers are still standing there, and only one ffmpeg has been asked for anything: the second
+    # asker is waiting on the first one's conversion rather than writing a second copy of the same file.
+    WAITED = (len(MADE_SHARED) == 0 and FAKE_TWO.running == 1
+              and FAKE_TWO.calls.get("shared.mp3") == 1)
+    FAKE_TWO.gate.set()
+    asker_one.join(10.0)
+    asker_two.join(10.0)
+finally:
+    FAKE_TWO.gate.set()
+    transcode.subprocess = REAL_SUBPROCESS
+check("PW67 the second asker of one recording waits for the conversion that is running instead of starting a second",
+      WAITED and len(MADE_SHARED) == 2 and all(row[0] is not None for row in MADE_SHARED)
+      and len({row[0].name for row in MADE_SHARED}) == 1 and FAKE_TWO.calls.get("shared.mp3") == 1,
+      (WAITED, len(MADE_SHARED), FAKE_TWO.calls))
+
+# **A clear does not pull a `.part` out from under a conversion that is running.** The app clears the
+# cache on the way into a session and on the way out, and either of those landing in the middle of a
+# phone's library used to turn a conversion one second from finishing into a refusal the phone read.
+UNDER_WAY = stub_recording("clearing.mp3")
+FAKE_THREE = FakeSubprocess()
+FAKE_THREE.slow = UNDER_WAY.name
+MADE_UNDER = {}
+try:
+    transcode.subprocess = FAKE_THREE
+    converter = threading.Thread(
+        target=lambda: MADE_UNDER.update(copy=transcode.phone_copy(UNDER_WAY, "128k")), daemon=True)
+    converter.start()
+    FAKE_THREE.in_slow.wait(10.0)
+    PART = transcode.cache_path_for(UNDER_WAY, "128k").with_name(
+        transcode.cache_path_for(UNDER_WAY, "128k").name + ".part")
+    HALF_THERE = PART.is_file()
+    transcode.clear_phone_copies()
+    HALF_KEPT = PART.is_file()
+    FAKE_THREE.gate.set()
+    converter.join(10.0)
+finally:
+    FAKE_THREE.gate.set()
+    transcode.subprocess = REAL_SUBPROCESS
+check("PW68 a clear leaves the half-written file a conversion is writing into, and the copy still publishes after it",
+      HALF_THERE and HALF_KEPT and MADE_UNDER.get("copy", (None,))[0] is not None
+      and MADE_UNDER.get("copy", (None,))[0].is_file(),
+      (HALF_THERE, HALF_KEPT, MADE_UNDER.get("copy")))
+
+# **A prefetch runs on a handful of lanes, and asks ffmpeg for a handful of threads.** Settings said
+# thirty, so thirty workers were started and every one of them asked ffmpeg for thirty threads - which is
+# how the machine that could not finish a sync was spending its day.
+WARMERS = [stub_recording("warm %d.mp3" % i) for i in range(8)]
+FAKE_FOUR = FakeSubprocess()
+transcode.set_threads(30)
+try:
+    transcode.subprocess = FAKE_FOUR
+    WARMED = transcode.prefetch_phone_copies(WARMERS, "96k")
+finally:
+    transcode.subprocess = REAL_SUBPROCESS
+check("PW69 a prefetch runs on PREFETCH_LANES and not on the thread count from Settings, and ffmpeg is asked for no more than the cap",
+      WARMED == 8 and 1 < FAKE_FOUR.most <= transcode.PREFETCH_LANES
+      and all(int(asked) <= transcode.FFMPEG_THREADS_CAP for asked in FAKE_FOUR.threads_asked),
+      (WARMED, FAKE_FOUR.most, FAKE_FOUR.threads_asked[:2], transcode.get_threads()))
+
+# **One prefetch per folder and shape, and it stands down with the connection that started it.** A phone
+# whose sync drops and reconnects is the ordinary case, and each connection used to start its own
+# whole-folder prefetch - and none of them ever stopped.
+STARTED_PREFETCHES = []
+HOLD_PREFETCH = threading.Event()
+REAL_PREFETCH = transcode.prefetch_phone_copies
+
+
+def _watched_prefetch(sources, profile, lanes=None, should_stop=None):
+    """Stand in for a real prefetch of a folder: run until the connection that started it lets go."""
+    started = {"count": len(sources), "lanes": lanes, "stopped": False}
+    STARTED_PREFETCHES.append(started)
+    while not HOLD_PREFETCH.wait(0.05) and not (should_stop is not None and should_stop()):
+        pass
+    started["stopped"] = should_stop is not None and should_stop()
+    return 0
+
+
+SERVER.normalization_threads = 4
+transcode.prefetch_phone_copies = _watched_prefetch
+try:
+    FIRST_WIRE = wire.WireClient("127.0.0.1", HOST.port, "7305", client_ip="192.168.1.77",
+                                 socket_timeout=30.0, handshake_timeout=20.0)
+    FIRST_WIRE.connect()
+    FIRST_WIRE.authenticate()
+    FIRST_WIRE.pull("song.mp3", PHONE_FOLDER / "received" / "song-96k-prefetch.mp3", profile="96k")
+    waited = 0.0
+    while not STARTED_PREFETCHES and waited < 3.0:
+        time.sleep(0.05)
+        waited += 0.05
+    SECOND_WIRE = wire.WireClient("127.0.0.1", HOST.port, "7305", client_ip="192.168.1.88",
+                                  socket_timeout=30.0, handshake_timeout=20.0)
+    SECOND_WIRE.connect()
+    SECOND_WIRE.authenticate()
+    SECOND_WIRE.pull("song.mp3", PHONE_FOLDER / "received" / "song-96k-prefetch-2.mp3", profile="96k")
+    time.sleep(0.3)
+    ONE_PER_FOLDER = len(STARTED_PREFETCHES) == 1
+    LANES_ASKED = bool(STARTED_PREFETCHES) and STARTED_PREFETCHES[0]["lanes"] == transcode.PREFETCH_LANES
+    FIRST_WIRE.close()
+    SECOND_WIRE.close()
+    waited = 0.0
+    while not (STARTED_PREFETCHES and STARTED_PREFETCHES[0]["stopped"]) and waited < 5.0:
+        time.sleep(0.05)
+        waited += 0.05
+    STOOD_DOWN = bool(STARTED_PREFETCHES) and STARTED_PREFETCHES[0]["stopped"]
+finally:
+    HOLD_PREFETCH.set()
+    transcode.prefetch_phone_copies = REAL_PREFETCH
+    transcode.subprocess = REAL_SUBPROCESS
+    transcode.ffmpeg_path = REAL_FFMPEG_PATH
+    SERVER.normalization_threads = 1
+    transcode.set_threads(1)
+    transcode.clear_phone_copies()
+check("PW70 one prefetch warms a folder and its shape, on capped lanes, and it stands down when its connection goes",
+      ONE_PER_FOLDER and LANES_ASKED and STOOD_DOWN
+      and bool(STARTED_PREFETCHES) and STARTED_PREFETCHES[0]["count"] >= 1,
+      STARTED_PREFETCHES)
 
 HOST.stop()
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)

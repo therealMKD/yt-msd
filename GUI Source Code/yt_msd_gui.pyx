@@ -101,7 +101,8 @@ from yt_msd.paths import (
 # by name, because the entry point is not allowed a copy of its own of either one: WN-G8 is the
 # check that keeps the one function in `yt_msd.paths` the only answer, in a program where the
 # compiled build, the source copy and the installed exe each mean something different by "where I
-# am". The two places below that ask are `open_program_folder` and `relaunch_with_tags`.
+# am". The one place below that asks is `relaunch_with_tags`, which asks which file this copy was
+# started as so that the next copy can be started as the same file.
 from yt_msd import paths as _paths_mod
 from yt_msd.util.timefmt import (
     _format_audio_duration,
@@ -5232,24 +5233,6 @@ class MainApp(BootstrapMixin,
             if os.path.exists(candidate):
                 return candidate
         return exe
-
-    def open_program_folder(self):
-        """Show the folder this copy of yt-msd was started from.
-
-        The Settings window asks for this, because the folder is where the settings file, a
-        bundled yt-dlp and the crash log all are - and on an installed copy, where the setup
-        program put the exe. It is `_paths_mod.program_folder()` rather than anything built from
-        `__file__`, so an installed copy opens the folder holding the exe rather than a folder
-        inside the compiled program's temporary unpacking directory.
-        """
-        folder = _paths_mod.program_folder()
-        if not folder or not os.path.exists(folder):
-            self._on_status_update("This copy does not know the folder it was started from.",
-                                   False, "red")
-        elif sys.platform != "win32":
-            self._on_status_update(f"yt-msd is running from: {folder}", False, "gray")
-        else:
-            os.startfile(folder)
 
     def relaunch_with_tags(self, tags=None):
         """Close this copy and start another one of itself, carrying the startup tags asked for.
