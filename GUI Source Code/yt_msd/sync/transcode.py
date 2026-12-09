@@ -39,6 +39,12 @@ What decides an entry's age is its last touch and not its date on disk: `cache_p
 on the source's date, so a conversion made now of a recording downloaded last month has last month in
 its name, and sweeping by date alone would delete a conversion the moment it is made.
 
+What a phone is sent is the recording and its picture. A conversion is told `-vn` - a phone wants the
+audio and nothing else - and an attached cover is a stream to ffmpeg, so `-vn` would otherwise drop the
+person's own cover on the floor and leave the phone to ask a web service for the picture the file it
+already holds used to carry. `_carry_art` lifts the picture across by hand, which is why the size and the
+checksum announced for a small copy describe a file with its cover in it. See the function for the detail.
+
 Qt-free and LAN-free like the rest of `yt_msd.sync`. Nothing here knows about chains, which profile a
 chain prefers, or windows; `host.py` decides when to ask for a copy, and this makes one.
 """
@@ -225,6 +231,54 @@ def _conversion_command(ffmpeg: str, source: Path, profile: str, sink: Path) -> 
             "-vn", "-c:a", "libmp3lame", "-b:a", protocol.transcode_bitrate_for(profile),
             "-f", "mp3", str(sink)]
 
+
+def _carry_art(source: Path, sink: Path) -> None:
+    """Put the picture the source recording carries into a finished conversion, before it is published.
+
+    `-vn` is in the conversion command for a good reason - a phone wants the audio of a recording and
+    nothing else - and it has a consequence the phone cannot see its way around. A cover travels as a
+    stream, so `-vn` drops the person's own cover along with any video: a 96k copy of a file that carries
+    a picture arrives on a phone carrying none, and the phone then does the only thing left to it - it
+    asks a storefront for the picture the file on the PC already had, on every play of every file in the
+    chain, over the phone's radio.
+
+    So the picture is lifted across by hand, out of the source and into the sink, with the program's own
+    reader and writer for the job (`read_art` / `write_art` in `yt_msd.audio.artwork` - the same pair the
+    album-art pass uses, so a picture this program can write into a library file is a picture it can write
+    into a conversion). The bytes go across unchanged: no resampling, no re-encoding, no opinion. And it
+    happens to the `.part`, before the rename that publishes the entry, because the size and the checksum
+    the host announces are computed from the published file - a picture added afterwards would be a file
+    the phone checks and refuses.
+
+    Nothing here is worth failing a sync over. A source with no picture, a picture the writer will not
+    take, a file the reader cannot open and a machine with no mutagen all mean the same thing to the
+    person holding the phone: the recording arrived, in the shape they asked for, without its cover - which
+    is exactly what every phone got before this function existed. So nothing raises into the caller, and a
+    failure is written to the log rather than said out loud, because a chain of four hundred conversions is
+    not four hundred lines on a sync's status.
+    """
+    # Imported here and not at the top of the file: `yt_msd.sync` is the half of the program that knows
+    # nothing about audio and does not need mutagen to answer a `HELLO`, and a host that is never asked for
+    # a small copy should never pay for the library.
+    try:
+        from yt_msd.audio.artwork import read_art, write_mp3_picture
+        from yt_msd.util import trace
+    except Exception:
+        return
+    try:
+        art = read_art(source)
+        if art is None or not art.data:
+            return
+        # The MP3 writer and not `write_art`, because a sink is named `song-96k-....mp3.part` until it is
+        # published and `write_art` decides what a file is from its suffix. Every conversion this module
+        # makes is an MP3, so it is named here rather than guessed from a name that is half-written.
+        done, why = write_mp3_picture(sink, art)
+        if not done:
+            trace.note("phone-copy art: %s kept no cover of %s: %s" % (sink.name, source.name, why))
+    except Exception as problem:
+        trace.note("phone-copy art: %s could not take a cover from %s: %s"
+                   % (sink.name, source.name, problem))
+
 # something else; a conversion that outlives it is a hung ffmpeg, and a phone waiting on a hung ffmpeg
 # is a sync that never answers.
 CONVERT_TIMEOUT_SECONDS = 600.0
@@ -290,6 +344,9 @@ def phone_copy(source, profile: str) -> Tuple[Optional[Path], str]:
             sink.unlink(missing_ok=True)
             return None, (f"ffmpeg refused to convert {source.name} to {profile}"
                           + (f": {detail}" if detail else ""))
+        # The recording's own cover, into the file about to be published, so a phone is not sent a
+        # pictureless copy of a file that had one (see `_carry_art`).
+        _carry_art(source, sink)
         sink.replace(target)
         _note_use(target)
         return target, ""
@@ -410,6 +467,9 @@ def prefetch_phone_copies(sources: List[Path], profile: str) -> int:
             if finished.returncode != 0 or not sink.is_file() or sink.stat().st_size == 0:
                 sink.unlink(missing_ok=True)
                 return False
+            # The same lift the one-at-a-time path makes: a prefetched copy is the copy a phone is
+            # pulled onto, and it has to carry its cover too (see `_carry_art`).
+            _carry_art(source, sink)
             sink.replace(target)
             _note_use(target)
             return True

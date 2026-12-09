@@ -11,10 +11,11 @@
 // request; a chain's files live in one folder per chain; and nothing runs on the window's own thread,
 // which is what the desktop's `SyncClientWorker` is for and what the single-thread [work] below is for.
 //
-// The web is asked two more things, and both are asked on this same worker, one at a time, inside the
-// timeouts: the YouTube search's engine (a CPython process and not a socket, see [YouTubeExtractor]) and
-// the album cover of the file that just started playing (see [requestCover], [CoverCache] and
-// [MusicBrainzCoverSource]). Neither is ever asked on the window's thread.
+// The web is asked two more things, and both are asked off the sync worker, inside the timeouts: the
+// YouTube search's engine (a CPython process and not a socket, see [YouTubeExtractor], and its own thread
+// in [youtubeWork]) and the album cover of the file that just started playing (see [requestCover],
+// [CoverCache] and [MusicBrainzCoverSource], and [coverWork]). Neither is ever asked on the window's
+// thread, and neither waits behind a chain's pull.
 package mkd.ytmsd.phone
 
 import android.content.Context
@@ -23,6 +24,7 @@ import dev.ytmsd.protocol.Lan
 import dev.ytmsd.protocol.Protocol
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -68,6 +70,27 @@ data class Track(
     /** Is the copy on this phone, as the row that was built from the phone's folder knows it? */
     val isOnPhone: Boolean get() = heldBytes > 0L
 }
+
+/**
+ * The rows in the order a person reads a list of files: the alphabet, by the name on the file.
+ *
+ * This is the one place a list of rows is ordered, and it is applied wherever rows are built - a chain's
+ * tab, the list a sync is filling up file by file, the repaint that follows a tag read - because a row's
+ * order used to be whichever order it happened to arrive in. A host's `GET_INDEX` answer came in the
+ * host's order, the phone's own folder came in the phone's, and the files a chain holds that the host no
+ * longer names were hung off the end of both: so one chain's tab changed order under a person's fingers
+ * when a sync repainted it, and a file whose name began with "A" could sit at the bottom of the screen.
+ *
+ * It is the file's own name that decides the order, and not the words the file's tags make of it, because
+ * the tags arrive a moment after the rows do (`warmTags`): a list that re-sorted itself while a thousand
+ * files were being opened is a list whose rows moved out from under a finger already resting on one.
+ *
+ * Case does not decide the order, which is the rule the desktop already sorts its own index by
+ * (`sorted(files, key=lambda p: p.name.lower())` in `sync/transfer.py`), and a tie is broken by the name
+ * as it lies so the same two files come out the same way round every time.
+ */
+internal fun alphabetical(rows: List<Track>): List<Track> =
+    rows.sortedWith(compareBy({ it.name.lowercase() }, { it.name }))
 
 /** A chain a scan answered, as the Add Chain page lists it. */
 data class ChainCard(val chain: FoundChain, val label: String)
@@ -380,6 +403,33 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
+     * The thread a YouTube search is asked on, and the address of one of its results, and nothing else.
+     *
+     * It is deliberately not [work], for the chain search's reason in the one place a person finds out
+     * fastest. [work] is a chain's sync - a pull of a folder that runs for minutes - and a person who types
+     * into the search field while another chain is pulling is a person who wants rows to tap right now.
+     * A search queued behind that pull paints "Searching YouTube ..." and paints nothing else until the
+     * pull is over, and the row press below it waits the same wait: together they are exactly what a broken
+     * search looks like, which is what this phone was found doing. Nothing a search does is shared with a
+     * sync - [YouTubeExtractor] starts its own process and asks the radio, and reads none of the connection
+     * a sync is pulling over - so the two threads have no reason to wait for one another.
+     */
+    private val youtubeWork = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "yt-msd-youtube").apply {
+            isDaemon = true
+            setUncaughtExceptionHandler { _, broken ->
+                Log.w("yt-msd", "YouTube ask died and was survived: $broken")
+            }
+        }
+    }
+
+    /**
+     * The worker a chain's sync runs on, so a check can stand a long job in front of it and ask whether
+     * something a person pressed is still answered during it (see [scans] and [youtubeWork]).
+     */
+    internal val syncWorkerForChecks: ExecutorService get() = work
+
+    /**
      * The addresses a search asks, when a check has named them.
      *
      * Null is the networks this phone is on, which is what a person pressing Scan is asking for. A check
@@ -680,7 +730,8 @@ class SyncViewModel : ViewModel() {
 
     /**
      * Search YouTube from the phone - no host, no yt-dlp. The request shape is the extractor script; this
-     * queues the ask on the worker and paints the rows the newest query answered.
+     * queues the ask on the phone's own YouTube thread ([youtubeWork]) and paints the rows the newest query
+     * answered, so a chain pulling its folder in the background does not hold the search tab still.
      */
     fun searchYouTube(query: String) {
         val wanted = query.trim()
@@ -694,7 +745,7 @@ class SyncViewModel : ViewModel() {
         _searchRows.value = listOf("Searching YouTube ...")
         _searchCount.value = 0
         setStatus("Searching YouTube for \"$wanted\" ...")
-        work.submit {
+        youtubeWork.submit {
             val hits = try {
                 ensureExtractor().search(wanted)
             } catch (problem: Exception) {
@@ -732,13 +783,15 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
-     * Play the [index]th search row. The stream is resolved on the worker and handed to the window as a
-     * [streamRequest]; the signed URL travels in that value and is never written on a status line or a log.
+     * Play the [index]th search row. The stream is resolved on the phone's own YouTube thread
+     * ([youtubeWork]) - the same thread the search ran on, and not the one a chain is pulling over - and
+     * handed to the window as a [streamRequest]; the signed URL travels in that value and is never written
+     * on a status line or a log.
      */
     fun playSearchResult(index: Int) {
         val hit = searchHits.getOrNull(index) ?: return
         setStatus("Loading \"${hit.title}\" ...")
-        work.submit {
+        youtubeWork.submit {
             val stream = try {
                 ensureExtractor().resolve(hit.id)
             } catch (problem: Exception) {
@@ -1238,6 +1291,9 @@ class SyncViewModel : ViewModel() {
      * When no host list has been read for this chain, the rows are the phone's own files (a fresh
      * install, a chain whose first sync has not finished). When a host list exists, every file the phone
      * holds is a row (including legacy-suffixed files the next sync will rename).
+     *
+     * Either way the rows are in the alphabet (see [alphabetical]): the host's order is not a thing a
+     * person chose, and it is not the order the phone's own folder hands them over in either.
      */
     private fun rowsFor(chain: PhoneChain): List<Track> {
         val host = _hostLists.value[chain.key].orEmpty()
@@ -1254,8 +1310,11 @@ class SyncViewModel : ViewModel() {
                 if (held.isFile) tagsIn(held) else FileTags(),
             )
         }.filter { it.isOnPhone }
-        val extras = localRows(chain).filter { it.name !in named }.sortedBy { it.name }
-        return rows + extras
+        val extras = localRows(chain).filter { it.name !in named }
+        // Sorted once, over the whole list, instead of the host's rows keeping the host's own order with
+        // the files the phone holds that the host does not name hanging off the end of them. The alphabet
+        // is the rule now, whichever list the rows came out of (see [alphabetical]).
+        return alphabetical(rows + extras)
     }
 
     /** The audio files a chain's folder holds - what its card counts, and what a row's bytes are read from. */
@@ -2001,6 +2060,9 @@ class SyncViewModel : ViewModel() {
         // And the chain search with them: a network being asked about a window that has gone is 5,000 probes
         // into nobody's answer.
         scans.shutdownNow()
+        // The YouTube thread goes the same way. A search or a stream address still on its way when the app is
+        // gone has no list left to arrive on and no player left to play it.
+        youtubeWork.shutdownNow()
         beats.shutdownNow()
     }
 

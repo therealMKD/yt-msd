@@ -20,6 +20,8 @@ import dev.ytmsd.protocol.testing.ScriptedHost
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -946,6 +948,100 @@ class SyncViewModelTest {
             assertTrue("the search tab shows files it cannot name: " + scene.model.tracks.value,
                 scene.model.tracks.value.isEmpty())
             assertNull("the search tab names a chain to take from", scene.model.playingChainOrNull())
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `a chain's rows are in the alphabet, whichever order the files arrived in`() {
+        val scene = hosted("ytmsd-phone-alphabet")
+        try {
+            val front = scene.connect("Front Room")
+            // A host answers its `GET_INDEX` in its own order, the phone's own folder hands its files over
+            // in another, and the files a chain holds that the host no longer names are added behind both.
+            // So the list the window paints used to be built out of however many orders it happened to be
+            // assembled from: a sync repainting the same tab could reorder it under a person's fingers, and
+            // a file whose name begins with "A" could sit at the bottom of the screen for no reason they
+            // could see. It is put in the alphabet instead, whoever the rows came from - and the file the
+            // host never named is proof of it, because it used to be the last row whatever its name was.
+            File(scene.model.folderFor(front), "aardvark.mp3").writeBytes(ByteArray(1_024))
+            scene.model.selectTab(front.key)
+            assertTrue("the tab has no rows to order: " + scene.model.status.value,
+                await { scene.model.tracks.value.size == 3 })
+            assertEquals("a chain's rows are not in the alphabet: " + scene.model.tracks.value.map { it.name },
+                listOf("aardvark.mp3", "one.mp3", "two.mp3"), scene.model.tracks.value.map { it.name })
+
+            // And the same list again once the tags have been read, which is the second time the rows are
+            // built for one tab and the second chance the order has to move.
+            scene.model.selectTab(PlayerTabs.SEARCH_KEY)
+            scene.model.selectTab(front.key)
+            assertEquals("the rows moved when the tab was opened again: " +
+                scene.model.tracks.value.map { it.name },
+                listOf("aardvark.mp3", "one.mp3", "two.mp3"), scene.model.tracks.value.map { it.name })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun `the alphabet the rows are put in is the file's own name, whatever case it is written in`() {
+        val rows = listOf("zed.mp3", "Banana.mp3", "apple.mp3", "CHERRY.mp3").map { Track(it, 1L, "", it) }
+        assertEquals("case put a capital's file in front of a lower-case one",
+            listOf("apple.mp3", "Banana.mp3", "CHERRY.mp3", "zed.mp3"), alphabetical(rows).map { it.name })
+
+        // The name and not the words the file's tags make of it, because the tags arrive a moment after the
+        // rows do: a list that re-sorted itself while a folder of a thousand files was being opened is a
+        // list whose rows moved out from under a finger that was already resting on one.
+        val tagged = listOf(
+            Track("b.mp3", 1L, "", "b.mp3", tags = FileTags(artist = "Adele", title = "Always")),
+            Track("a.mp3", 1L, "", "a.mp3", tags = FileTags(artist = "Zara", title = "Never")),
+        )
+        assertEquals("a row was ordered by the tags and not by its file's name",
+            listOf("a.mp3", "b.mp3"), alphabetical(tagged).map { it.name })
+    }
+
+    @Test
+    fun `a YouTube search answers while a chain's sync is running, and does not wait for it to finish`() {
+        val scene = hosted("ytmsd-phone-youtube-during-sync")
+        try {
+            // The YouTube answers a check searches and resolves: no interpreter, no yt-dlp, no network.
+            val answers = object : YouTubeExtractor(scene.context) {
+                override fun search(query: String): List<YouTubeHit> = listOf(
+                    YouTubeHit("id-one", "Hit one", "Chan", 60),
+                    YouTubeHit("id-two", "Hit two", "Chan", 90),
+                )
+
+                override fun resolve(videoId: String): StreamInfo =
+                    StreamInfo("https://example.test/$videoId", mapOf("User-Agent" to "check"), "progressive")
+            }
+            scene.model.extractorForChecks = answers
+
+            // Stand a job on the sync worker and hold it there, which is what a chain pulling a folder of
+            // files is for as far as everything else the app wants to do is concerned.
+            val holding = CountDownLatch(1)
+            val released = CountDownLatch(1)
+            scene.model.syncWorkerForChecks.submit {
+                holding.countDown()
+                released.await(30, TimeUnit.SECONDS)
+            }
+            assertTrue("the sync worker was never held", holding.await(5, TimeUnit.SECONDS))
+            try {
+                scene.model.searchYouTube("i-dle")
+                assertTrue("the search tab never filled up while the sync worker was held: " +
+                    scene.model.searchRows.value, await(10_000) { scene.model.searchCount.value == 2 })
+                assertEquals("the search's rows are not the rows its answer named",
+                    listOf("Hit one", "Hit two"),
+                    scene.model.searchRows.value.map { it.lineSequence().first() })
+
+                // The same answer for the press on one of those rows: a phone that is pulling its folder is
+                // a phone that should still start the video a person just tapped.
+                scene.model.playSearchResult(0)
+                assertTrue("the stream waited for the held sync worker: " + scene.model.status.value,
+                    await(10_000) { scene.model.streamRequest.value != null })
+            } finally {
+                released.countDown()
+            }
         } finally {
             scene.close()
         }

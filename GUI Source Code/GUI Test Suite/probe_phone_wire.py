@@ -22,6 +22,8 @@ moves is driven here against a real `SyncHostServer` over a real socket.
                the half-written file a killed conversion left behind, the touch a cache hit writes so a
                phone working through a library is not pulled out from under, and the names a sweep is
                allowed to delete
+  PW58 - PW61  the cover a recording carries: it travels into the small copy it is converted to, byte for
+               byte, and a recording that carries none is converted without one
 
 Recipe, and it is the one suite in this folder that is different: this suite does not copy
 `GUI Source Code/yt-msd-gui.pyw` and does not use `harness_seam.py`. A phone speaks to the `yt_msd`
@@ -931,6 +933,56 @@ check("PW57 the clear takes every entry, resets what the cache remembers about t
       and transcode._LAST_USE == {}
       and transcode.last_touch_for(PHONE_COPIES / "nope-128k-1-1.mp3") == 0.0,
       (CLEARED, [p.name for p in PHONE_COPIES.iterdir()], transcode._LAST_USE))
+
+# ---------------------------------------------------------------------------
+# PW58 - PW61: the cover a recording carries travels into the small copy.
+#
+# A conversion is told `-vn` - a phone wants the audio of a recording and nothing else - and a cover
+# travels as a stream, so that switch drops the person's own picture along with the video. A 96k copy of a
+# file with a cover therefore reached a phone carrying no cover, and the phone asked a storefront for the
+# picture the file on the PC already had - on every play of every file, over the phone's radio. The host
+# lifts the picture across itself now, into the `.part`, before the cache entry is published: which is what
+# keeps the size and the checksum it announces describing the bytes the phone is finally sent.
+#
+# These need this machine's ffmpeg, and mutagen. The picture is a real JPEG this machine's ffmpeg draws,
+# written into the recording by the program's own `write_art` and read back out of the copy by its own
+# `read_art` - the same pair the album-art pass uses, so what is proved here is the shape the phone reads.
+# ---------------------------------------------------------------------------
+if FFMPEG:
+    from yt_msd.audio.artwork import Art, read_art, write_art
+
+    PICTURE = FIXTURE_ROOT / "cover.jpg"
+    subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "lavfi",
+                    "-i", "color=c=0x336699:s=64x64:d=1", "-frames:v", "1", str(PICTURE)], check=True)
+    COVER = Art(data=PICTURE.read_bytes(), mime="image/jpeg")
+    check("PW58 the picture this suite writes is a JPEG", COVER.data[:3] == b"\xff\xd8\xff", COVER.data[:4])
+
+    PAINTED_SOURCE = make_recording(TRANSCODE_FOLDER, "painted.mp3", "320k", mtime=FIXED_MTIME + 180)
+    WRITTEN, WHY = write_art(PAINTED_SOURCE, COVER)
+    check("PW59 a recording whose own cover the host can read is the case the phone was fetching for",
+          WRITTEN and read_art(PAINTED_SOURCE) is not None, WHY)
+
+    PAINTED = transcode.phone_copy(PAINTED_SOURCE, "96k")
+    CARRIED = read_art(PAINTED[0]) if PAINTED[0] is not None else None
+    check("PW60 a small copy of a recording that carries a cover carries that same cover, byte for byte",
+          PAINTED[1] == "" and PAINTED[0] is not None
+          and CARRIED is not None and CARRIED.data == COVER.data and CARRIED.mime == "image/jpeg"
+          # The picture went in before the rename: the entry is published, and the half-written file the
+          # conversion was built in is not lying beside it holding a second copy of the same bytes.
+          and not (PHONE_COPIES / (PAINTED[0].name + ".part")).exists(),
+          (PAINTED[1], CARRIED.mime if CARRIED else None, PAINTED[0]))
+
+    # And a recording with no picture is not given one: the copy is as bare as the file it was made from,
+    # which is the case the phone's own cover chain exists for.
+    BARE_SOURCE = make_recording(TRANSCODE_FOLDER, "bare.mp3", "320k", mtime=FIXED_MTIME + 240)
+    BARE = transcode.phone_copy(BARE_SOURCE, "96k")
+    check("PW61 a recording with no cover is converted to a copy with no cover - the host invents nothing",
+          BARE[1] == "" and BARE[0] is not None and read_art(BARE_SOURCE) is None
+          and read_art(BARE[0]) is None,
+          (BARE[1], read_art(BARE[0])))
+else:
+    check("PW58-PW61 the cover-carrying checks need this machine's ffmpeg", False,
+          "ffmpeg not found; these checks are not run without it")
 
 HOST.stop()
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)

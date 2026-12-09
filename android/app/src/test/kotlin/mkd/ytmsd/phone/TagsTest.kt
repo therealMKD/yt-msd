@@ -243,6 +243,17 @@ class TagsTest {
     }
 
     @Test
+    fun `a cover written the way this program writes one is read back whole`() {
+        // The desktop's own `write_art` (in `audio/artwork.py`) writes exactly this shape: an ID3v2.3 tag,
+        // a UTF-8 encoding byte, `image/jpeg`, the kind of the front of the cover, and a description of
+        // nothing at all. It is also the shape the phone now meets on a chain's small copy, because the
+        // host carries a recording's own cover into the copy it makes (`_carry_art` in `sync/transcode.py`)
+        // - which is the whole reason the phone does not have to ask the web for a picture it is holding.
+        val file = fileOf("desktop-written.mp3", tag(3, listOf(Triple("APIC", apic(3, encoding = 3), 0))))
+        assertArrayEquals("the cover the desktop writes is not the cover the phone reads", cover, id3Picture(file))
+    }
+
+    @Test
     fun `the front of the cover is the picture taken when a tag carries more than one`() {
         // A band's logo and a screenshot of a video are pictures too, and `APIC` says which is which:
         // 3 is the front of the cover, which is the picture of an album, and the bar paints that one.

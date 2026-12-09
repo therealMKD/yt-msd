@@ -143,6 +143,19 @@ def read_art(filepath):
         return None
 
 
+def write_mp3_picture(filepath, art):
+    """Put a picture into an MP3's own ID3 tag, replacing whatever picture it had. `(True, None)` or
+    `(False, reason)`.
+
+    `write_art` reaches this for a file whose suffix says `.mp3`. It is named out loud as well because a
+    caller that already knows what the file it is holding *is*, and cannot be trusted to read it off the
+    name: the host's conversion cache keeps a half-written entry as `song-96k-....mp3.part` precisely so a
+    sweep can tell it from a published copy, and a picture writer that asks that file's suffix would turn
+    the picture away. See `_carry_art` in `sync/transcode.py`.
+    """
+    return _write_id3_picture(filepath, art)
+
+
 def write_art(filepath, art):
     """Put this picture into this file, replacing any picture it already had.
 
@@ -154,7 +167,7 @@ def write_art(filepath, art):
     suffix = filepath.suffix.lower()
     try:
         if suffix == ".mp3":
-            return _write_id3_picture(filepath, art)
+            return write_mp3_picture(filepath, art)
         if suffix == ".m4a":
             return _write_mp4_picture(filepath, art)
         return False, "%s has nowhere to put a picture" % suffix
