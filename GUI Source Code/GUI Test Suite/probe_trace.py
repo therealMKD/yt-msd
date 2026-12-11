@@ -431,7 +431,8 @@ try:
 finally:
     runner_mod.stream_url_answers, runner_mod.STREAM_REASK_SECONDS = _saved_check, _saved_wait
 check("TR39 a link the player cannot fetch is printed as the ask that brought it, with which ask is next and how long it waits",
-      "ask 1/3 as android gave a link that refuses the player's own headers" in out
+      ("ask 1/%d as %s gave a link that refuses the player's own headers"
+       % (len(runner_mod.STREAM_PLAYER_CLIENTS), runner_mod.STREAM_PLAYER_CLIENTS[0])) in out
       and "asking again in" in out, repr(out)[:400])
 check("TR40 and a resolution with nothing left to ask says it stopped, with the reason it stopped on",
       "no playable audio stream URL found" in out and isinstance(walked, RuntimeError),

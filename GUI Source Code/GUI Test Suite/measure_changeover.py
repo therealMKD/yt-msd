@@ -30,7 +30,7 @@ SOURCE = os.path.join(GUI_DIR, "yt-msd-gui.pyw")
 
 # Set YTMSD_IDS to a comma separated list to keep a single run short.
 VIDEO_IDS = [v for v in (os.environ.get("YTMSD_IDS") or "jNQXAC9IVRw").split(",") if v.strip()]
-CLIENTS = [c for c in (os.environ.get("YTMSD_CLIENTS") or "android").split("|") if c.strip()]
+CLIENTS = [c for c in (os.environ.get("YTMSD_CLIENTS") or "web_embedded|android").split("|") if c.strip()]
 SKIP_VLC = bool(os.environ.get("YTMSD_SKIP_VLC"))
 VLC_OPEN_TIMEOUT_MS = 20000
 

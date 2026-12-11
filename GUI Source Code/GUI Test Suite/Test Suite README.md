@@ -13,7 +13,7 @@ as the program.
 From `GUI Source Code`:
 
 ```powershell
-python "GUI Test Suite\probe_playback.py"      # 625 playback / search / search-row / seam checks. No visible window, no network, no library writes. AM is the thumbnail a row asks for and no other row asks for twice: the claim that keeps one fetch per video, the tries a failed download gets before the row rests, the cancel that gives the place back without marking the video failed, and the sweep that asks for visible rows before any prefetch. AN is a stream resolution that failed: which errors mean ask again after a wait and which mean ask again after a beat and which mean do not ask again, the ladder of YouTube clients the asks work down, and the ranged fetch every stream link has to pass before the player is handed it. AO is what happens when the stream dies mid-song: the reload that spends a recovery attempt, the same track asked for again keeping the spend, the new track that resets it, and the real seconds of media - not the answered request - being the only thing that can pay it back.
+python "GUI Test Suite\probe_playback.py"      # 703 playback / search / search-row / seam checks. No visible window, no network, no library writes. AM is the thumbnail a row asks for and no other row asks for twice: the claim that keeps one fetch per video, the tries a failed download gets before the row rests, the cancel that gives the place back without marking the video failed, and the sweep that asks for visible rows before any prefetch. AN is a stream resolution that failed: which errors mean ask again after a wait and which mean ask again after a beat and which mean do not ask again, the ladder of YouTube clients the asks work down, and the ranged fetch every stream link has to pass before the player is handed it. AO is what happens when the stream dies mid-song: the reload that spends a recovery attempt, the same track asked for again keeping the spend, the new track that resets it, and the real seconds of media - not the answered request - being the only thing that can pay it back. AP is the stream the player would not open at all: the same link handed back a measured moment later, the retries that stop, and the point where media that never reported a position is called dead instead of sitting in Opening forever. AR is who owns that fault: the stall clock, the ending at the very top of a track and the stream's own Error all stand down while a try at the same link is still unspent, and go back to being themselves once it is not. AS is whose player it is: a track the listener has replaced drops its re-fetch and its same-link retry instead of winning the player back from the track he just chose. AQ is the click taken out of the ask's way: a search that resolves its own top rows as it lands, a click that joins the ask already running rather than starting a second one, the ask made shorter by asking over IPv4, and the reload that takes a URL the search already resolved instead of minting a fresh one.
 python "GUI Test Suite\probe_sync.py"          # 257 sync-chain checks. Loopback sockets only, fixture folders only, no LAN broadcast and no removable device; the Restore Host exchange runs as a real client socket against a real host server over two fixture folders.
 python "GUI Test Suite\probe_phone_wire.py"    # 70 sync-protocol checks for a client that is not this program: the Qt-free wire layer driven against a real host over a real loopback socket - discovery, the whole offline-playback session, the refusals at the door, a keepalive, a Restore Host rebuild, a coded push and a code-free one, and the recorded session compared with `fixtures/protocol/phone_session.json`. `PW51`-`PW57` is how long a small copy lives: the half-hour idle window, the sweep that takes an idle entry and the `.part` a killed conversion left, the touch a cache hit writes, and the names a sweep may delete. `PW62`-`PW65` is the conversion recipe written into that name: an entry names the recipe that made it, an entry made by another recipe is never the file this host names for the same recording (which is what makes a phone that re-asks after `copy_rev` moved be answered with the new bytes and not the pictureless old ones), and the drop takes another recipe's entries while the name guard still refuses a shape this module never wrote. `PW66`-`PW70` is the queue a phone's own copy used to wait behind: a conversion holds no cache lock, so two recordings convert at once and a `PULL_FILE` is not the width of an ffmpeg run; a second asker of one recording waits on the conversion running instead of writing a second copy of it into the same `.part`; a clear and a sweep leave the entry and the `.part` a conversion owns alone, so the app's start and shutdown clears cannot pull a file out from under ffmpeg; a prefetch runs on `PREFETCH_LANES` and asks ffmpeg for no more than `FFMPEG_THREADS_CAP` however big the Settings thread count is; and one prefetch warms a folder per cache folder and profile, and stands down when the connection that started it goes.
 python "GUI Test Suite\probe_windows.py"       # 379 window checks: the settings window, the three chain builders, the sync manager and the visibility badge on a hosted card, the tray bubble, the three update windows, the rename window, the two promises made to the machine - which file Windows starts, which yt-dlp is looked for - what MainApp is assembled from since wave 6, the question a sync asks before it deletes, the window that searches the network for a host and how big it makes itself, and the main window's own start when there is a saved search and no saved session to go with it, and the three windows the Restore Host answer puts on screen and the main-window handlers that drive them, and the filters the Import button opens with - which is what puts a gui_config.json in the list without touching a dropdown. `WN-P` is the phone-copy cache: the start that clears it before the host takes a connection, the close that clears it through the window's whole shutdown, and the sweep an open window runs on a worker. `WN-A26`-`WN-A32` are the ON THIS MACHINE half of the settings window: that the page carries no path of its own any more - the folder label, the Open Folder button and their handler are gone, and the dialog module asks nothing at all about where the program was started from - that the heading still heads the tags box and the button beside it, in that order down the page, and that the words the next copy is started with are saved exactly as typed, a word this build has never heard of saved as honestly as one it has, and handed over at the moment Relaunch Now is pressed rather than as they were when the window opened.
@@ -920,5 +920,392 @@ music while a fetch replaces the media under him.
 - Four checks that had been using a stall verdict to start a self-heal (`X33`/`X34` and `X40`-`X43`) now drive
   the same assertions off an `Error`, because that is the verdict that still reloads a track by itself. `Y9` and
   `Y11` keep their convictions and lose their fetches, and say so in their labels.
+
+
+## The stream ladder worked down a client that had stopped answering at all (11 Dec 2026)
+
+`probe_playback.py` went 625 to **626** and the gate is now **1651 checks** - 626 + 257 + 70 + 379 + 91 + 70 +
+45 + 16 + 22 + 14 + 61 - and `run_suite.py`'s expected counts moved with them.
+
+The report was the desktop app failing on the very first fetch - "Failed to fetch stream for X" - while the phone
+app played the same searches, and the owner's read was right: the ladder decided the row was unplayable before
+the one client that answers ever got asked. Two things were wrong, and the ladder's shape was the less important
+of them.
+
+- **`android` stopped answering.** Re-measured on yt-dlp 2026.12.06 with four ordinary search hits
+  (`0-p5EbAsxUM`, `fIeKy8mD-1k`, `qugrqkWfEx4`, `8RvAKRoIDqU`): `web_embedded` answered all four in 4.1-6.1 s and
+  every one of those links loaded in libVLC on one try; `android_vr` answered one in 4.4 s; and every client the
+  ladder used to open with answered nothing - `android` in 12.3, 12.4, 11.1, 13.9 s, `ios`, `tv`, `tv_embedded`,
+  `web_safari`, `mweb` at 2.4-7.8 s each and all of them empty-handed. The client that used to miss about half the
+  time has gone from a miss to a refusal, and it held the first two of three asks, so a row that would have been
+  answered at 4 s was answered at 9.1-13.2 s at best - and was reported dead whenever the third ask was not reached.
+- **The ladder opens on the client that answers.** `STREAM_PLAYER_CLIENTS` is now `("web_embedded",
+  "web_embedded", "android_vr")`: the answering client twice, then the only other one that answered anything in
+  that measurement, then nothing. `android` is out. `AN9` fixes the new shape, `AN9c` says no client that answered
+  nothing in that measurement may come back into the ladder, and `A10` now ties the prefetch to the same constant
+  rather than to the name `android` so it cannot go stale a second time. `probe_trace.py`'s `TR39` builds its
+  expected wording from the same constant for the same reason.
+- **The wording yt-dlp gives when a client has nothing to hand was missing from the list.** This is the half that
+  made rows fail outright rather than merely late: 2026.12.06 prints `No video formats found!`, the list carried
+  `no formats found`, which is not a substring of it, so such an ask was read as YouTube's verdict about the track
+  rather than about the client - no re-ask, no ladder, `No stream for X` on the first click. The real wording is
+  now in `_NOT_THIS_CLIENT_MARKERS` and in `AN8`'s fixture.
+- **The ladder is still a ladder of asks of the same video,** `STREAM_FETCH_ATTEMPTS = len(STREAM_PLAYER_CLIENTS)`
+  and `stream_cli_args()` defaulting to the ladder's first client, exactly as the batch above insisted; and the
+  ranged preflight that the previous batch measured into the path is untouched - the fast client's links pass it
+  in 0.2-0.3 s.
+
+Measuring, on the real play path (`play_result` → background fetch → preflight → libVLC) with the real search
+results and the real `gui_config.json`, twelve rows: before, 9.1-13.2 s every row, one row refused outright
+("No video formats found", the wording above); after, 3.8-4.7 s every row, every row answering on the first ask,
+and the refused row loading in 4.0 s. The click-to-sound promise the 8 Dec section made is now kept at the time
+the ladder was first measured at, and `measure_changeover.py`'s default client moved with the ladder.
+
+Nothing in this batch draws, so the manual checklist did not grow: the check is the desktop app - click a search
+row and it should start the first time, in about four seconds, with no "Re-asking yt-dlp" line in the trace unless
+a client genuinely missed.
+
+
+## The player is what a stream link has to pass, and it was never asked (11 Dec 2026, later)
+
+`probe_playback.py` went 626 to **639** and the gate is now **1664 checks** - 639 + 257 + 70 + 379 + 91 + 70 +
+45 + 16 + 22 + 14 + 61 - and `run_suite.py`'s expected counts moved with them. `Y23` and `Y37` read the watchdog
+source through a window, and both windows moved (3000 to 3300, 5200 to 5600) because the verdict below was added to
+the top of that function.
+
+The report was that the desktop app "plays but does not detect it" - audio came out of the machine while the app
+behaved as though nothing had arrived, or went straight into "Re-fetching stream" and never played at all. The
+ladder and the selector were the suspects, and both turned out to be fine. What was wrong is that the one component
+whose opinion decides whether a stream works - libVLC - was never asked, and the one component that was being asked,
+the preflight, cannot answer the question.
+
+- **The morning's claim, corrected by measuring it again.** "every one of those links loaded in libVLC on one try",
+  above, does not survive one fresh resolution per attempt. Re-measured the same day, muted, through the app's own
+  hand-off (`--quiet --no-video`, one `:http-user-agent=` media option) on `0-p5EbAsxUM` and `fIeKy8mD-1k`: the
+  first attempt at a brand new link opened **nothing on 4 of 6**, every one of them ending inside a second without
+  ever leaving `NothingSpecial`, while a second attempt at that same link opened **10 of 11**, reaching a position
+  in 0.8-1.6 s. A two-second tone written to this disk played first time through the identical code, so the player
+  and the harness were never the variable.
+- **The ladder's answer is an HLS playlist, which is exactly what a preflight cannot judge.** Every answer
+  `web_embedded` gives at `bestaudio/best` is `protocol=m3u8_native` - a VOD media playlist whose lines are direct
+  segment URLs on `rrN---sn-...googlevideo.com`. The preflight GET answers that 200 every single time, because a
+  playlist is a text file a server hands over without any thought about the segments inside it. So what
+  `stream_url_answers()` returns yes to is "nobody has refused this link yet", not "the player will play this
+  link"; the two places in `runner.py` that claimed the earlier, flattering agreement now say what the check is,
+  what it is not, and what it was measured against.
+- **Two other levers were measured and are not the fix.** `:demux=adaptive` and `:demux=hls` changed nothing (the
+  same three of four attempts played either way, on the same link). And every client's answer does list plain audio
+  files - `139`/`140` m4a, `249`/`250`/`251` webm - but googlevideo refuses them to this machine: with
+  `bestaudio[protocol!~=m3u8]` (nothing behind it) the only clients that answer at all are `tv_embedded` and
+  `default`, and every header set tried came back 403 - UA alone, UA+Referer, UA+Referer+Origin, yt-dlp's own
+  `http_headers`, across four clients and two rows. The one link that lifted with a Referer was progressive
+  `itag 18`, a 360p video file. The ladder, the selector and the single header stay exactly as the morning left them.
+- **What the link wants is the moment, and the moment is free.** Fetching the playlist ourselves before the player
+  is asked - the preflight's own GET, made one step earlier - made it *worse*, 0 of 3, which is what says the
+  request is not the thing. Waiting 1.5 s and asking for nothing opened **6 of 6**. So `STREAM_OPEN_RETRY_AFTER = 1.5`
+  and `STREAM_OPEN_RETRIES = 2`, written into `yt_msd/playback/stream.py` with the measurement above them: media that
+  has never reported a position and has already fallen to Ended, Error, Stopped or NothingSpecial is handed straight
+  back to the player - same URL, same headers, no new resolution and no try of the track's spent - 1.5 s after the
+  hand-off, up to twice - the second held until 3.0 s, a multiple of the first, and every one of them counted from
+  the one hand-off so the whole business cannot run past the timeout below. Nothing waits on anything when the
+  first open works, which is the case the listener is in
+  about three times out of four, and `measure_changeover.py` never sees the difference.
+- **`STREAM_OPEN_TIMEOUT = 25` is the backstop, and its absence is why the fault was invisible.** Every other
+  verdict the watchdog makes is built on a position, and Opening and Buffering are deliberately left alone because a
+  stream slow to open is not a stream that has given up. A media that never opens therefore reports nothing forever:
+  no audio, no reload, nothing in the status line - and `update_player_ui`'s `Ended` branch declines to act as well,
+  correctly, because a media that never played cannot have finished. The only way out was for the listener to pick
+  the row again, which is exactly what they reported doing. Now it is two hand-backs, and then at 25 s the media is
+  called dead, re-resolved inside the track's allowance, and said out loud when the allowance is out.
+- **One place says what a hand-off carries.** `stream_media_options(user_agent)` in `ytdlp/runner.py`, used by the
+  play path, the reload path and the retry, so the list can never differ from the header the link was preflighted
+  with - and it is where the demuxer options were tried and written down as not wanted.
+- **`AP1`-`AP12` are the gate's half.** `AP1` refused media is handed back with the same link and the same header and
+  resolves nothing; `AP2` it waits for the measured moment; `AP3` a media still Opening is not touched; `AP4` the
+  retries run out instead of looping, and `AP4b` that the second go waits twice the moment so the two are not two
+  attempts in one instant; `AP5` one reported position - a resumed track - exempts the media forever;
+  `AP6` the timeout convicts it in words and in a re-resolution; `AP7` media the player calls Playing is not this
+  verdict's; `AP8` drives the whole thing off one `update_player_ui()` tick, which is the report the listener
+  actually made; `AP9` fresh media restarts the count and the clock; `AP10` no hand-off builds that header by hand
+  any more; `AP11` pins the three numbers to what they were measured at; `AP12` pins the order, because a verdict
+  that runs after the position rules can never see a media that reports no position.
+- The tools are throwaway and live in `tmp/` (gitignored): `scratch_warm_probe.py` (the arms above, a fresh
+  resolution per arm), `scratch_adaptive_check.py` (the demuxer options, read off position rather than state -
+  libVLC's state visibly lags its own clock, which is why the morning's "opens in 306 ms" and today's "silent" could
+  both be honest readings of the same media), `scratch_audio_matrix.py` (every direct format against every header
+  set) and `scratch_local_control.py` (the tone that says the player is fine). None of them belong to the gate,
+  because none of them can run without a network and a real YouTube.
+
+Nothing in this batch draws, so the manual checklist did not grow. The check is the desktop app again: click a
+search row and it should start the first time in about four seconds; when the first open is refused - it will be,
+about a third of the time on this machine - what the listener loses is a second and a half, and `--trace` says
+`stream media never opened: handing the same link to the player again (try 1 of 2)`.
+
+
+## The retry opened the stream, and then stopped it (11 Dec 2026, later still)
+
+`probe_playback.py` went 639 to **662** and the gate is now **1687 checks** - 662 + 257 + 70 + 379 + 91 + 70 +
+45 + 16 + 22 + 14 + 61 - and `run_suite.py`'s expected counts moved with them. Three checks that read the watchdog
+and the hand-off through a fixed run of characters (`Y23`, `Y26`, `Y37`) went onto `_method_source` instead, which
+was hoisted to sit beside `_source` so they can reach it: the same lesson AH12 and Z41 record, applied before it
+could bite a fourth time.
+
+The report was short and exact: **the self-healing pauses the stream once it has got the stream - it needs to start
+playing.** The retry from the section above was the suspect, and it was guilty - not of failing to open anything,
+but of opening something and then taking it away.
+
+**Measuring, this time the player's own state rather than its answers.** `tmp/scratch_open_timeline.py` records
+`get_state()`, `get_time()` and `get_length()` every 16 ms - fast enough to see a state that lives 30 ms - across a
+first open of a freshly resolved link and the same link handed back 1.5 s later, muted, two rows:
+
+| row | first open, 8 s of polling | the retry 1.5 s later |
+| --- | --- | --- |
+| `0-p5EbAsxUM` (itag 301, m3u8) | `Ended 0/225` from the very first poll to the last; never `Playing`, never a position | opened: `NothingSpecial → Playing 0/225` for **6 polls at position 0** before the position moved |
+| `fIeKy8mD-1k` (itag 96, m3u8) | `Ended 0/117` for all 32 polls; same nothing reported | opened: `NothingSpecial → Opening → Playing 0/117` for **11 polls at position 0** |
+
+Two things came out of that table. The morning's finding reproduced - the first open of a fresh link opened nothing
+on 2 of 2, ending inside a quarter-second without ever leaving `NothingSpecial`. And the thing that had been missed:
+**a stream libVLC has opened and is carrying reports `Playing` at position 0 for one and a half to nearly three
+seconds** before that position moves a step. `get_time()` is not a lie; it is an HLS stream that has not yet
+demuxed its first sample.
+
+**What that did to the verdict.** It was exempting "a position above zero", which is not the same as "it opened" - so
+it stayed armed across the first two seconds of every stream that had opened. And a hand-back is itself a hand-off:
+the first thing the open it starts reports is `NothingSpecial`, which is exactly the state the verdict reads as a
+refusal, and the retry clock ran off the original hand-off only. So at 3.0 s the verdict found the media it had just
+put on the player sitting in the state its own open begins with, and handed the link over again - a track the
+listener could hear, stopped and restarted, twice, until the 25 s timeout re-resolved the track. That is the pause.
+
+- `_stream_has_handed_out_time()` - the one question every verdict here has to have settled before it acts: has this
+  media ever reported a position above zero? `_watch_stream_liveness` remembers it the first time one comes out of
+  the media (`_stream_ever_moved`), because a stream whose link gave out stops reporting a position at all and the
+  number read this tick is not the number the media has ever reported. Zero is not an answer - see the correction
+  below - and only a hand-off makes a new media, so only a hand-off clears it.
+- `_stream_open_retried_at` - each hand-back is now held a whole `STREAM_OPEN_RETRY_AFTER` from the hand-back before
+  it, as well as a multiple of it from the hand-off. The clock the whole business ends on is still the hand-off's own
+  and is never restarted, so `STREAM_OPEN_TIMEOUT` is still the last word on a link that is genuinely no good.
+- `_apply_pending_stream_seek` asks the listener's wish again at the moment it lands. A reload queues the pause the
+  play state implied when the fetch started, and the fetch outlives that state: a queued pause is applied only if the
+  track is still wanted stopped. A track the listener really did leave stopped still lands stopped.
+- Three new trace lines: the never-opened conviction says so with the same-link tries it spent, and every queued
+  position and queued pause says where it landed and why a queued pause was dropped.
+
+### The same rule, corrected the same day: 0 is not an answer
+
+The fix above widened the exemption to *any* `Playing` tick, on the strength of the timeline showing a working open
+sitting at position 0. That was a right measurement read the wrong way round, and the report that came back was the
+same one: **the stream fetches, sits at 0 while saying Playing, is then re-fetched, and ends up stopped at 0:00 -
+press Play and it starts.**
+
+`Playing 0` is what a working open and a refused one BOTH report, for the same one and a half to nearly three seconds
+- the timeline logs show the retry that worked spending 6 and 11 polls at 0, and the refusals spending their whole 8 s
+there too. Exempting that shape exempted the fault with it: a media that reported `Playing 0` and then fell to
+`Ended` or `Error` skipped the same-link hand-back because it had "opened", went straight to a re-resolution - the
+expensive answer, and one that costs the track a third of its allowance - and after three of those the app stopped
+trying. That is a track stopped at the top that starts the instant Play is pressed, which is the report. A position of
+zero settles nothing, so the exemption waits for a position above zero, and what protects a stream that is carrying
+audio is the **state**: this verdict acts only out of `Ended`, `Error`, `Stopped` and `NothingSpecial`, never out of
+`Playing`, `Opening` or `Buffering`.
+
+`tmp/scratch_warm_age_probe.py` ruled the other suspect out on the way, because the first pick of a search is now
+handed a URL resolved when the results landed. Same row, one link handed over immediately and one handed over 20 s
+later, the app's own preflight asked of the warmed link just before the player was given it:
+
+| row | handed over at 0 s | handed over 20 s later | preflight on the warmed link |
+| --- | --- | --- | --- |
+| `0-p5EbAsxUM` | opened, position moving at 1.3 s | opened, moving at 1.0 s | 206 |
+| `fIeKy8mD-1k` | opened, moving at 1.5 s | opened, moving at 0.8 s | 206 |
+
+A warmed link is as good as a fresh one - so the warming stays, and what was failing was what the app did next.
+
+- The `Error` branch waits now, for exactly the media the retry exists for: the listener wants it playing, it has
+  never handed out time, and its same-link tries are unspent. The trace says so - "waiting for the same-link try
+  instead of spending a re-resolution on it" - and the allowance stays whole until the cheap try has failed.
+- `AP13`-`AP13c`: a media that handed out time above zero is exempt for good; a `Playing` tick at position 0 does
+  **not** retire the verdict, and the media that falls from it to `Ended` is handed the same link rather than
+  re-resolved; media the player calls `Playing` is never handed back, however long it has sat at that position.
+- `AP17`/`AP17b`: an `Error` from media that never handed out time spends no allowance and fetches nothing; the same
+  `Error` from a stream that had been carrying the listener reloads it, as it always did. `AP18` pins the question
+  to one place.
+
+### The fetch time, measured (the same day)
+
+**The speed question, answered by measuring the ask instead of guessing at it.** `tmp/scratch_speed_probe.py` ran one
+ask per arm, two rows, and reports what each answer was and what the app's own preflight says about the link:
+
+| arm | `0-p5EbAsxUM` | `fIeKy8mD-1k` | the answer |
+| --- | --- | --- | --- |
+| the ask as it ships (`web_embedded`, `-J`) | 5.9 s | 6.3 s | itag 301 / 96, m3u8, preflight 206 |
+| `player_skip=webpage` | 6.5 s | 5.7 s | the same answer, no sooner |
+| `player_skip=webpage,js_configs` | 6.8 s | 6.6 s | the same answer, no sooner |
+| `-J` traded for `--get-url` | 7.1 s | 6.4 s | the URL alone, no sooner, and no headers or length with it |
+| **the same ask with `-4`** | **5.0 s** | **5.3 s** | the same answer, ~1 s sooner on both rows |
+| `android_vr` | 3.1 s | 2.6 s | itag 18, progressive https - and its link was **refused (403)** on one of the two |
+
+The wait is YouTube's player API, not yt-dlp reading its own bookkeeping: nothing that makes yt-dlp do less work made
+the ask shorter. `-4` is the one flag that did, and it is `STREAM_CLI_PREFER_IPV4`, written down with the machine it
+was measured on and the one machine it would break. `android_vr` answers in half the time and is the only client left
+that still answers with a progressive mp4 - which is what "it used to be quick" remembers - and its link being refused
+on one row of two is why it stays second in the ladder rather than first: an ask that has to be asked twice is not
+quick.
+
+**The way to make a first click quick is not a quicker ask.** It is what the listener's own observation already said:
+a track whose URL is resolved ahead of the click starts in the time libVLC takes to open it. So the read-ahead moved
+in front of the click.
+
+- `_warm_search_streams(res)` runs as a search lands (`_on_search_results`, `reset_view` only): the first
+  `PREFETCH_WARM_ROWS` rows are resolved on threads before anybody has chosen one. It goes through the new
+  `_start_stream_warm`, which is the busy-guard-and-worker the between-tracks read-ahead already used, now shared -
+  so the same track cannot be resolved twice at once by either of them.
+- `_await_prefetched_stream(vid_id, PREFETCH_JOIN_WAIT)`: a click on a row whose ask is still running waits for that
+  ask instead of starting a second one, and gives up at once if nothing is resolving it or if a newer pick has taken
+  the player. It can only take time off a click, never add to it.
+- `bg_fetch` now asks the cache, then the ask in flight, and only then yt-dlp - and says in the trace which of the
+  three the URL came from, and how old it was.
+
+**The gate's half.** `M13`-`M14b`: a search that lands starts resolving its first rows, a redraw of the list already
+on screen asks for nothing, and the limit is the limit. `AP13`-`AP16`: media reported carrying something - at position
+0 included - is outside the never-opened verdict for good, and one `Playing` tick at position 0 is what says so; a
+second hand-back waits a whole moment for the first; a reload's queued pause is never landed on a track the app is
+being asked to play, while one the listener left stopped still lands stopped; fresh media clears both clocks and the
+exemption together. `AQ1`-`AQ7`: the ask is over IPv4 and is otherwise unchanged, for every client in the ladder; the
+two new clocks are pinned; warming takes its limit of rows, reuses a resolve already running, ignores a row with no
+id and never touches the player; and the join takes the answer that arrives, gives up when nothing is running, and
+stops when a newer pick arrives.
+
+Nothing here draws. The check is the desktop app: run a search and click the top row inside a second or two - it
+should start almost at once, because the ask went off when the results landed. Click a row further down and it should
+still start no later than it did before. Play a track, let it run, and the self-healing must not interrupt it: if a
+first open is refused there is a 1.5 s gap and `--trace` says the retry, but a track that is already playing must keep
+playing through the whole recovery. Pause a track, let it sit past the URL's life, press Play - it should still land
+where it was, stopped.
+
+
+## Three verdicts, one fault: who is allowed to spend a re-resolution (11 Dec 2026, last)
+
+`probe_playback.py` went 662 to **703** and the gate is now **1728 checks** - 703 + 257 + 70 + 379 + 91 + 70 + 45 + 16
++ 22 + 14 + 61 - and `run_suite.py`'s expected counts moved with them. `J11` and `Z38`, which read the player timer
+and the ending branch through a fixed run of characters, went onto the method and onto real end-anchors instead, so
+the next comment written inside either of them is not a gate failure.
+
+The report survived two rounds of fixing and came back sharper for it: **the search's own prefetch starts instantly,
+but a track started by hand goes into `Re-fetching`, stops, and leaves the listener pressing Play.** Same machine, same
+rows, same links - and `tmp/scratch_warm_age_probe.py` settled the first suspicion by showing that a warmed URL and a
+freshly minted one both open. The difference was never the URL. It was that three separate verdicts in
+`_watch_stream_liveness` can each look at one refused link and spend the track's allowance of re-resolutions on it.
+
+**The loop, tick by tick.** A refused link is handed over, sits `Playing` at position 0 for the moment and a half any
+open takes, and falls to `Ended 0/225`. `update_player_ui`'s `Ended` branch is the first to see it, and
+`_stream_ended_short(225000, 0)` is honestly `True` - an ending at the very top of a track is a stream that gave up - so
+`_recover_stream_if_possible()` re-resolved on the tick that reported it, roughly two seconds ahead of the 1.5 s the
+free same-link try waits. That mints a link with the same problem, which is refused the same way, and
+`_mark_stream_dead` counts it. Or the media stays `Playing` at position 0, the stall clock - armed by the first
+`Playing` tick, at position 0 or not - convicts it eight seconds later, marks it dead and says *"Play will reload it"*,
+and `is_playing` plus `_stream_dead` make his next Play press a `_renew_loaded_stream(force=True)`: `Re-fetching
+stream: ...`, a fresh URL, refused again. Three tries, three refused opens, one stopped track - and none of it ever
+pointed the player at the link it already had, which is the one thing measured to work.
+
+**The rule.** `_stream_refusal_is_pending()` answers the question all three verdicts were answering badly: *is this
+media one the listener wants playing, that has never handed out a millisecond of time, with a try at the same link
+still unspent, inside the timeout that ends the waiting?* While that is `True`, `_recover_stream_if_possible()` refuses
+- whichever tick noticed the failure - and the never-opened verdict owns the fault. `_watch_stream_liveness`'s `Error`
+branch asks the same question instead of keeping its own hand-written copy of it, so there is one answer. Past
+`STREAM_OPEN_TIMEOUT`, or past `STREAM_OPEN_RETRIES`, the answer flips and every one of those verdicts is itself again,
+which is what keeps this from being where a stream goes to be quietly never fixed.
+
+- **A position that never left zero is not a position that stopped moving.** The stall rule reads the same two numbers
+  as every other rule and cannot tell them apart, so it convicted media that had never moved at all. It asks
+  `_stream_has_handed_out_time()` first now: media that has never carried time is not the stall's to judge, is not
+  marked dead, and is not announced as needing the play button. `AR1`/`AR2` are the pair - eight seconds of a still
+  zero on never-heard media buys nothing, and the same eight seconds on a media that did carry the listener is still
+  the stall it always was, said in the same words.
+- **`Playing` at position 0 is a state the retry may act from.** It was excluded, which meant the media that sits at
+  the top of a track making no sound - the report behind *"it says it is playing but nothing happens"* - was never
+  handed back at all. `_watch_the_media_that_never_opened` takes the position now, and hands back from `Playing` only
+  while the position it reports is zero. The same holds at the timeout: a silent `Playing` is convicted like any other
+  media that never opened (`AP7`), because the exemption is a position the media handed out and nothing else - and a
+  media that has carried time is left to the stall rules however the player reports it (`AP7b`, `AP13c`).
+- **An ending at the top of a track holds; it does not advance.** `update_player_ui`'s `Ended` branch asked
+  `_recover_stream_if_possible()` and, on a `False`, fell through to the rules that decide the track finished - so a
+  refusal the reload now turns down became a `play_next()`: the listener's own track skipped by its own failure. The
+  branch asks who owns the fault first and holds the ending - the same two flags a reload holds - for the try that is
+  about to hand the same link back.
+- **A track that never handed out time has not finished.** `_player_media_is_finished()` is the verdict that turns a
+  Play press into *"this track all over again"*, and it asked only whether the media had ended near its own length - so
+  a refused open that reports no length at all was read as a track that finished, and the one press the listener had
+  left answered it by throwing away the link on the player and minting another. It asks whether the media ever carried
+  time as well now: nothing that never ran out can be out. A track carried to its own length is still a replay.
+- **Carried is not the same as reported, and the difference cost five seconds.** The line between "the player refused
+  this link" and "the listener was hearing this stream" was any position above zero, and the listener's next report
+  found the gap: **it plays, but it starts, doesn't play, and then refetches to play properly - about a second in.**
+  A refused open can hand out a few hundred milliseconds before it gives up, which reads to every rule in the block as
+  a stream that had been carried, so the fault went to `_stream_ended_short` and a re-resolution - a fresh ask, 5.0 s
+  to 6.3 s measured, for a fault the free second try answers. `STREAM_CARRIED_MS = 2000` and
+  `_stream_has_been_carried()` say what has actually been heard: under it a media is still a refusal, gets the
+  same-link try, and keeps its allowance whole; over it the listener had music and the allowance is exactly what it is
+  for. `_stream_carried_ms` is the largest position the player has ever reported for this media, reset by a hand-off,
+  and it is never taken back by a position that falls - `AP5`, `AP13` and `AP18` moved onto it, and `AR10`-`AR13c`
+  are the floor and both sides of it. The stall rule deliberately still asks the old question, so a stream that froze
+  after carrying the listener is convicted as fast as it always was.
+- **The fast end of the wait.** Two same-link tries at 1.5 s and 3.0 s used to be followed by silence until the 25 s
+  backstop before a media that had already reported `Ended` twice was called dead. A media that has fallen over after
+  every free try is convicted a moment after the last one - about **4.5 s** after the hand-off - because it has already
+  said it gave up; the 25 s backstop stays exactly where it was for the case it is for, a media that sits in `Opening`
+  and says nothing at all. `AR14` and `AR14b` are the two halves of that distinction.
+- **Position is half of it; the player's own word is the other half.** The floor went too far the same evening it
+  landed: **sometimes it will START PLAYING and still refetch - half a second of music, a pause, then the track starting
+  over again.** Half a second of music is under the line, so that media was treated as a refused open and handed the
+  same link back over the top of itself - which stops a stream that had begun, and a stop and restart is exactly the
+  pause being complained of. `_stream_ever_played` is the player saying `Playing` **with** time under it: had audio
+  been coming out of it, that media is carried at once, however little of the track it had reached, and the allowance
+  owns it as it always did. A position handed out while the player never said `Playing` - the shape a refused link
+  makes on its way to `Ended` - is still not carried, and still gets the free try. `AR15`, `AR15b`, `AR16`, `AR16b`.
+- **Whose player is it: a track the listener has replaced drops its ask.** "The previously playing song now overrides
+  manually started tracks on start - if the user manually started a track, that previously playing track needs to drop
+  its fetch." A manual pick writes the new id into `_pending_fetch_id` at once; the media on the player is not
+  replaced until that fetch lands, so for the second or so in between `_loaded_stream` is still the track he replaced -
+  and every automatic recovery reads `_loaded_stream`. `_renew_loaded_stream()` writes its **own** track's id into
+  `_pending_fetch_id` as it starts, so the recovery that spoke last owned the player, and the old track was speaking
+  at a predictable moment now that the fast backstop exists; `_hand_the_stream_over_again()` reaches `set_media` and
+  `play` without asking anybody. `_player_belongs_to_another_pick()` is the question both now ask, and it is folded
+  into `_stream_is_switching()` so the whole watchdog stands down while a pick the listener made owns the player.
+  `AS1`-`AS5d`: the ordinary case is unchanged, both routes drop the ask instead of starting it, and a reload of the
+  track that really does own the player still runs. And a claim dies with the ask that made it — `_release_stream_pick()`
+  clears `_pending_fetch_id` at every point where `_on_stream_fetch_failed()` gives up, because a claim left naming a
+  track that is never coming would stand the watchdog down against the media actually on the player for the rest of the
+  session (`AS5`-`AS5d`).
+- **A reload takes the URL the search already resolved.** `bg_renew` walks the same three doors `bg_fetch` does - the
+  cache, the ask already running, and only then yt-dlp - so the reload a Play press starts is no slower, and no more
+  likely to be refused, than the click that already works. The URL already on the player is turned down even when the
+  cache is holding it, because that one is the URL being replaced. `AQ7b` pins the order, `AQ8`-`AQ8c` the behaviour.
+
+**The gate's half.** `AR1`-`AR16b`: the stall stands down on never-heard media and not on heard media; an ending at the
+top of a track is still read as a stream that gave up, still buys no re-resolution while a same-link try is unspent,
+and buys one the moment they are spent; the same ending never moves the playlist on, held in one case and reloaded in
+the other; a stream that never handed out time is not a finished track, and one carried to its own length still is; a
+refused open that handed out four hundred milliseconds is handed the same link rather than re-fetched, while one the
+player reported Playing with half a second under it is re-fetched rather than restarted on top of itself; a `Playing`
+tick with a little position under it is not stopped and restarted; the floor is pinned to the measurement and belongs
+to the media, not the track; and a link that has failed every free try is called dead at once, while one still
+`Opening` is left until the backstop. `AS1`-`AS4b` are the ownership of the player. Both fault-ownership questions are
+pinned to exactly one place each. `AP5`, `AP7`, `AP7b`, `AP13`, `AP13b`, `AP13c`, `AP13d` and `AP18` are the shape the
+position and carrying rules settled on, and every call into the never-opened verdict passes the position now - a rule
+that reads a position cannot be tested without one.
+
+Nothing here draws. The check is the desktop app, and it is the listener's own path: run a search, wait, and press
+**Play** rather than clicking a row - it should start, and there should be no `Re-fetching stream` line at all for a
+track that has never made a sound. When a first open is refused, `--trace` should say `handing the same link to the
+player again (try 1 of 2)` inside about two seconds, with no re-resolution before it, and if both tries fail the
+re-resolution should arrive about four seconds and a half after the hand-off rather than at twenty-five. **A track that
+has audibly started must never be stopped and restarted**: if half a second of music is followed by a pause and the
+track coming in again, that is the fault this round was for and it is not fixed. Then play a track to a real position
+and leave it past the URL's life: the reload must still happen for *that* - a stream that carried the listener is the
+only kind the allowance of them is for. Finally, **start a track while another one is still sorting itself out** - let
+one go while it is silent or recovering and pick a different row: the track just picked must be the one that plays, and
+`--trace` should say `stream reload of <old id> dropped: <new id> owns the player now` if the old one tried to speak.
+
+
+
+
 
 

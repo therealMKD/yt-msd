@@ -453,11 +453,13 @@ check("A4 the stop-after states are off/once/always", (mod.STOP_AFTER_OFF, mod.S
 check("A5 every state has a stylesheet name", sorted(mod.STOP_AFTER_STATE_NAMES.values()) == ["always", "off", "once"])
 check("A6 every state has a label", all(m in mod.STOP_AFTER_LABELS for m in (0, 1, 2)))
 check("A7 every state has a tooltip", all(m in mod.STOP_AFTER_TOOLTIPS for m in (0, 1, 2)))
+import yt_msd.ytdlp.runner as _runner
 _args = mod.stream_cli_args()
 check("A8 stream resolution asks yt-dlp for JSON", "-J" in _args)
 check("A9 stream resolution never drags in a playlist", "--no-playlist" in _args)
-check("A10 the prefetch uses the same client the player always used",
-      "youtube:player_client=android" in " ".join(_args))
+check("A10 the prefetch asks the client the player is always asked as, and never its own",
+      "youtube:player_client=%s" % _runner.STREAM_PLAYER_CLIENTS[0] in " ".join(_args)
+      and mod.stream_cli_args() == mod.stream_cli_args(_runner.STREAM_PLAYER_CLIENTS[0]))
 
 
 def fake_ytdlp_direct(args, timeout=None):
@@ -849,6 +851,23 @@ def _read_sources():
 
 
 _source = _read_sources()
+
+
+def _method_source(anchor):
+    """The text of one function: from the `def` the anchor names to the next `def` indented no
+    deeper than that one is.
+
+    A fixed run of characters after an anchor is the wrong window the moment anyone adds a comment
+    inside the function, which is how AH12 and AH14 came to be reading the wrong code. The same
+    lesson Z41 records about the stream-liveness block. It lives up here, beside `_source` itself,
+    because the watchdog checks (Y23, Y26, Y37) read it too and they run a long way before AH.
+    """
+    _at = _source.index(anchor)
+    _pad = _at - (_source.rfind("\n", 0, _at) + 1)
+    _next = re.search(r"(?m)^ {0,%d}def " % _pad, _source[_at + len(anchor):])
+    return _source[_at:] if _next is None else _source[_at:_at + len(anchor) + _next.start()]
+
+
 check("J1 the player bar gained a Stop After Current button", 'setObjectName("stopAfterBtn")' in _source)
 check("J2 the button sits with the other play controls",
       _source.index("c.addWidget(self.shuffle_btn)") < _source.index("c.addWidget(self.stop_after_btn)")
@@ -876,7 +895,7 @@ check("J13 the stop-after button names the icon font that owns its caption",
       _source[_rule_at:_rule_at + 300])
 
 check("J11 the prefetch is triggered by the player timer",
-      "_maybe_prefetch_next_track()" in _source[_source.index("def update_player_ui"):][:6000])
+      "_maybe_prefetch_next_track()" in _method_source("def update_player_ui"))
 check("J12a play_result prefers the stream resolved ahead of time",
       "prefetched = self._take_prefetched_stream(vid_id)" in _source)
 check("J13a play_result still resolves normally when nothing was prefetched",
@@ -1074,6 +1093,8 @@ class ReadingHarness:
     _stream_track_in_progress = mod.MainApp._stream_track_in_progress
     _thumbnail_cache_lock = mod.MainApp._thumbnail_cache_lock
     _drop_thumbnail_cache = mod.MainApp._drop_thumbnail_cache
+    _warm_search_streams = mod.MainApp._warm_search_streams
+    _start_stream_warm = mod.MainApp._start_stream_warm
     set_stop_after_current = mod.MainApp.set_stop_after_current
     _update_stop_after_ui = mod.MainApp._update_stop_after_ui
 
@@ -1124,6 +1145,21 @@ r._is_loading_stream = False
 r._pending_fetch_id = None
 r.vlc_player = None
 r.stop_after_btn = mod.QPushButton()
+# A search that lands starts resolving its first rows on threads, exactly as the read-ahead between
+# tracks does. The harness stands in for the resolving and records the rows it was asked for, so the
+# landing can be checked for what it starts without a yt-dlp process being run by a probe.
+r._warmed = []
+
+
+def _record_warm(vid_id):
+    r._warmed.append(vid_id)
+    with r._prefetch_lock:
+        r._prefetch_busy.discard(vid_id)
+
+
+r._prefetch_stream_worker = _record_warm
+
+
 def _pump():
     # The scroll range follows the layout, and the layout settles over a couple of event
     # rounds - which is exactly why the app re-checks the pane after lazy loading.
@@ -1185,6 +1221,29 @@ _pump()
 check("M12 a redraw of the same list arms nothing",
       r.stop_after_current == mod.STOP_AFTER_OFF and r._search_stop_after_track is None,
       (r.stop_after_current, r._search_stop_after_track))
+
+# M13-M14b: the same landing, doing the thing that makes the first click quick. The listener's own
+# observation, and the measurement beside it: a track whose URL had been resolved ahead of time starts
+# in the time libVLC takes to open it, while a first click out of a fresh search waits the whole yt-dlp
+# ask - 5.0 s to 6.3 s on 11 Dec 2026, and nothing tried on the command line got it below that (see
+# STREAM_CLI_PREFER_IPV4). So the ask is started as the results land, before anybody has decided which
+# row they are going to click.
+check("M13 a search that lands starts resolving its first rows before anybody has clicked one",
+      wait_for(lambda: len(r._warmed) >= 2)
+      and set(r._warmed[:2]) == {"vid0", "vid1"}, r._warmed)
+r._warmed.clear()
+r._prefetch_busy.clear()
+_warm_rows = [{"id": f"warm{i}", "title": f"Warm {i}"} for i in range(6)]
+r._on_search_results(_warm_rows, False, reset_view=False)
+check("M14 a redraw of the list already on screen asks for nothing",
+      not [w for w in r._warmed if w.startswith("warm")], r._warmed)
+r._on_search_results(_warm_rows, False)
+_warms_landed = wait_for(lambda: len([w for w in r._warmed if w.startswith("warm")])
+                         >= mod.PREFETCH_WARM_ROWS)
+_warmed_new = [w for w in r._warmed if w.startswith("warm")]
+check("M14b while a search that lands resolves the rows it warms, and no rows beyond the warming limit",
+      _warms_landed and len(_warmed_new) == mod.PREFETCH_WARM_ROWS
+      and set(_warmed_new) == {"warm%d" % i for i in range(mod.PREFETCH_WARM_ROWS)}, r._warmed)
 
 # ---------------------------------------------------------------------------
 # N. a new search lands while a stream is playing. Before this change the track
@@ -1825,13 +1884,13 @@ check("Y22 and the play button re-resolves that same track when it is asked for"
       (RESOLVE_CALLS, app.current_video_id, app.is_playing))
 
 check("Y23 the watchdog holds the clock while the listener has the track stopped",
-      "self._stream_resuming = True" in _source[_source.index("def _watch_stream_liveness"):][:3000])
+      "self._stream_resuming = True" in _method_source("def _watch_stream_liveness"))
 check("Y24 the play button holds it too, for a pause and a Play inside one timer tick",
       "self._stream_resuming = True" in _source[_source.index("def toggle_playback"):][:3200])
 check("Y25 every re-resolution a listener asks for is refused by the playing check first",
       "if self._stream_is_playing_now():" in _source[_source.index("def _stream_needs_renew"):][:3200])
 check("Y26 fresh media does not inherit a resumed track's grace",
-      "self._stream_resuming = False" in _source[_source.index("def _note_loaded_stream"):][:2600])
+      "self._stream_resuming = False" in _method_source("def _note_loaded_stream"))
 check("Y27 the grace is a constant, in the same commented block as the window it replaces",
       "STREAM_RESUME_GRACE = 20" in _source
       and "STREAM_RESUME_GRACE" in _source[:_source.index("STREAM_SEEK_RESTORE_TIMEOUT")])
@@ -1893,10 +1952,9 @@ check("Y36 the gate is the first question _recover_stream_if_possible asks",
       "if self._player_says_playing():"
       in _source[_source.index("def _recover_stream_if_possible"):][:3000])
 check("Y37 and the stall verdict is the one that marks the stream dead without asking to reload it",
-      "self._mark_stream_dead(auto=False)"
-      in _source[_source.index("def _watch_stream_liveness"):][:5200]
+      "self._mark_stream_dead(auto=False)" in _method_source("def _watch_stream_liveness")
       and "self._mark_stream_dead()\n            self._recover_stream_if_possible()"
-      in _source[_source.index("def _watch_stream_liveness"):][:5200])
+      in _method_source("def _watch_stream_liveness"))
 
 unpatch()
 
@@ -2125,7 +2183,8 @@ check("Z36 so does a Play press, and so does the Space key that reaches it",
       "_replay_finished_track()" in _source[_source.index("def toggle_playback"):][:900])
 check("Z37 a replay re-resolves the loaded stream rather than rewinding the media it finished on",
       "_renew_loaded_stream(force=True)" in _source[_source.index("def _replay_finished_track"):][:3000])
-_ended_branch = _source[_source.index("elif state == vlc.State.Ended"):][:2600]
+_ended_branch = _source[_source.index("elif state == vlc.State.Ended"):]
+_ended_branch = _ended_branch[:_ended_branch.index("if total_ms > 0:")]
 check("Z38 the hold is armed by the same pass that decides not to advance, and that decision uses the read-ahead's own look-ahead",
       "_hold_finished_track(" in _ended_branch
       and "self._next_playback_preview() is None" in _ended_branch)
@@ -3668,19 +3727,8 @@ check("AH11a and the listener is told it is that row which has no stream, in red
       app_ah5.status_messages)
 
 
-def _method_source(anchor):
-    """The text of one function: from the `def` the anchor names to the next `def` indented no
-    deeper than that one is.
-
-    A fixed run of characters after an anchor is the wrong window the moment anyone adds a comment
-    inside the function, which is how AH12 and AH14 came to be reading the wrong code. The same
-    lesson Z41 records about the stream-liveness block, applied to the stream-failure checks."""
-    _at = _source.index(anchor)
-    _pad = _at - (_source.rfind("\n", 0, _at) + 1)
-    _next = re.search(r"(?m)^ {0,%d}def " % _pad, _source[_at + len(anchor):])
-    return _source[_at:] if _next is None else _source[_at:_at + len(anchor) + _next.start()]
-
-
+# `_method_source` lives beside `_source` at the top of the file, where the watchdog checks can
+# reach it too; `_ah_fetch` and `_ah_handler` are the two functions AH reads through it.
 _ah_fetch = _method_source("def bg_fetch")
 _ah_handler = _method_source("def _on_stream_fetch_failed")
 check("AH12 bg_fetch reports a failed resolution to that handler, saying whether the player made the pick",
@@ -4652,9 +4700,16 @@ check("AN6 every ask after the first is given a shorter patience, so a dead conn
 # answer behind most of the "it failed, I clicked it again and it played" reports. So one track is
 # asked about more than once, and the ask that gets played is the one that came back with something
 # the player is allowed to fetch.
+#
+# `No video formats found!` is in this list because leaving it out was the second half of the bug:
+# it is what yt-dlp 2026.12.06 prints when the client asked has nothing to give, and the marker the
+# list carried instead - "no formats found" - does not appear in it. An ask that answered that way
+# was read as YouTube's verdict about the track, the ladder stopped with it, and the row was reported
+# unplayable without the client that answers ever being asked.
 _AN_ASK_ANSWERS = [_AN_TRACK[0],
                    "ERROR: [youtube] anVid: The page needs to be reloaded.",
-                   "ERROR: [youtube] anVid: no formats found"]
+                   "ERROR: [youtube] anVid: no formats found",
+                   "ERROR: [youtube] anVid: No video formats found!"]
 _an_client = _an_resolve([RuntimeError(_AN_TRACK[0]), _AN_STREAM])
 check("AN7 a stream the first ask had nothing to offer is asked for again, and the second answer is the one played",
       len(_an_client[0].args) == 2
@@ -4671,18 +4726,22 @@ check("AN8 an answer that indicts the ask is read as the ask's, and an answer th
       and not any(_AN_runner.stream_failure_wants_another_ask(_m) for _m in _AN_WIRE),
       ([_m for _m in _AN_ASK_ANSWERS if not _AN_runner.stream_failure_wants_another_ask(_m)],
        [_m for _m in _AN_TRACK[1:] + _AN_WIRE if _AN_runner.stream_failure_wants_another_ask(_m)]))
-check("AN9 the ladder is a constant of clients measured to play, opening with the fast one and closing on the one that does not miss",
+check("AN9 the ladder is a constant of clients measured to play, opening on the one that answers and closing on the only other one that answered at all",
       "STREAM_PLAYER_CLIENTS = (" in _source
-      and set(_AN_runner.STREAM_PLAYER_CLIENTS) <= {"android", "web_embedded"}
-      and _AN_runner.STREAM_PLAYER_CLIENTS[0] == "android"
-      and _AN_runner.STREAM_PLAYER_CLIENTS[-1] == "web_embedded"
-      and _AN_runner.STREAM_PLAYER_CLIENTS.count("android") >= 2
+      and set(_AN_runner.STREAM_PLAYER_CLIENTS) <= {"web_embedded", "android_vr"}
+      and _AN_runner.STREAM_PLAYER_CLIENTS[0] == "web_embedded"
+      and _AN_runner.STREAM_PLAYER_CLIENTS.count("web_embedded") >= 2
+      and _AN_runner.STREAM_PLAYER_CLIENTS[-1] == "android_vr"
       and len(_AN_runner.STREAM_PLAYER_CLIENTS) <= 4
       and all("youtube:player_client=%s" % _c in " ".join(_AN_runner.stream_cli_args(_c))
               for _c in set(_AN_runner.STREAM_PLAYER_CLIENTS))
       and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENTS[0]
           in " ".join(_AN_runner.stream_cli_args()),
       (" ".join(_AN_runner.stream_cli_args()), _AN_runner.STREAM_PLAYER_CLIENTS))
+check("AN9c every client that answered nothing in that measurement is out of the ladder",
+      not {"android", "mweb", "tv", "tv_embedded", "web_safari", "ios", "default"}
+      & set(_AN_runner.STREAM_PLAYER_CLIENTS),
+      (_AN_runner.STREAM_PLAYER_CLIENTS,))
 check("AN9b an answer with nothing to give is re-asked sooner than a failure of the wire, because only the wire needs the wait",
       "STREAM_REASK_SECONDS = " in _source
       and 0 < _AN_runner.STREAM_REASK_SECONDS < _AN_runner.STREAM_RETRY_SECONDS
@@ -4874,6 +4933,685 @@ check("AO6b the allowance is only ever handed back where a position was heard mo
       and "self._stream_renew_probe_ms = -1" in _source,
       (_source.count("self._note_stream_renewed_ok(ms)"),
        _source.count("self._stream_refetch_attempts += 1")))
+
+# ---------------------------------------------------------------------------
+# AP. media the player could not open is handed back, and only then called dead
+#
+#     AN asked what a stream resolution is allowed to do; AO what a reload is worth. Both are built
+#     on there being something to watch - a position, an answer, a try spent. This is the case none of
+#     them can see because it never produces anything: a link that answers the preflight and is then
+#     refused by the player, which reports no position ever and sits in Ended or Opening while the
+#     listener hears nothing. Measured on 11 Dec 2026 on this machine - six freshly resolved links
+#     handed to libVLC through the app's own hand-off, muted - the first attempt opened nothing on
+#     four of the six, each ending inside a second without ever leaving NothingSpecial, while the same
+#     link handed over again 1.5 s later opened all six. Fetching the playlist first changed nothing
+#     (0 of 3), and so did naming the demuxer: the link is fine, and the moment is what it wants.
+# ---------------------------------------------------------------------------
+print("=" * 72)
+print("AP. media the player could not open is handed back, and only then called dead")
+patch_resolve()
+RESOLVE_CALLS.clear()
+
+
+def never_opened_app(state=None, handoff=2.0, tries=0, seen=0, moved=None, carried=None,
+                     played=False, url="https://example.test/minted"):
+    """Media handed to the player `handoff` seconds ago that has never reported a position.
+
+    `seen` is the largest position this media has ever reported. `moved` is whether it ever handed
+    out a position above zero, and `carried` is how far into it the player ever took the listener -
+    the two are asked separately because the honest answer in the program is computed rather than
+    handed in: measured on 11 Dec 2026, libVLC holds a stream at position 0 - reporting Playing, with
+    its length known - for one and a half to nearly three seconds, whether it is about to carry the
+    music or about to fall over to Ended, and a link it refuses can hand out a few hundred milliseconds
+    before it gives up. So a position above zero settles nothing on its own and `carried` is what
+    settles it: in the program `_watch_stream_liveness` keeps the largest position heard, and
+    STREAM_CARRIED_MS is the line. `carried` defaults to `seen`, which is the honest default - the
+    largest position reported is as far as the listener was carried - and is only given its own value by
+    the checks that need the two to disagree. `_has_played_current` is left False the way a freshly
+    picked track leaves it, so the ended handling in update_player_ui stays out of these checks exactly
+    as it stays out of the real one.
+    """
+    app = stream_app(state=state or mod.vlc.State.Ended, ms=0, url=url)
+    app._stream_seen_ms = seen
+    app._stream_ever_moved = (seen > 0) if moved is None else bool(moved)
+    app._stream_carried_ms = seen if carried is None else carried
+    # `played` is the player's own word that music was coming out - a tick that reported Playing with
+    # time under it - which is a different thing from a position having been reported at all, and the
+    # one that decides whether a short-lived media is a stream that started or a link that was refused.
+    app._stream_ever_played = bool(played)
+    app._stream_handoff_at = time.monotonic() - handoff
+    app._stream_open_tries = tries
+    app._stream_open_retried_at = None
+    app._has_played_current = False
+    return app
+
+
+_ended = mod.vlc.State.Ended
+app = never_opened_app()
+check("AP1 a stream the player refused is handed back to it - the same link, the same header, no new resolution",
+      app._watch_the_media_that_never_opened(_ended, 0) is True
+      and app.vlc_player.played == 1 and len(app.vlc_instance.medias) == 1
+      and app.vlc_instance.medias[0].url == "https://example.test/minted"
+      and app.vlc_instance.medias[0].options == [":http-user-agent=probe-agent"]
+      and app._stream_open_tries == 1 and RESOLVE_CALLS == [],
+      (app.vlc_player.played, app.vlc_instance.medias, RESOLVE_CALLS))
+app = never_opened_app(handoff=0.2)
+check("AP2 and it waits for the moment the measurement says the link needs, so a stream that is merely slow to open is not touched",
+      app._watch_the_media_that_never_opened(_ended, 0) is False
+      and app.vlc_player.played == 0 and app._stream_open_tries == 0,
+      (app.vlc_player.played, app._stream_open_tries))
+app = never_opened_app(state=mod.vlc.State.Opening)
+check("AP3 media still Opening is not a failure: Opening is the state this watchdog exists to leave alone",
+      app._watch_the_media_that_never_opened(mod.vlc.State.Opening, 0) is False
+      and app.vlc_player.played == 0, app.vlc_player.played)
+app = never_opened_app(tries=mod.STREAM_OPEN_RETRIES)
+check("AP4 the same link goes back a fixed number of times and no further, so a link that is no good is not asked again forever",
+      app._watch_the_media_that_never_opened(_ended, 0) is False
+      and app.vlc_player.played == 0 and app._stream_dead is False and RESOLVE_CALLS == [],
+      (app.vlc_player.played, app._stream_dead, RESOLVE_CALLS))
+app = never_opened_app(tries=1, handoff=2.0)
+_second_early = app._watch_the_media_that_never_opened(_ended, 0)
+app2 = never_opened_app(tries=1, handoff=4.0)
+_second_late = app2._watch_the_media_that_never_opened(_ended, 0)
+check("AP4b and the second go is held to twice the moment, so the two retries are not two attempts in one instant",
+      _second_early is False and _second_late is True
+      and app.vlc_player.played == 0 and app2.vlc_player.played == 1,
+      (_second_early, _second_late, app.vlc_player.played, app2.vlc_player.played))
+app = never_opened_app(handoff=120.0, seen=12345)
+check("AP5 one carried position is the whole of what tells a slow opening apart from a dead one - a resumed track is never handed back",
+      app._watch_the_media_that_never_opened(_ended, 0) is False and app.vlc_player.played == 0
+      and app._stream_dead is False, (app.vlc_player.played, app._stream_dead))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=mod.STREAM_OPEN_TIMEOUT + 5)
+app._watch_the_media_that_never_opened(_ended, 0)
+# The flag is not what is read here: the re-resolution the verdict asked for lands its fresh media on
+# the player, and _note_loaded_stream clears the flag for media that has not had a chance to fail yet.
+# What is being asked is that the verdict spoke and that a re-resolution followed it.
+check("AP6 and once it has had every chance and reported nothing at all it is called dead, and re-resolved like any other dead stream",
+      wait_for(lambda: RESOLVE_CALLS == ["vid0"])
+      and any("stopped responding" in text and "reloading it" in text
+              for text, _p, _c in app.status_messages),
+      (RESOLVE_CALLS, app.status_messages))
+app = never_opened_app(state=mod.vlc.State.Playing, handoff=mod.STREAM_OPEN_TIMEOUT + 5)
+RESOLVE_CALLS.clear()
+app._watch_the_media_that_never_opened(mod.vlc.State.Playing, 0)
+check("AP7 a media the player calls Playing at the very top of the track is convicted at the timeout like any other that never opened - a silent Playing is not an escape from this verdict",
+      wait_for(lambda: RESOLVE_CALLS == ["vid0"]), (RESOLVE_CALLS,))
+RESOLVE_CALLS.clear()
+app = never_opened_app(state=mod.vlc.State.Playing, handoff=mod.STREAM_OPEN_TIMEOUT + 5, seen=40000)
+check("AP7b media that has carried time is not convicted however the player reports it - a stream is left to the stall rules, which is where a frozen one belongs",
+      app._watch_the_media_that_never_opened(mod.vlc.State.Playing, 40000) is False
+      and app._stream_dead is False and app.vlc_player.played == 0 and RESOLVE_CALLS == [],
+      (app._stream_dead, app.vlc_player.played, RESOLVE_CALLS))
+RESOLVE_CALLS.clear()
+app = never_opened_app()
+app.update_player_ui()
+check("AP8 the tick that used to sit on a stream that never opened - the report behind a track that plays nothing until it is picked again - now hands it back instead",
+      app.vlc_player.played == 1 and app.advances == [] and app._stream_dead is False
+      and RESOLVE_CALLS == [], (app.vlc_player.played, app.advances, RESOLVE_CALLS))
+app = never_opened_app(tries=mod.STREAM_OPEN_RETRIES, handoff=999.0)
+app._note_loaded_stream("vid9", "https://example.test/fresh", "probe-agent")
+check("AP9 fresh media starts the retry count and its clock over, because both belong to a media and not to a track",
+      app._stream_open_tries == 0 and (time.monotonic() - app._stream_handoff_at) < 1.0,
+      (app._stream_open_tries, time.monotonic() - app._stream_handoff_at))
+check("AP10 every hand-off of a stream to the player takes its options from one place, and nothing builds that header by hand any more",
+      _source.count("add_option(f':http-user-agent") == 0
+      and _source.count("for option in stream_media_options(user_agent):") == 3
+      and mod.stream_media_options("probe-agent") == [":http-user-agent=probe-agent"],
+      (_source.count("for option in stream_media_options(user_agent):"),
+       mod.stream_media_options("probe-agent")))
+check("AP11 the retry, the moment it waits for, and the point where waiting stops are the measured numbers, written down with the other stream rules",
+      (mod.STREAM_OPEN_RETRY_AFTER, mod.STREAM_OPEN_RETRIES, mod.STREAM_OPEN_TIMEOUT) == (1.5, 2, 25)
+      and "STREAM_OPEN_RETRY_AFTER = 1.5" in _source
+      and "STREAM_OPEN_RETRIES = 2" in _source and "STREAM_OPEN_TIMEOUT = 25" in _source,
+      (mod.STREAM_OPEN_RETRY_AFTER, mod.STREAM_OPEN_RETRIES, mod.STREAM_OPEN_TIMEOUT))
+_wsl = _source[_source.index("def _watch_stream_liveness"):]
+_wsl = _wsl[:_wsl.index("\n    def ")]
+check("AP12 the verdict is asked on every tick before any of the position rules, which is the only order that can catch a media that never reports one",
+      "if self._watch_the_media_that_never_opened(state, ms):" in _wsl
+      and _wsl.index("if self._watch_the_media_that_never_opened(state, ms):")
+      < _wsl.index("if state == vlc.State.Error:")
+      < _wsl.index("if state != vlc.State.Playing:"),
+      (_wsl.index("if self._watch_the_media_that_never_opened(state, ms):"),
+       _wsl.index("if state != vlc.State.Playing:")))
+# AP13-AP15b are the two regressions this watchdog made in a single day, both measured rather than
+# guessed. Recording libVLC's state every 16 ms across a first open and the retry of the same link
+# showed a stream it has opened sitting at position 0, reporting Playing, for one and a half to nearly
+# three seconds; and it showed that a hand-back is itself a hand-off whose first reported state is the
+# NothingSpecial this verdict reads as a refusal, so spacing hand-backs off the hand-off alone had the
+# second going ahead on top of the open the first had just started. Reacting to the first of those by
+# exempting any Playing tick then took the retry away from the refused link it exists for: the media
+# that reports Playing at 0 and falls to Ended went straight to a re-resolution, the track's allowance
+# went with it, and the listener was left stopped at the top of the track with music that would start
+# the moment they pressed Play. AP13 to AP13c are the shape the rule settled on, written to be awkward
+# to swing back the other way.
+app = never_opened_app(handoff=mod.STREAM_OPEN_TIMEOUT + 5, seen=12345)
+check("AP13 a media that has been carried is outside this verdict for good - a resumed track, whose hand-off is an hour old, included",
+      app._watch_the_media_that_never_opened(_ended, 0) is False
+      and app.vlc_player.played == 0 and app._stream_dead is False,
+      (app.vlc_player.played, app._stream_dead))
+RESOLVE_CALLS.clear()
+app = never_opened_app(state=mod.vlc.State.Playing)
+app.update_player_ui()
+check("AP13b a Playing tick at position 0 does NOT retire the verdict - a refused link reports exactly that - and the tick itself hands the same link back rather than re-resolving it",
+      app._stream_ever_moved is False and app.vlc_player.played == 1
+      and app._stream_open_tries == 1 and app._stream_refetch_attempts == 0 and RESOLVE_CALLS == [],
+      (app._stream_ever_moved, app.vlc_player.played, app._stream_open_tries, RESOLVE_CALLS))
+app = never_opened_app(state=mod.vlc.State.Playing, handoff=mod.STREAM_OPEN_TIMEOUT + 5, seen=40000)
+check("AP13c and media that has carried a position is never handed back, however the player reports it - that is the pause this verdict made once and must not make again",
+      app._watch_the_media_that_never_opened(mod.vlc.State.Playing, 40000) is False
+      and app.vlc_player.played == 0 and app._stream_dead is False,
+      (app.vlc_player.played, app._stream_dead))
+RESOLVE_CALLS.clear()
+app = never_opened_app(state=mod.vlc.State.Playing)
+check("AP13d media sat at Playing with nothing at the top of it is handed the same link back: that is the report behind 'it says it is playing but nothing happens', and the player will not ask twice on its own",
+      app._watch_the_media_that_never_opened(mod.vlc.State.Playing, 0) is True
+      and app.vlc_player.played == 1 and app._stream_open_tries == 1 and RESOLVE_CALLS == [],
+      (app.vlc_player.played, app._stream_open_tries, RESOLVE_CALLS))
+app = never_opened_app(tries=1, handoff=12.0)
+_first_back = app._watch_the_media_that_never_opened(_ended, 0)
+_second_back = app._watch_the_media_that_never_opened(_ended, 0)
+check("AP14 the second hand-back waits a whole moment for the first, because the open a hand-back starts reports the very NothingSpecial this verdict reads as a refusal - stopping and restarting a stream that had already begun playing",
+      _first_back is True and _second_back is False and app.vlc_player.played == 1
+      and app._stream_open_retried_at is not None,
+      (_first_back, _second_back, app.vlc_player.played, app._stream_open_retried_at is None))
+app = never_opened_app()
+app._pending_stream_pause = True
+app.is_playing = True
+app._apply_pending_stream_seek()
+check("AP15 a reload queues the pause the listener's play state implied, and asks that wish again the moment it lands: a track the app is being asked to play is never landed stopped",
+      app._pending_stream_pause is False and app.vlc_player.paused is not True,
+      (app._pending_stream_pause, app.vlc_player.paused))
+app = never_opened_app()
+app._pending_stream_pause = True
+app.is_playing = False
+app._apply_pending_stream_seek()
+check("AP15b and a track the listener really did leave stopped still lands stopped",
+      app._pending_stream_pause is False and app.vlc_player.paused is True,
+      (app._pending_stream_pause, app.vlc_player.paused))
+check("AP16 fresh media clears the never-started verdict's two clocks and its exemption together, because all three belong to a media and not to a track",
+      _source.count("self._stream_ever_moved = False") == 1
+      and _source.count("self._stream_open_retried_at = None") == 1
+      and _source.index("self._stream_open_tries = 0")
+      < _source.index("self._stream_ever_moved = False"),
+      (_source.count("self._stream_ever_moved = False"),
+       _source.count("self._stream_open_retried_at = None")))
+RESOLVE_CALLS.clear()
+app = never_opened_app(state=mod.vlc.State.Error, handoff=0.5)
+app.update_player_ui()
+time.sleep(0.3)
+check("AP17 media that reports Error before it has handed out any time is not re-resolved - it waits for the same link to be tried again, which is the thing measured to fix these links, and keeps its allowance",
+      app._stream_dead is False and RESOLVE_CALLS == [] and app._stream_refetch_attempts == 0
+      and app.vlc_player.played == 0,
+      (app._stream_dead, RESOLVE_CALLS, app._stream_refetch_attempts, app.vlc_player.played))
+app = never_opened_app(state=mod.vlc.State.Error, handoff=0.5, seen=40000)
+app.update_player_ui()
+check("AP17b and a stream that had been carrying the listener and then reports Error still gets the reload that failure means",
+      wait_for(lambda: app._stream_refetch_attempts == 1) and RESOLVE_CALLS == ["vid0"],
+      (app._stream_refetch_attempts, RESOLVE_CALLS))
+check("AP18 the questions these verdicts ask are each asked in one place - has this media carried time at all, and has it carried enough of it to count",
+      _source.count("def _stream_has_handed_out_time") == 1
+      and _source.count("self._stream_has_handed_out_time()") == 1
+      and _source.count("def _stream_has_been_carried") == 1
+      and _source.count("self._stream_has_been_carried()") == 3,
+      (_source.count("self._stream_has_handed_out_time()"),
+       _source.count("self._stream_has_been_carried()")))
+unpatch()
+
+# ---------------------------------------------------------------------------
+# AR. who owns a fault: the free try, or the expensive one
+#
+#     AP is the rule; this is the ordering the rule needs, and it is what the listener's own report was
+#     about - "it fetches, sits at 0:00 saying Playing, and immediately re-fetches", then stopped with the
+#     play button as the only way out. Three verdicts in this block can look at the same refused link, and
+#     whichever one speaks first spends the track's allowance of re-resolutions on it. Measured on 11 Dec
+#     2026, the stall clock armed by the first Playing tick convicted a media sitting at position 0 eight
+#     seconds after that tick and told the listener to press Play; the ending of a refused link reaches the
+#     auto-recovery on the first tick that reports it, long before the moment and a half the free try waits
+#     for; and either of them marked the media dead, which is the one thing that takes it out of the free
+#     try's hands for good. What the allowance was for - a stream that carried the listener and then gave
+#     out - never got spent, because the loop spent it all on media that had never handed out a
+#     millisecond and needed nothing but the link it already had pointed at it again.
+# ---------------------------------------------------------------------------
+print("=" * 72)
+print("AR. a fault that the free try owns is not spent on a re-resolution")
+patch_resolve()
+RESOLVE_CALLS.clear()
+
+app = never_opened_app(state=mod.vlc.State.Playing, handoff=0.2)
+app._stream_moved_at = time.monotonic() - (mod.STREAM_STALL_SECONDS + 3)
+app._stream_seen_ms = 0
+app._watch_stream_liveness(mod.vlc.State.Playing, 0)
+check("AR1 a position that never left zero is not a position that stopped moving: eight seconds of a still zero does not mark media dead, does not say Play will reload it, and does not fetch",
+      app._stream_dead is False and app.vlc_player.played == 0 and RESOLVE_CALLS == []
+      and not any("stopped responding" in text for text, _p, _c in app.status_messages),
+      (app._stream_dead, app.vlc_player.played, RESOLVE_CALLS, app.status_messages))
+app = never_opened_app(state=mod.vlc.State.Playing, handoff=0.2, moved=True)
+app._stream_moved_at = time.monotonic() - (mod.STREAM_STALL_SECONDS + 3)
+app._watch_stream_liveness(mod.vlc.State.Playing, 0)
+check("AR2 the same eight seconds on a media that has carried time is still the stall it always was - the exemption is about never having moved, not about how long it has sat",
+      app._stream_dead is True
+      and any("stopped responding" in text and "Play will reload it" in text
+              for text, _p, _c in app.status_messages),
+      (app._stream_dead, app.status_messages))
+
+app = never_opened_app(handoff=2.0)
+check("AR3 an ending at the very top of the track is still read as a stream that gave up, which is why it used to be re-fetched on the tick that reported it",
+      app._stream_ended_short(225000, 0) is True, app._stream_ended_short(225000, 0))
+check("AR4 and while a try at the same link is still unspent, that ending buys nothing: the re-resolution stands down and the allowance of them is left where it was",
+      app._recover_stream_if_possible() is False and RESOLVE_CALLS == []
+      and app._stream_refetch_attempts == 0 and app._stream_open_tries == 0,
+      (RESOLVE_CALLS, app._stream_refetch_attempts, app._stream_open_tries))
+app = never_opened_app(handoff=2.0, tries=mod.STREAM_OPEN_RETRIES)
+check("AR5 once the same link has been tried every time it gets, the very same ending is re-resolved like any other failure - the free try is asked first, never instead",
+      app._recover_stream_if_possible() is True
+      and wait_for(lambda: RESOLVE_CALLS == ["vid0"]) and app._stream_refetch_attempts == 1,
+      (RESOLVE_CALLS, app._stream_refetch_attempts))
+app = never_opened_app(handoff=mod.STREAM_OPEN_TIMEOUT + 5)
+check("AR6 past the point where waiting on the link stops, the same media is not held by the free try either, so the verdict that finally calls it dead can actually be heard",
+      app._stream_refusal_is_pending() is False
+      and app._recover_stream_if_possible() is True
+      and wait_for(lambda: RESOLVE_CALLS == ["vid0", "vid0"]), (RESOLVE_CALLS,))
+check("AR7 both questions are asked in exactly one place each, so a verdict cannot be added to this block without being told who owns the fault",
+      _source.count("def _stream_refusal_is_pending") == 1
+      and _source.count("self._stream_refusal_is_pending()") == 3
+      and "if self._stream_refusal_is_pending():"
+      in _method_source("def _recover_stream_if_possible")
+      and "and self._stream_refusal_is_pending():"
+      in _source[_source.index("elif state == vlc.State.Ended:"):][:1200]
+      and "if not self._stream_has_handed_out_time():"
+      in _method_source("def _watch_stream_liveness"),
+      (_source.count("def _stream_refusal_is_pending"),
+       _source.count("self._stream_refusal_is_pending()")))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=2.0)
+app._has_played_current = True   # a Playing tick at position 0 sets this, exactly as the app's own tick does
+app.update_player_ui()
+check("AR8 the ending of a refused open does not move the playlist on: the track the listener asked for is held for its same-link try rather than skipped by its own failure",
+      app.advances == [] and RESOLVE_CALLS == [] and app._ended_trigger is True
+      and app._stream_open_tries == 1 and app._stream_refetch_attempts == 0,
+      (app.advances, RESOLVE_CALLS, app._ended_trigger, app._stream_open_tries))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=2.0, tries=mod.STREAM_OPEN_RETRIES)
+app._has_played_current = True
+app.update_player_ui()
+check("AR8b and once those tries are spent the very same ending is the reload it has always been - still not an advance, because a track that never made a sound has not finished",
+      wait_for(lambda: RESOLVE_CALLS == ["vid0"]) and app.advances == []
+      and app._stream_refetch_attempts == 1, (RESOLVE_CALLS, app.advances))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=2.0)
+app.vlc_player.length = 0     # the media that never opened may report no length at all
+check("AR9 a stream that never handed out time is not a track that finished, even with no length to be short of: the play button on it is another try at the link it already has, not a fresh URL from the top",
+      app._player_media_is_finished() is False, app._player_media_is_finished())
+app = stream_app(state=mod.vlc.State.Ended, ms=100000, length=100000)
+check("AR9b and a track that was carried the whole of its own length is still finished - that one is the replay the listener asked for by hand",
+      app._player_media_is_finished() is True, app._player_media_is_finished())
+RESOLVE_CALLS.clear()
+
+# AR10-AR14 are the floor under all of this, and they are the listener's own report: the track started,
+# made no sound, and was re-fetched about a second later. That second is the cost of one stream ask (5.0 s
+# to 6.3 s measured on 11 Dec 2026) spent on a fault the free try answers - which it is spent because the
+# refused open handed out a few hundred milliseconds of position, and every rule here read that as a stream
+# the listener had been hearing. A position above zero is not being carried, and from here the two are
+# different questions: STREAM_CARRIED_MS decides the second one.
+app = never_opened_app(handoff=2.0)
+app.vlc_player.ms = 400
+app.vlc_player.length = 225000
+app._has_played_current = True
+app.update_player_ui()
+check("AR10 the refused open that handed out four hundred milliseconds of a 3:45 track and fell over is not re-fetched: it is not carried, it does not spend an allowance, and the tick hands the same link back",
+      app.advances == [] and RESOLVE_CALLS == [] and app._stream_refetch_attempts == 0
+      and app._stream_open_tries == 1 and app.vlc_player.played == 1 and app._ended_trigger is True,
+      (app.advances, RESOLVE_CALLS, app._stream_refetch_attempts, app._stream_open_tries))
+app = never_opened_app(handoff=2.0, seen=400, carried=400)
+app.vlc_player.length = 225000
+check("AR11 that media's fault is owned by the free try and by nothing else - the re-resolution stands down while a same-link try is unspent",
+      app._stream_has_handed_out_time() is True and app._stream_has_been_carried() is False
+      and app._stream_refusal_is_pending() is True
+      and app._recover_stream_if_possible() is False and RESOLVE_CALLS == [],
+      (app._stream_has_handed_out_time(), app._stream_has_been_carried(),
+       app._stream_refusal_is_pending(), RESOLVE_CALLS))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=2.0, seen=6400, carried=6400)
+app.vlc_player.ms = 6400
+app.vlc_player.length = 225000
+check("AR11b and a stream that carried the listener six seconds and then gave up is re-resolved exactly as it always was - the floor does not take the allowance away from the fault it is for",
+      app._stream_has_been_carried() is True and app._stream_refusal_is_pending() is False
+      and app._recover_stream_if_possible() is True
+      and wait_for(lambda: RESOLVE_CALLS == ["vid0"]) and app._stream_refetch_attempts == 1,
+      (app._stream_has_been_carried(), RESOLVE_CALLS, app._stream_refetch_attempts))
+app = never_opened_app(state=mod.vlc.State.Playing, handoff=2.0, seen=400, carried=0)
+check("AR12 a Playing tick with a little position under it is not handed back: that is an open that has just begun, and stopping it is the fault this verdict already made once",
+      app._watch_the_media_that_never_opened(mod.vlc.State.Playing, 400) is False
+      and app.vlc_player.played == 0 and app._stream_open_tries == 0,
+      (app.vlc_player.played, app._stream_open_tries))
+check("AR13 the floor is the measured number, written down with the other stream rules",
+      mod.STREAM_CARRIED_MS == 2000
+      and "STREAM_CARRIED_MS = 2000" in open(
+          os.path.join(os.path.dirname(SRC), "yt_msd", "playback", "stream.py"),
+          encoding="utf-8").read(),
+      (mod.STREAM_CARRIED_MS,))
+app = never_opened_app(handoff=mod.STREAM_OPEN_TIMEOUT + 5, seen=0, carried=5000)
+check("AR13b a media is un-carried by nothing the player says afterwards: a position that falls back to zero does not make a stream the listener heard into a refused open",
+      app._stream_has_been_carried() is True
+      and app._watch_the_media_that_never_opened(_ended, 0) is False
+      and app._stream_dead is False and app.vlc_player.played == 0,
+      (app._stream_has_been_carried(), app._stream_dead, app.vlc_player.played))
+app = never_opened_app(handoff=999.0, seen=6400, carried=6400)
+app._note_loaded_stream("vid9", "https://example.test/fresh", "probe-agent")
+check("AR13c fresh media loses the carrying with everything else that belonged to the media before it",
+      app._stream_carried_ms == 0 and app._stream_has_been_carried() is False,
+      (app._stream_carried_ms,))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=4.6, tries=mod.STREAM_OPEN_RETRIES)
+app._stream_open_retried_at = time.monotonic() - 1.6      # the last free try had its own moment and opened nothing
+app._watch_the_media_that_never_opened(_ended, 0)
+check("AR14 a link that has been tried every time it gets and has fallen over every time is called dead and re-resolved at once - the listener is not sat in silence until the timeout",
+      wait_for(lambda: RESOLVE_CALLS == ["vid0"])
+      and any("stopped responding" in text and "reloading it" in text
+              for text, _p, _c in app.status_messages),
+      (RESOLVE_CALLS, app.status_messages))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=4.6, tries=mod.STREAM_OPEN_RETRIES, state=mod.vlc.State.Opening)
+app._stream_open_retried_at = time.monotonic() - 1.6
+app._watch_the_media_that_never_opened(mod.vlc.State.Opening, 0)
+check("AR14b and a media that has not fallen over - one still sitting in Opening - is not: the fast backstop is for an open that has reported it gave up, and the timeout stays the last word on one that has not",
+      RESOLVE_CALLS == [] and app.vlc_player.played == 0 and app._stream_dead is False,
+      (RESOLVE_CALLS, app.vlc_player.played, app._stream_dead))
+RESOLVE_CALLS.clear()
+
+# AR15-AR16 are the other side of that floor, and the listener's next report: "sometimes it will START
+# PLAYING and still refetch - you hear half a second of music, then a pause and then starts over again."
+# Half a second of music is under STREAM_CARRIED_MS, so that media was being treated as a refused open
+# and handed straight back to the player - which stops a stream that had begun, and the hand-back lands
+# as the track starting over. Position is not the whole of the test: the player saying Playing with time
+# under it is its own word that music was coming out, and that word retires the free try however little
+# of the track it had reached.
+app = never_opened_app(handoff=2.0, seen=500, carried=500, played=True)
+app.vlc_player.ms = 500
+app.vlc_player.length = 225000
+check("AR15 media the player reported Playing with half a second under it HAD started: it is carried, so the same link is not handed back over the top of it",
+      app._stream_has_been_carried() is True and app._stream_refusal_is_pending() is False
+      and app._watch_the_media_that_never_opened(_ended, 500) is False
+      and app.vlc_player.played == 0 and app._stream_open_tries == 0,
+      (app._stream_has_been_carried(), app.vlc_player.played, app._stream_open_tries))
+check("AR15b and that media is re-resolved as the dead stream it is - the allowance owns a stream that carried the listener, however briefly, which is what it has always been for",
+      app._recover_stream_if_possible() is True
+      and wait_for(lambda: RESOLVE_CALLS == ["vid0"]) and app._stream_refetch_attempts == 1,
+      (RESOLVE_CALLS, app._stream_refetch_attempts))
+RESOLVE_CALLS.clear()
+app = never_opened_app(state=mod.vlc.State.Playing, handoff=0.4, seen=500)
+app.vlc_player.ms = 500
+app.update_player_ui()
+check("AR16 the player's own tick is what says so: one tick reporting Playing with time under it makes the media carried for the rest of its life",
+      app._stream_ever_played is True and app._stream_has_been_carried() is True,
+      (app._stream_ever_played, app._stream_has_been_carried()))
+app = never_opened_app(handoff=2.0, seen=500, carried=500)
+check("AR16b a position handed out WITHOUT the player ever saying Playing is still the shape of a refused link - that one keeps the free try",
+      app._stream_has_been_carried() is False and app._stream_refusal_is_pending() is True
+      and app._watch_the_media_that_never_opened(_ended, 500) is True
+      and app.vlc_player.played == 1 and RESOLVE_CALLS == [],
+      (app._stream_has_been_carried(), app.vlc_player.played, RESOLVE_CALLS))
+RESOLVE_CALLS.clear()
+unpatch()
+
+# ---------------------------------------------------------------------------
+# AS. whose player is it: a track the listener has replaced drops its ask
+#
+#     The listener's own report, and it is the nastiest kind because it is the player doing the wrong
+#     thing at the moment he is looking at it: "the previously playing song now overrides manually
+#     started tracks on start - if the user manually started a track, that previously playing track needs
+#     to drop its fetch." A manual pick writes the new video id into _pending_fetch_id at once, and the
+#     media on the player is not replaced until that fetch lands - a second or so when nothing was
+#     warmed. Throughout that window `_loaded_stream` is still the track he just replaced, and every
+#     automatic recovery in the playback block reads `_loaded_stream`. Two of them could still move:
+#     `_renew_loaded_stream`, which writes its OWN track's id into `_pending_fetch_id`, so the recovery
+#     that spoke last owned the player and it was the old track's; and `_hand_the_stream_over_again`,
+#     which calls set_media and play without asking anybody. The block already had a guard for this
+#     shape, but it only asked whether a fetch was in flight - and a reload of the old track that starts
+#     after the pick is not in flight yet, it is just about to be.
+# ---------------------------------------------------------------------------
+print("=" * 72)
+print("AS. a track the listener has replaced drops its ask")
+patch_resolve()
+RESOLVE_CALLS.clear()
+
+app = never_opened_app()
+app._pending_fetch_id = "vid0"
+check("AS1 the ownership question is only yes when a DIFFERENT track has been started: the track still on the player owning the player is the ordinary case, and nothing here changes for it",
+      app._player_belongs_to_another_pick() is False and app._stream_is_switching() is False,
+      (app._player_belongs_to_another_pick(), app._stream_is_switching()))
+app._pending_fetch_id = "vid9"
+check("AS1b and it is yes for the whole stretch between the listener's pick and that pick's media arriving",
+      app._player_belongs_to_another_pick() is True and app._stream_is_switching() is True,
+      (app._player_belongs_to_another_pick(), app._stream_is_switching()))
+RESOLVE_CALLS.clear()
+app = never_opened_app()
+app._pending_fetch_id = "vid9"
+_renewed = app._renew_loaded_stream(force=True)
+check("AS2 a re-fetch of the track he replaced is dropped rather than started: it claims the player by writing its own id into the pending fetch, and that is how the old song won the player away from the new one",
+      _renewed is False and RESOLVE_CALLS == [] and app._stream_refetching is False
+      and app._pending_fetch_id == "vid9" and app._stream_refetch_attempts == 0,
+      (_renewed, RESOLVE_CALLS, app._stream_refetching, app._pending_fetch_id))
+app = never_opened_app(handoff=2.0)
+app._pending_fetch_id = "vid9"
+_back = app._hand_the_stream_over_again()
+check("AS2b and so is the free same-link retry, which goes straight to set_media and play: a link put back in front of the player by the track he replaced would start playing over his pick",
+      _back is False and app.vlc_player.played == 0 and app._stream_open_tries == 0,
+      (_back, app.vlc_player.played, app._stream_open_tries))
+RESOLVE_CALLS.clear()
+app = never_opened_app(handoff=120.0)
+app._pending_fetch_id = "vid9"
+app.update_player_ui()
+check("AS3 and the watchdog as a whole stands down for the same reason - nothing in it acts on media belonging to a track the listener has already chosen, so a pick is never covered over by the track it replaced",
+      app.advances == [] and RESOLVE_CALLS == [] and app.vlc_player.played == 0
+      and app._stream_dead is False and app._ended_trigger is not True,
+      (app.advances, RESOLVE_CALLS, app.vlc_player.played, app._stream_dead))
+check("AS4 the question is asked in the two places that can move the player and in the one guard every verdict already asks",
+      _method_source("def _renew_loaded_stream").count("self._player_belongs_to_another_pick()") == 1
+      and _method_source("def _hand_the_stream_over_again").count("self._player_belongs_to_another_pick()") == 1
+      and "self._player_belongs_to_another_pick()" in _method_source("def _stream_is_switching"),
+      (_method_source("def _renew_loaded_stream").count("self._player_belongs_to_another_pick()"),
+       _method_source("def _hand_the_stream_over_again").count("self._player_belongs_to_another_pick()")))
+RESOLVE_CALLS.clear()
+app = never_opened_app()
+app._pending_fetch_id = "vid0"
+app._renew_loaded_stream(force=True)
+check("AS4b and a reload of the track that DOES own the player still happens, cooldown and all - this is not a switch that turns self-healing off",
+      wait_for(lambda: RESOLVE_CALLS == ["vid0"]) and app._stream_refetch_attempts == 1,
+      (RESOLVE_CALLS, app._stream_refetch_attempts))
+RESOLVE_CALLS.clear()
+
+# A claim on the player has to die with the ask that made it. `_pending_fetch_id` now stands the whole
+# watchdog down, so a pick whose resolution failed for good - the row YouTube would not answer for, the
+# dead row at the end of an auto-advance's allowance - would leave that claim sitting there naming a
+# track that is never coming, and the media actually on the player would be unable to reload itself for
+# the rest of the session: a stopped track with a Play button that does nothing.
+app = never_opened_app()
+app._pending_fetch_id = "vid9"
+app.search_results = []
+app._on_stream_fetch_failed("vid9", True)
+check("AS5 a pick whose ask has finished failing releases the player it was claiming, so the claim cannot outlive the ask and freeze the watchdog for good",
+      app._pending_fetch_id is None and app._player_belongs_to_another_pick() is False
+      and app.advances == [], (app._pending_fetch_id, app.advances))
+app = never_opened_app()
+app._pending_fetch_id = "vid9"
+app._on_stream_fetch_failed("vid9", False)
+check("AS5b and so does one the listener picked himself that YouTube would not answer for - the message is the last word, and the claim goes with it",
+      app._pending_fetch_id is None and app._player_belongs_to_another_pick() is False
+      and any("would not answer" in text for text, _p, _c in app.status_messages),
+      (app._pending_fetch_id, app.status_messages))
+app = never_opened_app()
+app._pending_fetch_id = "vid9"
+app._release_stream_pick("vid0")
+check("AS5c and an older ask giving up never disturbs a newer pick's claim - only the claim that failed is released",
+      app._pending_fetch_id == "vid9" and app._player_belongs_to_another_pick() is True,
+      (app._pending_fetch_id,))
+app = never_opened_app()
+app._pending_fetch_id = "vid9"
+app.search_results = []
+app._on_stream_fetch_failed("vid9", True)
+app._renew_loaded_stream(force=True)
+check("AS5d and the track actually on the player can look after itself again the instant the failed pick's claim is gone - which is the whole reason the claim had to be cleared",
+      wait_for(lambda: RESOLVE_CALLS == ["vid0"]) and app._stream_refetch_attempts == 1,
+      (RESOLVE_CALLS, app._stream_refetch_attempts))
+RESOLVE_CALLS.clear()
+unpatch()
+
+# ---------------------------------------------------------------------------
+# AQ. the click does not wait on the ask
+#
+#     The listener's own report, and it is the useful kind of report: the read-ahead "seems to always
+#     work quickly" - the next track, and whatever was resolved ahead of a first click too. The reason
+#     is simple and so is the measurement beside it. A track whose URL has already been resolved starts
+#     when libVLC has opened it; a track nobody read ahead for starts when yt-dlp has answered, and the
+#     app's own ask was timed on 11 Dec 2026 at 5.9 s and 6.3 s on two rows. Nothing tried on the
+#     command line made that shorter - --extractor-args player_skip=webpage (6.5 s, 5.7 s), the same
+#     with js_configs skipped too (6.8 s, 6.6 s), and dropping the -J dump for --get-url (7.1 s, 6.4 s)
+#     all answered no sooner than the plain ask, because the wait is YouTube's player API rather than
+#     yt-dlp reading its own bookkeeping. Only asking over IPv4 bought anything: 5.0 s and 5.3 s for
+#     the same answers, the same itags, the same preflight.
+#
+#     So the way to make a first click quick is not a quicker ask. It is the trick the changeover has
+#     always used, moved in front of the click: ask as the results land, and when a click arrives while
+#     an ask for that row is still running, wait on the one running instead of starting a second.
+# ---------------------------------------------------------------------------
+print("=" * 72)
+print("AQ. the click does not wait on the ask")
+check("AQ1 the stream ask is asked over IPv4, the one flag measured to make it shorter, and is otherwise still the ask the player's answer depends on",
+      _AN_runner.stream_cli_args()[0] == "-4"
+      and _AN_runner.stream_cli_args()[1:3] == ["-J", "--format"]
+      and "youtube:player_client=web_embedded" in " ".join(_AN_runner.stream_cli_args())
+      and "--no-playlist" in _AN_runner.stream_cli_args(), _AN_runner.stream_cli_args())
+check("AQ2 and every client the ladder asks as gets it, because it is one switch in one place - a machine with no IPv4 route is told there, not here",
+      _AN_runner.STREAM_CLI_PREFER_IPV4 is True
+      and _AN_runner.stream_cli_args("android_vr")[0] == "-4"
+      and _AN_runner.stream_cli_args("android_vr")[-3:] == ["--extractor-args",
+                                                            "youtube:player_client=android_vr",
+                                                            "--no-playlist"],
+      _AN_runner.stream_cli_args("android_vr"))
+check("AQ3 how many rows a landing warms, and how long a click will wait for an ask already running, sit with the other playback clocks",
+      (mod.PREFETCH_WARM_ROWS, mod.PREFETCH_JOIN_WAIT) == (2, 25),
+      (mod.PREFETCH_WARM_ROWS, mod.PREFETCH_JOIN_WAIT))
+
+
+class WarmHarness:
+    """Only what the warming touches: the busy guard, the cache, and a worker that records."""
+    _start_stream_warm = mod.MainApp._start_stream_warm
+    _warm_search_streams = mod.MainApp._warm_search_streams
+
+
+_w = WarmHarness()
+_w._prefetch_lock = threading.Lock()
+_w._prefetch_busy = set()
+_w._prefetched_streams = {}
+_w._asked = []
+
+
+def _ask_only_record(vid_id):
+    _w._asked.append(vid_id)
+    with _w._prefetch_lock:
+        _w._prefetch_busy.discard(vid_id)
+
+
+_w._prefetch_stream_worker = _ask_only_record
+_w._warm_search_streams([{"id": "a1"}, {"id": "a2"}, {"id": "a3"}, {"id": "a4"}])
+_asks_landed = wait_for(lambda: len(_w._asked) >= mod.PREFETCH_WARM_ROWS)
+check("AQ4 a search warms its limit of rows and no more, off the GUI thread, without ever touching the player",
+      _asks_landed and len(_w._asked) == mod.PREFETCH_WARM_ROWS and set(_w._asked) == {"a1", "a2"}
+      and not hasattr(_w, "vlc_player"), _w._asked)
+_w._asked.clear()
+_w._prefetched_streams["a1"] = ("https://example.test/a1", "UA", time.monotonic())
+_w._prefetch_busy.add("a2")
+_w._warm_search_streams([{"id": "a1"}, {"id": "a2"}, {"id": "a3"}])
+wait_for(lambda: _w._asked != [])
+time.sleep(0.2)
+check("AQ5 a row whose URL is already resolved, or is being resolved at that moment, is not asked a second time",
+      set(_w._asked) == {"a3"}, _w._asked)
+_w._asked.clear()
+_w._prefetch_busy.clear()
+_w._prefetched_streams.clear()
+_w._warm_search_streams([{}, {}])
+time.sleep(0.2)
+check("AQ5b and a row that names no video id asks nothing", _w._asked == [], _w._asked)
+
+
+class JoinHarness:
+    """The click's half of the read-ahead: take an answer, or wait for one that is on its way."""
+    _take_prefetched_stream = mod.MainApp._take_prefetched_stream
+    _await_prefetched_stream = mod.MainApp._await_prefetched_stream
+
+
+_j = JoinHarness()
+_j._prefetch_lock = threading.Lock()
+_j._prefetched_streams = {}
+_j._prefetch_busy = {"v1"}
+_j._pending_fetch_id = "v1"
+
+
+def _deposit_when_it_arrives():
+    time.sleep(0.2)
+    with _j._prefetch_lock:
+        _j._prefetched_streams["v1"] = ("https://example.test/v1", "UA", time.monotonic())
+        _j._prefetch_busy.discard("v1")
+
+
+threading.Thread(target=_deposit_when_it_arrives, daemon=True).start()
+_waited_from = time.monotonic()
+_joined = _j._await_prefetched_stream("v1", mod.PREFETCH_JOIN_WAIT)
+_waited_for = time.monotonic() - _waited_from
+check("AQ6 a click on a row whose URL is still resolving waits for the ask already running and takes its answer, rather than asking the same track a second time",
+      bool(_joined) and _joined[0] == "https://example.test/v1" and _joined[1] == "UA"
+      and 0.15 < _waited_for < 5.0, (_joined, _waited_for))
+_j._prefetch_busy.clear()
+_j._prefetched_streams.clear()
+_waited_from = time.monotonic()
+check("AQ6b and it gives up as soon as nothing is resolving that row any more, so a click is never later than the ask it would have made anyway",
+      _j._await_prefetched_stream("v1", mod.PREFETCH_JOIN_WAIT) is None
+      and (time.monotonic() - _waited_from) < 1.0, time.monotonic() - _waited_from)
+_j._prefetch_busy = {"v1"}
+_j._pending_fetch_id = "a newer pick"
+_waited_from = time.monotonic()
+check("AQ6c and a newer pick ends the wait, because the fetch belonging to the row the listener wants answers for it",
+      _j._await_prefetched_stream("v1", mod.PREFETCH_JOIN_WAIT) is None
+      and (time.monotonic() - _waited_from) < 1.0, time.monotonic() - _waited_from)
+check("AQ7 the play path asks the cache it already had, then the ask already running, and only then asks yt-dlp for itself",
+      _ah_fetch.index("self._take_prefetched_stream(vid_id)")
+      < _ah_fetch.index("self._await_prefetched_stream(vid_id, PREFETCH_JOIN_WAIT)")
+      < _ah_fetch.index("resolve_stream_url(vid_id)"),
+      (_ah_fetch.index("self._take_prefetched_stream(vid_id)"),
+       _ah_fetch.index("self._await_prefetched_stream(vid_id, PREFETCH_JOIN_WAIT)")))
+_ah_renew = _method_source("def bg_renew")
+check("AQ7b and a reload of the track already on the player walks the same three doors in the same order, so the reload a Play press starts is no slower than the click",
+      _ah_renew.index("self._take_prefetched_stream(vid_id)")
+      < _ah_renew.index("self._await_prefetched_stream(vid_id, PREFETCH_JOIN_WAIT)")
+      < _ah_renew.index("resolve_stream_url(vid_id)"),
+      (_ah_renew.index("self._take_prefetched_stream(vid_id)"),
+       _ah_renew.index("self._await_prefetched_stream(vid_id, PREFETCH_JOIN_WAIT)")))
+patch_resolve()
+RESOLVE_CALLS.clear()
+app = stream_app(age=3600.0, moved=mod.STREAM_STALL_SECONDS + 5, dead=True)
+app._prefetch_lock = threading.Lock()
+app._prefetch_busy = set()
+app._prefetched_streams = {"vid0": ("https://example.test/warmed", "probe-agent", time.monotonic() - 30.0)}
+app._renew_loaded_stream(force=True)
+check("AQ8 a reload takes a URL the search already resolved for that row rather than asking YouTube again: the warmed link is the one measured to open, and the ask that mints a fresh one is the one measured to be refused",
+      wait_for(lambda: RESOLVE_CALLS == [] and app._loaded_stream[1] == "https://example.test/warmed")
+      and app.vlc_player.played == 1,
+      (RESOLVE_CALLS, app._loaded_stream[1], app.vlc_player.played))
+check("AQ8b and the reload carries the age of that URL, because a URL read ahead has already spent part of its life",
+      29.0 < app._loaded_stream[3] < 60.0, app._loaded_stream[3])
+RESOLVE_CALLS.clear()
+app = stream_app(age=3600.0, moved=mod.STREAM_STALL_SECONDS + 5, dead=True,
+                 url="https://example.test/prefetched")
+app._prefetch_lock = threading.Lock()
+app._prefetch_busy = set()
+app._prefetched_streams = {"vid0": ("https://example.test/prefetched", "probe-agent", time.monotonic())}
+app._renew_loaded_stream(force=True)
+check("AQ8c but never the URL that is already on the player, which is the one being replaced: a reload holding onto it would reload the fault instead of the track",
+      wait_for(lambda: RESOLVE_CALLS == ["vid0"]), (RESOLVE_CALLS,))
+RESOLVE_CALLS.clear()
+unpatch()
 
 print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:

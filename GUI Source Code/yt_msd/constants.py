@@ -8,7 +8,7 @@
 # numbers are what build_gui_exe.py puts in the installer and in the version
 # resource of the exe, so the app, the setup program and the file's own
 # Properties dialog all report one version.)
-APP_VERSION = "4.0"
+APP_VERSION = "4.1"
 
 
 # GitHub repository whose releases page is polled for newer versions.

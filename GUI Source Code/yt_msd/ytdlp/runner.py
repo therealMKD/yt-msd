@@ -469,36 +469,70 @@ def run_yt_dlp_text_search(query, status_cb=None, retries=SEARCH_CHANNEL_RETRIES
 # refuses outright: the ask is a success as far as this file can see, the player is handed a dead
 # link, and the listener watches a status line reading "Playing" in front of silence.
 #
-# Measured by opening the answers in this machine's own libVLC - the same single media option the
-# play path sets - over eight rows out of the kind of list the listener actually listens to:
+# Re-measured on 11 Dec 2026 with yt-dlp 2026.12.06, because the ladder below is the answer to the
+# report "I can't get a single stream to fetch, and the phone plays them fine". Four rows out of the
+# listener's own search list, every client yt-dlp knows asked for each row, and every answer given
+# the one ranged GET the player is about to make with the one header the player will carry:
 #
-#   android       every link it gives plays, in 122-491ms, and it resolves in about 2.7s. It answers
-#                 about one ask in two, refusing the rest with "Requested format is not available" -
-#                 a flap and not a verdict, because asking the same row again a moment later
-#                 answered. That re-ask is the whole of what the listener has been doing by hand with
-#                 a second click, and it is what the repetition at the front of the ladder is for.
-#   web_embedded  answered and played 8 of 8 rows - the only client here that never missed - in about
-#                 4.4s. Slow, and therefore the closer rather than the opener: nothing playable should
-#                 wait for it while a two-and-a-half-second answer is still on offer.
-#   android_vr    answered 8 of 8 rows and played 0 of 8. It has no adaptive audio, so
-#                 `bestaudio/best` falls through to `best` - format 18, a 360p mp4 - and googlevideo
-#                 will not serve that link to this machine at all. Putting it first in the ladder (a
-#                 change made on which client *resolves* rather than which one *plays*) spent an ask,
-#                 a check and a wait before anything playable was asked, and is what the "it takes way
-#                 longer now" report is about.
-#   ios, tv, tv_embedded, tv_simply, web_safari and web: none played a single row. `web` crashes this
-#                 yt-dlp build: "cannot access local variable 'new_player_ytcfg'".
-#   mweb, default resolve sometimes and mostly hand out links googlevideo refuses.
+#   web_embedded  4 of 4. Audio-only mp4a (itag 96/301) every time, answering in 4.1-6.1s. The only
+#                 client here that served a link this machine was allowed to fetch on every row.
+#   android_vr    1 of 4. Answers fast (2.2-3.2s) with a progressive mp4 (itag 18); three of the four
+#                 links it handed back refused the GET.
+#   android       0 of 4. Refused every single row with "Requested format is not available" - not a
+#                 flap this time, a standing answer. Two of these dead asks in front of an ask that
+#                 works is what a row measured 9-13s end to end instead of 4s.
+#   mweb          0 of 4 - itag 18 on all four rows, and every link refused the GET.
+#   default       0 of 4 - itag 251 (webm/opus) on all four, refused on all four. This is the shape
+#                 yt-dlp answers with when nothing is pinned, and this machine cannot fetch it with
+#                 the one header the player is carried by.
+#   tv_embedded   0 of 4 - the same itag 251 links, the same refusals.
+#   tv            0 of 4 - "The page needs to be reloaded." on every row.
+#   ios, web_safari 0 of 4 - "Requested format is not available" on every row.
 #
-# So the ladder is the fast client twice and the reliable client once. A stream is asked for
-# STREAM_FETCH_ATTEMPTS times, because every ask is an independent draw at the flap, the ask that
-# answers plays in the time an ask has always taken, and the last one is the answer that does not
-# miss. A bad link is the other thing an ask can do wrong, and that is what stream_url_answers() is
-# for: it fetches the link once, with that one header, before the player is asked to open it. Over
-# the fourteen answers that were both checked and opened here it agreed with libVLC every time - the
-# links that answered are the links that played, and the links that answered 403 never played - which
-# is why the check stays and why it is kept to two kilobytes.
-STREAM_PLAYER_CLIENTS = ("android", "android", "web_embedded")
+# That measurement is also the whole of the bug this replaced. The ladder before it was the fast
+# client twice and the reliable client once - `android` twice, then `web_embedded` - and `android`
+# stopped answering. So a clicked row spent two dead asks, two preflights of links that did not
+# exist and two waits - nine to thirteen seconds measured end to end - before the ask that works was
+# even made, and a row whose android refusal came worded "No video formats found!" was given up on
+# without reaching the ask that plays it. Nothing the phone does is affected by this file at all, which
+# is why the same search played fine there.
+#
+# So the ladder opens on the client that answers, asks it twice because a "page needs to be reloaded"
+# or a refused ask is a flap and asking the same client again a moment later has always answered, and
+# closes on the only other client that served a fetchable link at all. One ask when YouTube is
+# cooperating, in the time of one yt-dlp run - which is what "it should work the first time" means.
+#
+# A bad link is the other thing an ask can do wrong, and that is what stream_url_answers() is for: it
+# fetches the link once, with that one header, before the player is asked to open it. What it catches
+# is a link minted for another machine's proof of origin, which googlevideo refuses outright, and that
+# is worth catching because a refusal still leaves asks left to make. What it does not catch is a link
+# the player cannot open, and saying so is the point of writing this down: measured again on 11 Dec
+# 2026, every answer the ladder accepts answered this GET with 200 - the answer is an HLS playlist,
+# and a playlist is a text file a server hands over without a thought about the segments inside it -
+# while libVLC in the same breath failed to open the first attempt at four of six such links. So the
+# check is a filter on refusals, not a promise about playback, and the promise is made somewhere else:
+# see yt_msd.playback.stream, which hands a refused link back to the player again.
+STREAM_PLAYER_CLIENTS = ("web_embedded", "web_embedded", "android_vr")
+
+# What the ask is asked over, and it is a flag rather than a guess because it was measured on
+# 11 Dec 2026 on the two rows the playback probe uses, one ask of the ladder's own first client each,
+# timed: 5.9 s and 6.3 s as this program asks today, and 5.0 s and 5.3 s over IPv4 only. Same itag,
+# same protocol, same answer from the preflight either way, so the saving is the whole of it and costs
+# a tenth of the wait on every cold click.
+#
+# The flag is a switch and not a certainty, because it is a machine-level assumption: a machine with no
+# IPv4 route to YouTube would lose every stream ask with this set, and that is a worse failure than
+# waiting a second longer. Flip it to False on one and every ask goes back to resolving both families.
+#
+# Nothing else tried made the same ask shorter, which is worth having written down because "make the
+# fetch faster" is the ask this invites: --extractor-args player_skip=webpage answered in 6.5 s and
+# 5.7 s, player_skip=webpage,js_configs in 6.8 s and 6.6 s, and dropping the -J dump for --get-url in
+# 7.1 s and 6.4 s - all of them no quicker than the 5.9 s and 6.3 s above, and the last of them giving
+# up the headers and the length the answer comes with. The wait is YouTube's player API answering, not
+# yt-dlp reading its own bookkeeping. The ladder's other client does answer quicker (android_vr in
+# 3.1 s and 2.6 s) and stays where it is for the reason recorded above: the link it minted refused the
+# fetch on one of the two rows, and an ask that has to be asked twice is not the quick one.
+STREAM_CLI_PREFER_IPV4 = True
 
 
 def stream_cli_args(player_client=STREAM_PLAYER_CLIENTS[0]):
@@ -515,9 +549,30 @@ def stream_cli_args(player_client=STREAM_PLAYER_CLIENTS[0]):
         "--extractor-args", "youtube:player_client=%s" % player_client,
         "--no-playlist",
     ]
+    if STREAM_CLI_PREFER_IPV4:
+        cli_args.insert(0, "-4")
     if getattr(sys, 'frozen', False):
         cli_args.extend(["--ffmpeg-location", getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))])
     return cli_args
+
+
+def stream_media_options(user_agent):
+    """The VLC media options every stream hand-off has to carry, said in one place.
+
+    The header is the whole of it today, and it is not optional: a stream link is minted for the
+    client that minted it and googlevideo serves it to nothing else. It lives here rather than at each
+    of the places a media gets built for the player - the play path, the reload path, and the watchdog
+    putting a refused link in front of the player again - because a hand-off carrying a different
+    header from the one the link was preflighted with is a hand-off that gets refused for a reason
+    nobody can read back out of a trace.
+
+    Anything libVLC needs told about a stream belongs in this list too, and it is worth recording what
+    was measured and did not belong: on 11 Dec 2026, when a freshly resolved link was being refused by
+    the player's first attempt at it, `:demux=adaptive` and `:demux=hls` made no difference at all -
+    each played the same three of four attempts as carrying no option whatever. What the link needed
+    was the moment, not a different demuxer (see yt_msd.playback.stream).
+    """
+    return [":http-user-agent=%s" % user_agent] if user_agent else []
 
 
 # How many asks one stream resolution gets, and what each of them waits. YouTube answers a stream
@@ -603,10 +658,19 @@ def stream_failure_is_transient(message):
 # every player that ever asks about it. Compared against the whole lower-cased report, not just its
 # last line, because "Requested format is not available" is yt-dlp's own conclusion rather than a
 # line YouTube's page ever said.
+#
+# "No video formats found!" is the wording this list was missing, and it cost whole rows. yt-dlp
+# 2026.12.06 says it when the client it asked has no formats it will hand over - the `android`
+# client's standing answer on the machine that reports "I can't fetch a single stream" - and the
+# phrase the list did carry, "no formats found", is not a substring of it: the words are not in that
+# order. The row was therefore read as YouTube's verdict about the track and the ladder stopped
+# without ever asking the client that answers. Both spellings stay, because which one a given
+# yt-dlp prints depends on which extractor path the ask fell down.
 _NOT_THIS_CLIENT_MARKERS = (
     "requested format is not available",
     "format not available",
     "no formats found",
+    "no video formats found",
     "the page needs to be reloaded",
 )
 
@@ -630,8 +694,10 @@ def stream_url_answers(url, user_agent, timeout=STREAM_PREFLIGHT_TIMEOUT):
     about whether the link is any good, and the wrong answer here costs the listener a stream they
     could have had. What this is for is the other case - a link minted for a client whose proof of
     origin this machine does not have, which yt-dlp resolves happily and googlevideo answers 403.
-    Measured against libVLC on fourteen answers, it agreed every time: the ones that answered are
-    the ones that played, and the one that answered 403 never did.
+    That is as far as the evidence goes: measured again on 11 Dec 2026, this GET said yes to every
+    answer the ladder accepted and the player still refused its first attempt at four of six of them,
+    because the answer is an HLS playlist and the playlist answering is not the audio answering. A
+    yes here is "nobody has refused this link yet", and the player's own report is what decides.
     """
     request = urllib.request.Request(url, headers={"User-Agent": user_agent or ""})
     request.add_header("Range", "bytes=0-%d" % STREAM_PREFLIGHT_BYTES)

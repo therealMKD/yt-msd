@@ -181,12 +181,18 @@ from yt_msd.ytdlp.install import (
 # Test Suite still reads them by name. Wave 5h checked the group and dropped whatever nothing read.
 from yt_msd.playback.prefetch import (
     PREFETCH_CACHE_LIMIT,
+    PREFETCH_JOIN_WAIT,
     PREFETCH_SECONDS_BEFORE_END,
     PREFETCH_URL_MAX_AGE,
+    PREFETCH_WARM_ROWS,
 )
 from yt_msd.playback.stream import (
     STREAM_ADVANCE_SKIP_LIMIT,
+    STREAM_CARRIED_MS,
     STREAM_END_SLACK_MS,
+    STREAM_OPEN_RETRIES,
+    STREAM_OPEN_RETRY_AFTER,
+    STREAM_OPEN_TIMEOUT,
     STREAM_REFETCH_LIMIT,
     STREAM_RENEW_COOLDOWN,
     STREAM_RENEW_OK_MS,
@@ -211,6 +217,7 @@ from yt_msd.ytdlp.runner import (
     run_yt_dlp_json,
     run_yt_dlp_text_search,
     stream_cli_args,
+    stream_media_options,
 )
 # Wave 2b moved into yt_msd.subproc, and wave 5h removed that import from this file entirely:
 # neither the entry point nor the GUI Test Suite reaches those names any more.
@@ -4699,6 +4706,10 @@ class MainApp(BootstrapMixin,
             # A new search is a new set of tracks, so the thumbnails of the list being thrown away
             # are not in the one on screen. A redraw of the list that stays does not do this.
             self._drop_thumbnail_cache()
+            # The same reasoning as the thumbnails, applied to the thing that actually takes time: the
+            # first rows' stream URLs are asked for as the results land, so by the time the listener has
+            # read a line and moved the mouse the ask is behind them instead of in front of the play.
+            self._warm_search_streams(res)
         if search_armed_stop_after:
             self._on_status_update(f"Found {len(res)} results - Stop after current", False, "#FF8C00")
         else:
@@ -5483,6 +5494,73 @@ class MainApp(BootstrapMixin,
             return None
         return url, user_agent, age
 
+    def _start_stream_warm(self, vid_id):
+        """Start the background resolve of one track's stream URL, if nothing is already at it.
+
+        The read-ahead for the next track and the warming of a search that has just landed are one job:
+        resolve one track's URL off the GUI thread and leave it where the play path will find it. They
+        share the one guard that stops the same track being resolved twice at the same time, the busy set
+        that guard writes, and the worker that does the resolving and the caching. Returns True when a
+        thread was started for it.
+        """
+        if not vid_id:
+            return False
+        with self._prefetch_lock:
+            if vid_id in self._prefetch_busy or vid_id in self._prefetched_streams:
+                return False
+            self._prefetch_busy.add(vid_id)
+        threading.Thread(target=self._prefetch_stream_worker, args=(vid_id,), daemon=True).start()
+        return True
+
+    def _warm_search_streams(self, res):
+        """Resolve the first rows of a search as it lands, ahead of whichever one gets clicked.
+
+        The listener noticed the difference themselves: a track whose URL was already resolved starts the
+        moment it is picked, and the first track picked out of a fresh search starts five or six seconds
+        later, because that is how long one yt-dlp ask takes and nothing done to the ask makes it shorter
+        (see STREAM_CLI_PREFER_IPV4). The read-ahead between tracks has always been the answer to that
+        wait; this is the same answer moved in front of the click, taking the ask out of the click's way
+        rather than making the ask quicker.
+
+        Only a fresh search warms - a redraw of the list that is already on screen asks for nothing - and
+        only the first PREFETCH_WARM_ROWS rows, because each one is a yt-dlp run the listener may never
+        want. Nothing here waits on or touches the player: the warming is threads all the way down, and a
+        warmed URL nobody clicks is dropped by the cache's own limit. A warming already running for one of
+        these rows is left alone, and a newer pick cancels these runs the same way it cancels any other
+        fetch it no longer wants.
+        """
+        warmed = 0
+        for video in (res or []):
+            if warmed >= PREFETCH_WARM_ROWS:
+                break
+            if self._start_stream_warm(video.get('id')):
+                warmed += 1
+
+    def _await_prefetched_stream(self, vid_id, limit_seconds):
+        """The URL a read-ahead is still resolving for this track, if it arrives inside the limit.
+
+        A click on a row whose warming or read-ahead is still running used to start a second yt-dlp ask of
+        its own for the same track, so the listener waited the whole length of a fresh ask while an answer
+        was already on its way from one that started seconds earlier. This waits for the run that is
+        already going instead, and gives up the moment there is nothing left to wait on: the answer
+        arrived, or the run died, or a newer pick took the player and that fetch owns the answer. Either
+        way the caller falls back to resolving the track itself, so waiting here can only ever take time
+        off a click, never add to it. Called off the GUI thread, from the play path's own thread.
+        """
+        deadline = time.monotonic() + limit_seconds
+        while time.monotonic() < deadline:
+            found = self._take_prefetched_stream(vid_id)
+            if found:
+                return found
+            with self._prefetch_lock:
+                still_running = vid_id in self._prefetch_busy
+            if not still_running:
+                return None  # nothing is resolving this track any more
+            if getattr(self, '_pending_fetch_id', None) != vid_id:
+                return None  # a newer pick owns the player, and its fetch answers for it
+            time.sleep(0.1)
+        return None
+
     def _maybe_prefetch_next_track(self):
         """Called from the player timer once the current track is nearing its end.
 
@@ -5515,11 +5593,7 @@ class MainApp(BootstrapMixin,
         next_id = video.get('id')
         if not next_id:
             return
-        with self._prefetch_lock:
-            if next_id in self._prefetch_busy or next_id in self._prefetched_streams:
-                return
-            self._prefetch_busy.add(next_id)
-        threading.Thread(target=self._prefetch_stream_worker, args=(next_id,), daemon=True).start()
+        self._start_stream_warm(next_id)
 
     def _prefetch_stream_worker(self, vid_id):
         """Resolve one stream URL off the GUI thread. Failures stay silent: the normal
@@ -5595,6 +5669,29 @@ class MainApp(BootstrapMixin,
         self._loaded_stream = (vid_id, url, user_agent, url_age) if vid_id and vid_id != "local" else None
         self._loaded_stream_at = time.monotonic() if self._loaded_stream else None
         self._stream_seen_ms = -1
+        # When this media was put in front of the player, which is the clock the never-opened verdicts
+        # run on from here to the point where the link is given up on, and how many times that verdict
+        # has already handed the same link back. A hand-back does not re-start this clock: the whole
+        # business belongs to one hand-off and stays bounded by it.
+        self._stream_handoff_at = self._loaded_stream_at
+        self._stream_open_tries = 0
+        # When the never-opened verdict last put this same link back in front of the player, which is
+        # what spaces its retries: the hand-off clock below says how long the link has been on the
+        # player, and this says how long the hand-back it is watching has had. Both are needed because
+        # a hand-back is itself a hand-off, and spacing the retries off the first one alone let a retry
+        # fire on the NothingSpecial the player reports in the first milliseconds of the open the last
+        # retry started - which cancelled an open that was working and started it again.
+        self._stream_open_retried_at = None
+        # Whether this media has ever handed out a position above zero, which is the one thing that
+        # settles whether a link this app handed over was refused or is merely slow to hand out time.
+        # Reset here, and only here: a hand-off is the only thing that makes a new media.
+        self._stream_ever_moved = False
+        # How far into this media the listener was ever carried, which is what says whether he heard it
+        # at all (see _stream_has_been_carried and STREAM_CARRIED_MS). Same rule as the flag above it.
+        self._stream_carried_ms = 0
+        # Whether the player ever said Playing with time under it, which is its own word that this media
+        # was a stream rather than a refused link. Same per-media life as the two above it.
+        self._stream_ever_played = False
         # None rather than "now": the stall clock for a fresh media starts the first time the
         # player actually reports Playing, so a stream that takes a while to open is not
         # judged for taking a while to open. Fresh media has not been stopped by the listener
@@ -5644,6 +5741,75 @@ class MainApp(BootstrapMixin,
         """
         moved_at = getattr(self, '_stream_moved_at', None)
         return moved_at is not None and (time.monotonic() - moved_at) <= STREAM_STALL_SECONDS
+
+    def _stream_refusal_is_pending(self):
+        """Whether the fault on this media belongs to the free retry rather than to a re-resolution.
+
+        Media the listener wants playing, that has never been carried - never reported STREAM_CARRIED_MS
+        of itself - and whose tries at the SAME link are not yet spent is a refused open, and a refused
+        open is fixed by pointing the player at that link again a moment later: measured on 11 Dec 2026,
+        six of six refusals opened on the second hand-off, none of them on another request to YouTube
+        first. A re-resolution is the expensive answer and it mints a link with the same problem - the
+        ask alone is five or six seconds here - so while the free one is still available every automatic
+        recovery in this block stands down, whichever tick noticed the failure: the stream's own Error, an
+        ending well short of the length, or the watchdog's never-opened verdict itself.
+
+        The listener asking for the music - Play, a dragged bar - is never turned down by this, because
+        that goes through _stream_needs_renew() and not through here, and a track whose free tries are
+        spent is not held by it either.
+        """
+        if not getattr(self, 'is_playing', False):
+            return False
+        handed_over = getattr(self, '_stream_handoff_at', None)
+        if handed_over is None:
+            return False
+        if getattr(self, '_stream_open_tries', 0) >= STREAM_OPEN_RETRIES:
+            return False
+        if time.monotonic() - handed_over > STREAM_OPEN_TIMEOUT:
+            # Past the point where waiting on this link stops, there is no free try pending any more,
+            # and the fault belongs to a re-resolution - which is what the never-opened verdict asks
+            # for when it finally calls the media dead, and what it must be allowed to have.
+            return False
+        return not self._stream_has_been_carried()
+
+    def _stream_has_been_carried(self):
+        """Whether the listener has actually been hearing this media, rather than the player having
+        briefly reported a position on it.
+
+        This is `_stream_has_handed_out_time` with the floor the measurement asks for. A link the player
+        is refused can hand out a few hundred milliseconds before it gives up, and every rule here reads a
+        position above zero as proof that a stream was carrying the listener - so that fault was being
+        answered by a re-resolution, which costs the five or six seconds a stream ask measures here, when
+        what fixes a refused link is pointing the player back at the one it already has. Under
+        STREAM_CARRIED_MS a media has not been carried: it belongs to the free try and the track keeps its
+        allowance.
+
+        Reported the same evening, the floor alone went too far the other way: **half a second of music,
+        then a pause, then the track starting over again.** That media had reported Playing with a
+        position under the line, and had been handed straight back to the player - which stops a stream
+        that had begun. So the player's own word decides it as well as the number does: a media the
+        player ever reported Playing *with* time under it had music coming out of it, and is carried at
+        once, however little of it. A position handed out without the player saying Playing - the shape a
+        refused link makes on its way to Ended - still is not. Over the line the listener had music and
+        the allowance is what it is for, and a stream that froze after carrying him is still convicted by
+        the stall rule, which does not ask this question at all.
+        """
+        return (getattr(self, '_stream_ever_played', False)
+                or int(getattr(self, '_stream_carried_ms', 0) or 0) >= STREAM_CARRIED_MS
+                or int(getattr(self, '_stream_seen_ms', -1) or 0) >= STREAM_CARRIED_MS)
+
+    def _stream_has_handed_out_time(self):
+        """Whether this media has ever reported a position above zero - carried time, once.
+
+        Two places need this and neither can ask it of the player alone: a stream whose link gave out
+        stops reporting a position at all, so the number read this tick is not the number the media has
+        ever reported. `_stream_ever_moved` is the memory of it, kept by _watch_stream_liveness, and
+        `_stream_seen_ms` is the last position heard, which is what a fixture or a re-read of the player
+        will already have left behind. Either one above zero means the media opened and was carrying the
+        listener, which is the fact every "this never opened" verdict has to have settled before it acts.
+        """
+        return bool(getattr(self, '_stream_ever_moved', False)
+                    or int(getattr(self, '_stream_seen_ms', -1) or 0) > 0)
 
     def _stream_is_playing_now(self):
         """Whether the media on the player is, at this moment, a stream that is answering.
@@ -5702,7 +5868,27 @@ class MainApp(BootstrapMixin,
         fetched, or a dead stream already being re-resolved. Nothing in this block acts during
         either, because the media still on the player belongs to the previous track and acting
         on it would hijack a fetch the user started."""
-        return bool(getattr(self, '_is_loading_stream', False) or getattr(self, '_stream_refetching', False))
+        return bool(getattr(self, '_is_loading_stream', False) or getattr(self, '_stream_refetching', False)
+                    or self._player_belongs_to_another_pick())
+
+    def _player_belongs_to_another_pick(self):
+        """True when the track that owns the player is not the one still sitting on it.
+
+        The listener's pick writes the new video id to `_pending_fetch_id` the moment it is made, and
+        the media on the player is only replaced when that fetch lands - so for the second or so in
+        between, `_loaded_stream` is still the track he just replaced. Every automatic recovery in this
+        block acts on that media, which means a reload or a same-link hand-back of the old track can be
+        started inside that window, can put the old track's id into `_pending_fetch_id` as it goes, and
+        can then land its own media over the pick the listener made. Reported on 11 Dec 2026 as "the
+        previously playing song overrides a manually started track on start": the old track's fetch won
+        because it was the last one to say who it belonged to. A track the listener has replaced drops
+        its ask here rather than winning the player.
+        """
+        stream = getattr(self, '_loaded_stream', None)
+        if not stream:
+            return False
+        wanted = getattr(self, '_pending_fetch_id', None)
+        return bool(wanted) and wanted != stream[0]
 
     def _stream_needs_renew(self):
         """Whether the stream on the player should be re-resolved before it is asked for anything.
@@ -5796,12 +5982,51 @@ class MainApp(BootstrapMixin,
         Playing (see _recover_stream_if_possible), and what turns a noticed stall into a fresh URL
         is the listener's own play button or seek bar, which goes through the same verdict the
         watchdog just made.
+
+        One case is not built on a position at all, because it is the case where no position ever
+        arrives: media the player could not open. That is asked about first, on every tick - see
+        _watch_the_media_that_never_opened - because the rest of this function would leave it alone
+        forever.
         """
         if not getattr(self, '_loaded_stream', None) or self._stream_is_switching():
             return
+        if ms and state in (vlc.State.Playing, vlc.State.Buffering, vlc.State.Opening,
+                            vlc.State.Ended, vlc.State.Paused, vlc.State.Error):
+            # Asked, and answered, before any verdict runs. This media has been carrying TIME: a
+            # position above zero came out of it at some point, whatever it is doing now. Zero does
+            # not count here, and the reason is written down in _watch_the_media_that_never_opened:
+            # measured on 11 Dec 2026, libVLC holds a stream it has opened but not yet started
+            # handing out at position 0, reporting Playing, for one and a half to nearly three
+            # seconds - and a stream whose link is refused does the same thing and then falls over to
+            # Ended or Error without ever leaving zero. A position of zero tells the verdict nothing
+            # about which of the two it is looking at; a position above zero settles it.
+            self._stream_ever_moved = True
+            # How far into this media the player has ever taken the listener, which is what says
+            # whether he heard it at all or only watched a position flicker on a link that was
+            # refused. The largest position heard, because a seek and a restore both move it about:
+            # a stream that carried him to 3:00 has carried him, wherever it reports now.
+            self._stream_carried_ms = max(int(getattr(self, '_stream_carried_ms', 0) or 0), int(ms))
+        if state == vlc.State.Playing and int(ms or 0) > 0:
+            # The player's own word that music was coming out of this media: Playing, with time under
+            # it. Whatever happened afterwards, this was a stream and not a refused link, and it is not
+            # to be stopped and handed back on the strength of how short it was - see
+            # _stream_has_been_carried.
+            self._stream_ever_played = True
+        if self._watch_the_media_that_never_opened(state, ms):
+            return  # this tick belonged to media that never opened, and it has just been handed over again
         if state == vlc.State.Error:
             # The stream's own report that it failed, which is why this one is allowed to ask for a
-            # reload: the player is not claiming this media is playing.
+            # reload: the player is not claiming this media is playing. One shape of it is a different
+            # fault wearing this face - media the listener has never heard a millisecond out of, whose
+            # tries at the same link are still unspent. Marking that dead would take it out of the
+            # retry's hands for good (the retry turns down dead media) and hand it to a re-resolution,
+            # which mints a link with the same problem at a tenth the cost of pointing the player back
+            # at the one it already has. So that shape is left for the retry alone.
+            if self._stream_refusal_is_pending():
+                if trace.enabled():
+                    trace.note("stream media reported an error before handing out any time: leaving it "
+                               "to the same-link try instead of calling it dead")
+                return
             self._mark_stream_dead()
             self._recover_stream_if_possible()
             return
@@ -5816,7 +6041,8 @@ class MainApp(BootstrapMixin,
         if state != vlc.State.Playing:
             # Opening or Buffering: this media has not been given the chance to report a moving
             # position yet, so the clock is armed if nothing has armed it and nothing is judged
-            # off it. A stream that takes a while to open is not judged for taking a while to open.
+            # off it. A stream that takes a while to open is not judged for taking a while to open -
+            # and the one case where waiting on it is pointless was dealt with above.
             if getattr(self, '_stream_moved_at', None) is None:
                 self._stream_moved_at = time.monotonic()  # first tick this media has been worth watching
             return
@@ -5838,6 +6064,15 @@ class MainApp(BootstrapMixin,
             return
         if getattr(self, '_stream_dead', False):
             return
+        if not self._stream_has_handed_out_time():
+            # A position that has never changed from zero is not a position that stopped moving: on
+            # this media nothing ever moved to stop. The eight seconds below exists for a stream the
+            # listener was hearing and that froze, and marking this one dead took it out of the
+            # same-link retry's hands, told the listener to press Play, and made his Play press a
+            # re-resolution of a link that would have opened had it been pointed at again. Media that
+            # has never handed out time is the never-opened verdict's to judge, and that one knows the
+            # free fix. It is not left unsaid either: that verdict calls it dead at twenty-five seconds.
+            return
         still_for = time.monotonic() - self._stream_moved_at
         allowed = STREAM_RESUME_GRACE if getattr(self, '_stream_resuming', False) else STREAM_STALL_SECONDS
         if still_for > allowed:
@@ -5848,6 +6083,149 @@ class MainApp(BootstrapMixin,
             # re-resolve this same track, at this same position, the moment either is used.
             self._mark_stream_dead(auto=False)
             self._recover_stream_if_possible()
+
+    def _watch_the_media_that_never_opened(self, state, ms):
+        """Retry, and then convict, stream media that was handed over and never reported a position.
+
+        Every other verdict the watchdog makes is built on a position - it moved, it stopped moving,
+        it ended short of the length - and media that never opens reports none of those. It either sits
+        in Opening, which is the state this watchdog exists not to disturb, or it falls straight back to
+        Ended at zero, which every rule here is written to leave alone because a track that ended is a
+        track that finished. Either way it is silent forever: no audio, no reload, nothing in the status
+        line, and the only way out is for the listener to pick the track again - which is exactly what
+        they do, measured on 11 Dec 2026, because it works. Across two rows and six freshly resolved
+        links, the first attempt libVLC made at a brand new link opened nothing 4 times out of 6, ending
+        inside a second without ever leaving NothingSpecial, while the same link handed to the player
+        again a second and a half later opened every single one of those times. The link is good; it is
+        not yet ready to be fetched, and the player never asks twice.
+
+        So this asks twice. STREAM_OPEN_RETRY_AFTER past the hand-off - which is the moment the link has
+        been measured to be fetchable, and which costs a listener nothing on a stream that opened, since
+        then none of this runs - media that has still reported no position at all is put back in front of
+        the player: the same URL, the same headers, no new resolution, up to STREAM_OPEN_RETRIES times, the
+        second go held until twice that long past the hand-off because what the first one needed was time.
+        And when every one of those has been made, each held a whole moment behind the last, and the media
+        has fallen over again instead of opening, the waiting is over: it is called what it is, a stream
+        that failed, about four seconds and a half after it was handed over, and gets the recovery a
+        vlc.State.Error gets - re-resolved within its allowance, and said out loud when the allowance is
+        out. STREAM_OPEN_TIMEOUT is the backstop behind that, for the shape the retries cannot answer:
+        media that never falls over at all and sits in Opening reporting nothing.
+
+        The exemption is a position the media has handed out - a number above zero - and it lasts for the
+        rest of the media's life, which is also what keeps a resumed track, whose hand-off may be an hour
+        old, out of it. That went the other way once and cost a listener their music, so the whole of it is
+        written down. A first version exempted "a position above zero", then a report of "the self-healing
+        pauses the stream once it has got the stream" was measured and looked like an exemption too narrow,
+        because a stream libVLC has opened and is carrying sits at position 0, reporting Playing, for one
+        and a half to nearly three seconds first - so the exemption was widened to any Playing tick. That
+        was the wrong lever: what the report was actually about is that a hand-back is itself a hand-off,
+        and its first reported state is the NothingSpecial this verdict reads as a refusal, so a retry went
+        ahead on top of the open the previous retry had just started. Widening the exemption papered over
+        that, and in doing so took the retry away from the case it exists for - a media that reports
+        Playing at 0 for two seconds and then falls to Ended or Error, which is a refused link, not a
+        stream, and which was from then on re-resolved instead of handed the same link back: burning the
+        track's allowance of re-resolutions inside half a minute and leaving it stopped at the top, waiting
+        for the listener to press Play. That is the report this time.
+
+        So the exemption is a position above zero, and what protects a stream from this verdict is how far
+        into the track the player ever took the listener: a media is handed back from Ended, Error, Stopped
+        or NothingSpecial however little position it left behind, or from Playing while the position it
+        reports is still zero - and never from Opening or Buffering - and each hand-back is held a whole
+        moment after the one before it. What retires the verdict for good is being carried, which is
+        STREAM_CARRIED_MS of a track reported by the player and nothing less: a stream the listener was
+        hearing is out of this verdict's reach from the two seconds in, while a link that handed out four
+        hundred milliseconds and gave up is still this verdict's to hand back - which is the case that used
+        to be answered by a five-second re-resolution instead. Returns True when the media on the player has
+        just been replaced, which ends this tick's business with it.
+        """
+        if getattr(self, '_stream_dead', False):
+            return False
+        if self._stream_has_been_carried():
+            return False  # the listener was hearing this; only a position under the floor settles nothing
+        handed_over = getattr(self, '_stream_handoff_at', None)
+        if handed_over is None:
+            return False
+        now = time.monotonic()
+        since = now - handed_over
+        at_the_top = int(ms or 0) <= 0
+        last_back = getattr(self, '_stream_open_retried_at', None)
+        tries = getattr(self, '_stream_open_tries', 0)
+        # A media that has already fallen over is handed back whatever little position it left behind:
+        # an open that gave up at four hundred milliseconds has not carried anybody, and the link it
+        # failed on is the one the measurement says to try again. A media still reporting Playing is
+        # handed back only while it sits at the very top of the track, because Playing is also the state
+        # of an open that is working, and stopping and restarting one of those is the fault this verdict
+        # made once already.
+        fallen_over = state in (vlc.State.Ended, vlc.State.Error, vlc.State.Stopped,
+                                vlc.State.NothingSpecial)
+        silent_playing = state == vlc.State.Playing and at_the_top
+
+        def convict(because):
+            if trace.enabled():
+                trace.note(f"stream media never opened {because}: calling it dead and re-resolving "
+                           f"({tries} same-link tries spent on it)")
+            self._mark_stream_dead()
+            self._recover_stream_if_possible()
+            return False
+
+        if (fallen_over and tries >= STREAM_OPEN_RETRIES and last_back is not None
+                and (now - last_back) > STREAM_OPEN_RETRY_AFTER):
+            # The fast backstop, and the one the listener feels. Every free try at this link has been
+            # made, each has had its own moment since the one before it, and the media has fallen over
+            # again rather than opened - so the waiting is finished and the re-resolution is what is
+            # left, which is asked for now, about four and a half seconds after the hand-off, instead of
+            # at the timeout below. What the timeout is for is a media that never falls over at all: one
+            # that sits in Opening or Buffering reporting nothing, and that is still left alone until
+            # then, because waiting is the right answer for an open that may yet come good.
+            return convict(f"after all {tries} same-link tries")
+        if since > STREAM_OPEN_TIMEOUT:
+            return convict(f"inside {STREAM_OPEN_TIMEOUT} s")
+        if ((fallen_over or silent_playing)
+                and since > STREAM_OPEN_RETRY_AFTER * (tries + 1)
+                and (last_back is None or (now - last_back) > STREAM_OPEN_RETRY_AFTER)
+                and tries < STREAM_OPEN_RETRIES
+                and not getattr(self, '_stream_refetching', False)
+                and getattr(self, 'is_playing', False)):
+            return self._hand_the_stream_over_again()
+        return False
+
+    def _hand_the_stream_over_again(self):
+        """Put the link already on the player back in front of it, without resolving anything.
+
+        Not a reload. The same URL, minted for the same track, with the same headers the first hand-off
+        carried, because what the measurement says the player needs is to be pointed at that link again
+        a moment later - not at a fresh resolution, which mints a link with the same problem and spends
+        one of the track's tries to do it. Nothing else moves: the track, its row, the queue and the
+        position are untouched, and there is no position to lose, because this media never reported one.
+        The clock the verdicts above run on is deliberately not touched: it belongs to the hand-off, so
+        the whole business - both retries and the point where the link is given up on - stays bounded.
+        What is stamped is the clock the spacing between hand-backs is measured on, because a hand-back
+        starts an open of its own and the first thing that open reports is NothingSpecial - the same
+        state the verdict is otherwise looking for.
+        """
+        stream = getattr(self, '_loaded_stream', None)
+        if not stream or not getattr(self, 'vlc_instance', None) or not getattr(self, 'vlc_player', None):
+            return False
+        if self._player_belongs_to_another_pick():
+            # The same link of a track the listener has already replaced is not going to be put back in
+            # front of the player: that media would start playing while his new pick is on its way.
+            if trace.enabled():
+                trace.note(f"same-link retry of {stream[0]} dropped: "
+                           f"{getattr(self, '_pending_fetch_id', '')} owns the player now")
+            return False
+        url, user_agent = stream[1], stream[2]
+        self._stream_open_tries = getattr(self, '_stream_open_tries', 0) + 1
+        self._stream_open_retried_at = time.monotonic()
+        media = self.vlc_instance.media_new(url)
+        for option in stream_media_options(user_agent):
+            media.add_option(option)
+        self.vlc_player.set_media(media)
+        self.vlc_player.play()
+        self._stream_moved_at = None
+        if trace.enabled():
+            trace.note(f"stream media never opened: handing the same link to the player again "
+                       f"(try {self._stream_open_tries} of {STREAM_OPEN_RETRIES})")
+        return True
 
     def _note_stream_renewed_ok(self, ms):
         """Hand a track its allowance of self-healing tries back, but only once a re-resolution
@@ -5904,6 +6282,15 @@ class MainApp(BootstrapMixin,
             return False  # the player says this track is playing, so it is not this app's to replace
         if not getattr(self, 'is_playing', False):
             return False
+        if self._stream_refusal_is_pending():
+            # Whichever tick noticed the failure - the stream's own Error, an ending at the very top of
+            # the track, the stall rule - a media the listener has never been carried into is not this
+            # route's to fix while its tries at the SAME link are still unspent. An ending like that used
+            # to reach here on the first tick that reported it, well inside the moment and a half the
+            # retry waits, so the listener's track was re-resolved, the fresh link was refused the way
+            # fresh links are, and the allowance of three went round in under a minute leaving the track
+            # stopped at 0:00 with Play as the only way out. The retry owns this fault.
+            return False
         if getattr(self, '_stream_refetch_attempts', 0) >= STREAM_REFETCH_LIMIT:
             return False
         return self._renew_loaded_stream()
@@ -5935,8 +6322,11 @@ class MainApp(BootstrapMixin,
         playback_index, the row in the list, shuffle_history, the stop-after state and the
         next-track read-ahead are all left exactly as they were, and _pending_fetch_id is the
         same guard play_result() uses, so a track the user picks during the refresh wins the
-        player. _ended_trigger is held up for the duration so the dying media cannot spend
-        itself as an "ended" track and move the playlist on mid-swap.
+        player - and the guard only works one way, because this function writes its own track's id
+        into it: a refresh that has not started yet but is started after the pick would claim the
+        player for the track the listener just replaced, which is what it did (see
+        _player_belongs_to_another_pick). _ended_trigger is held up for the duration so the dying
+        media cannot spend itself as an "ended" track and move the playlist on mid-swap.
 
         The yt-dlp call runs on its own thread exactly as play_result()'s bg_fetch does, and it
         is that thread - not the GUI thread - that calls set_media and play: the thread that
@@ -5947,6 +6337,13 @@ class MainApp(BootstrapMixin,
         a refresh is running or has just been started. force is for the listener asking for it
         directly - a Play press - which is rate limited by a thumb rather than by a dragged seek
         bar, and so does not have to wait out the cooldown.
+
+        The URL handed to the fresh media is not always a newly minted one. A reload asks for its
+        track the same way a click does - the URL resolved ahead of it, then the ask already running
+        for it, then yt-dlp - because a Play press is a listener asking for the music, and the search
+        that put the row on screen may have resolved that very row seconds earlier and never been
+        asked for it. The URL already on the player is the one exception: it is the thing being
+        replaced, and reusing it would reload the fault instead of the track.
         """
         stream = getattr(self, '_loaded_stream', None)
         if not stream or not getattr(self, 'vlc_instance', None) or not getattr(self, 'vlc_player', None):
@@ -5954,6 +6351,15 @@ class MainApp(BootstrapMixin,
         if getattr(self, '_stream_refetching', False):
             return True  # one refresh in flight per dead stream; a second scrub only adds a position
         vid_id = stream[0]
+        if self._player_belongs_to_another_pick():
+            # The listener has started another track and that pick owns the player, so this refresh is
+            # dropped rather than started: it writes its own id into _pending_fetch_id, and the ask
+            # that says so last is the one that lands - which is how the track that was playing before
+            # the click ended up playing instead of the one that was clicked.
+            if trace.enabled():
+                trace.note(f"stream reload of {vid_id} dropped: {getattr(self, '_pending_fetch_id', '')} "
+                           "owns the player now")
+            return False
         if getattr(self, '_stream_refetch_attempts', 0) >= STREAM_REFETCH_LIMIT:
             return False  # _mark_stream_dead has already said so in the status line
         last_try = getattr(self, '_stream_renew_started_at', None)
@@ -5995,8 +6401,29 @@ class MainApp(BootstrapMixin,
         self._on_status_update(f"Re-fetching stream: {title}...", False, "#3B8ED0")
 
         def bg_renew():
+            # The same three doors the click walks through, in the same order: a URL resolved ahead of
+            # this moment, an ask already running for this track, and only then an ask of this reload's
+            # own. A listener whose Play press lands on a stream that gave out is asking for the music,
+            # not for a fresh trip to YouTube - and the search that put the track in front of them may
+            # well have resolved this very row seconds ago and never been asked for it. The URL already
+            # on the player is turned down here because it is the one being replaced.
+            old_url = stream[1]
+            prefetched = self._take_prefetched_stream(vid_id)
+            if prefetched and prefetched[0] == old_url:
+                prefetched = None
+            if not prefetched:
+                prefetched = self._await_prefetched_stream(vid_id, PREFETCH_JOIN_WAIT)
+                if prefetched and prefetched[0] == old_url:
+                    prefetched = None
             try:
-                url, user_agent = resolve_stream_url(vid_id)
+                if prefetched:
+                    url, user_agent, url_age = prefetched
+                    if trace.enabled():
+                        trace.note(f"stream reload of {vid_id} took the URL already resolved for it - "
+                                   f"URL {url_age:.1f} s old")
+                else:
+                    url, user_agent = resolve_stream_url(vid_id)
+                    url_age = 0.0
             except StreamFetchSupersededError:
                 # Another track was picked while this reload was running, and its own fetch owns
                 # the player now. The in-flight flag has to come off here: it is what lets the
@@ -6017,10 +6444,11 @@ class MainApp(BootstrapMixin,
             if getattr(self, '_pending_fetch_id', None) != vid_id:
                 return  # another track was started during the refresh; that one owns the player now
             media = self.vlc_instance.media_new(url)
-            media.add_option(f':http-user-agent={user_agent}')
+            for option in stream_media_options(user_agent):
+                media.add_option(option)
             self.vlc_player.set_media(media)
             self.vlc_player.play()
-            self._note_loaded_stream(vid_id, url, user_agent, 0.0, keep_pending_seek=True)
+            self._note_loaded_stream(vid_id, url, user_agent, url_age, keep_pending_seek=True)
             self._stream_refetching = False
             self._is_loading_stream = False
             self.stream_refreshed_signal.emit(True, title)
@@ -6043,7 +6471,20 @@ class MainApp(BootstrapMixin,
             return
         asked_frac = getattr(self, '_pending_stream_seek_frac', None)
         asked_ms = getattr(self, '_pending_stream_seek_ms', None)
-        asked_pause = bool(getattr(self, '_pending_stream_pause', False))
+        # A reload queues the pause the listener's own play state implied when it started, so a track
+        # that was stopped when the bar was dragged does not start up on its own. What it must never do
+        # is land that pause on a track the app is now being asked to play: the fetch outlives the state
+        # it was decided from, and a Play pressed while the yt-dlp run is going - or a reload this app
+        # started by itself on a track it believed was playing - would otherwise stop the fresh media
+        # the moment it reported Playing, which is what the listener hears as the self-healing pausing
+        # a track that had just got its stream. The wish is asked again here, at the moment it lands.
+        asked_pause = (bool(getattr(self, '_pending_stream_pause', False))
+                       and not bool(getattr(self, 'is_playing', False)))
+        if bool(getattr(self, '_pending_stream_pause', False)) and not asked_pause:
+            self._pending_stream_pause = False
+            if trace.enabled():
+                trace.note("reloaded stream would have landed paused, but the listener wants it "
+                           "playing: the queued pause is dropped, the queued position still lands")
         if asked_frac is None and asked_ms is None and not asked_pause:
             return
         started_at = getattr(self, '_pending_stream_seek_at', None)
@@ -6056,13 +6497,21 @@ class MainApp(BootstrapMixin,
             if player.set_position(asked_frac) not in (0, None):
                 return
             self._pending_stream_seek_frac = None
+            if trace.enabled():
+                trace.note("reloaded stream carries the listener to %.0f%% of the track"
+                           % (asked_frac * 100))
         elif asked_ms is not None:
             if player.set_time(int(asked_ms)) not in (0, None):
                 return
             self._pending_stream_seek_ms = None
+            if trace.enabled():
+                trace.note("reloaded stream carries the listener to %s"
+                           % _format_audio_duration(int(asked_ms) // 1000))
         if asked_pause:
             player.set_pause(1)
             self._pending_stream_pause = False
+            if trace.enabled():
+                trace.note("reloaded stream lands paused, the way the listener left it")
 
     def _on_stream_refreshed(self, ok, title):
         """The GUI-thread half of a stream refresh, reported from the thread that ran it."""
@@ -6207,6 +6656,13 @@ class MainApp(BootstrapMixin,
         # replay here would answer it from 0:00 instead - the listener's place thrown away because
         # the media happened to report the same state a real ending does.
         if self._stream_ended_short(total_ms, ms):
+            return False
+        if getattr(self, '_loaded_stream', None) and not self._stream_has_been_carried():
+            # A stream the listener has never been carried into has not finished, whatever state it
+            # reports and whatever it says its own length was: there is no part of it that ran out.
+            # Calling it finished is what turned a Play press into a replay - the top of the track on a
+            # brand new URL - on the one piece of media that most wants the link it already has tried
+            # again, and it is why a track that never started could not be started by the play button.
             return False
         return True
 
@@ -6424,18 +6880,29 @@ class MainApp(BootstrapMixin,
                 # Resolved seconds ago by the prefetch thread? Use that and skip yt-dlp
                 # entirely - this is what removes the gap at a changeover.
                 prefetched = self._take_prefetched_stream(vid_id)
+                if not prefetched:
+                    # Or is it still being resolved - the search that warmed this row, or a read-ahead
+                    # that started before the click got here? That answer is already on its way and
+                    # arrives sooner than a second ask of the same track would.
+                    prefetched = self._await_prefetched_stream(vid_id, PREFETCH_JOIN_WAIT)
                 if prefetched:
                     url, user_agent, url_age = prefetched
                 else:
                     url, user_agent = resolve_stream_url(vid_id)
                     url_age = 0.0
+                if trace.enabled():
+                    if prefetched:
+                        trace.note(f"stream for {vid_id} was already resolved - URL {url_age:.1f} s old")
+                    else:
+                        trace.note(f"stream for {vid_id} resolved by the click's own ask")
 
                 # If another stream request started while fetching, ignore this one
                 if getattr(self, '_pending_fetch_id', None) != vid_id:
                     return
 
                 media = self.vlc_instance.media_new(url)
-                media.add_option(f':http-user-agent={user_agent}')
+                for option in stream_media_options(user_agent):
+                    media.add_option(option)
                 self.vlc_player.set_media(media)
                 if paused_at_start:
                     self.vlc_player.audio_set_mute(True)
@@ -6513,18 +6980,37 @@ class MainApp(BootstrapMixin,
             # the same search. (bg_fetch used to raise search_failed_signal from here as well.)
             self._on_status_update(f"No stream for {title} - YouTube would not answer for this track. "
                                    "Pick it again, or try another row.", False, "#E31E24")
+            self._release_stream_pick(vid_id)
             return
         if getattr(self, '_pending_fetch_id', None) != vid_id:
             return  # a newer pick owns the player now
         if not getattr(self, 'search_results', None):
+            self._release_stream_pick(vid_id)
             return  # a single track opened by url has no list to walk on through
         if int(getattr(self, 'stop_after_current', STOP_AFTER_OFF)):
+            self._release_stream_pick(vid_id)
             return  # the listener asked the list to stop on that track
         if int(getattr(self, '_stream_skip_streak', 0)) >= STREAM_ADVANCE_SKIP_LIMIT:
+            self._release_stream_pick(vid_id)
             return
         self._stream_skip_streak = int(getattr(self, '_stream_skip_streak', 0)) + 1
         self._on_status_update(f"Skipping {title} - no stream available.", False, "#E31E24")
         self.play_next()
+
+    def _release_stream_pick(self, vid_id):
+        """Give the player back to whatever is actually on it, once an ask for another track has
+        finished failing.
+
+        `_pending_fetch_id` is the pick's claim on the player, and `_player_belongs_to_another_pick()`
+        stands every automatic recovery down while it names a track other than the media loaded. That
+        is what it is for - but a claim outlives its use the moment the ask for it is done for: the
+        media on the player is the previous track's, nothing else is coming, and a claim nobody intends
+        to honour would leave that media unable to reload itself for the rest of the session, with the
+        listener staring at a stopped track whose Play button does nothing. Cleared only when this is
+        still the current claim, so a newer pick's claim is never disturbed.
+        """
+        if getattr(self, '_pending_fetch_id', None) == vid_id:
+            self._pending_fetch_id = None
 
     def eventFilter(self, obj, event):
         if event.type() == event.Type.KeyPress:
@@ -6855,7 +7341,18 @@ class MainApp(BootstrapMixin,
             elif state == vlc.State.Ended:
                 # ONLY trigger auto-advance if this track actually played and hasn't triggered ended yet
                 if getattr(self, '_has_played_current', False) and not getattr(self, '_ended_trigger', False) and getattr(self, 'is_playing', False):
-                    if self._stream_ended_short(total_ms, ms) and self._recover_stream_if_possible():
+                    if self._stream_ended_short(total_ms, ms) and self._stream_refusal_is_pending():
+                        # Held, and nothing else. Media the listener has never been carried into has not
+                        # finished, and this branch is not the one that reloads it either: its try at the
+                        # SAME link is what owns the fault, and that try waits the measured moment and a
+                        # half. Held exactly the way a reload holds an ending - the two flags the fresh
+                        # media clears itself - so the ending is spent on the retry instead of moving the
+                        # playlist on past a track that has never made a sound. Without this, the refusal
+                        # the reload turns down fell straight through to the rules below and advanced: the
+                        # listener's track was skipped by its own failure.
+                        self._ended_trigger = True
+                        self._has_played_current = False
+                    elif self._stream_ended_short(total_ms, ms) and self._recover_stream_if_possible():
                         # A stream whose URL gave out mid-track reports the same Ending as a track
                         # that finished, so this one is held rather than advanced: the track the
                         # listener was hearing is the one worth saving. The fresh media reporting
