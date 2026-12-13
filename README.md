@@ -25,6 +25,14 @@ I don't want to deal with spotify's ads (Or pay for premium), and youtube playli
 
 [CLI Version Readme](#cli-version-readme)
 
+[Privacy](#privacy)
+
+## Privacy
+
+yt-msd has no account, no analytics, and no telemetry. It does not send your information anywhere else. The only outside servers it contacts are Youtube's servers, through yt-dlp, and Apple/Deezer servers if you have album art on. Sync functions are local network only. I do not collect any form of your information.
+
+The whole policy is in [PRIVACY.md](PRIVACY.md).
+
 # GUI Version Readme
 
 The GUI version is the main, and most advanced version of the program. It is a windows application, that can be installed by running "yt-msd-setup.exe" from the latest release.
