@@ -16,7 +16,10 @@ get reviewed together.
 
 `3.4/` is the revision that was reviewed before the privacy-policy request; it is kept for the
 history of the submission only. **Only one version folder goes into a new-package PR** - at the
-moment that is `4.1/`.
+moment that is `4.1/`, and on the PR branch `3.4/` is deleted so that `4.1/` is the only folder
+under `manifests/t/therealMKD/yt-msd/`. The PR title must read `New package: therealMKD.yt-msd
+version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `PrivacyUrl` to resolve.
+
 
 ## What a submission needs to carry
 
