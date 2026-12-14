@@ -31,6 +31,17 @@ version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `Privacy
   information, and the submission must link it. yt-msd sends searches to YouTube, asks three album-art
   services about artist and title, asks GitHub for newer versions, and moves files across the local
   network - so 1.5 applies. `PRIVACY.md` covers all four, and `PrivacyUrl` points at it.
+- **`Dependencies.PackageDependencies` naming `yt-dlp.yt-dlp`.** yt-msd does not bundle yt-dlp and
+  cannot search or download without it, so the existing WinGet package is declared as a dependency at
+  the root of the installer manifest (a root-level `Dependencies` applies to every installer in the
+  file). `GUI Source Code/yt_msd/ytdlp/install.py` keeps the same id in `YTDLP_WINGET_ID`, and
+  `winget show --id yt-dlp.yt-dlp` confirms the id resolves in the public source.
+- **A description that says what the product really does with yt-dlp.** Repository policy
+  [1.1](https://learn.microsoft.com/windows/package-manager/package/windows-package-manager-policies#11-distinct-function--value-accurate-representation)
+  is accurate representation, so the default-locale `Description` must not say yt-dlp is merely
+  "already installed on your system": `GUI Source Code/README.md` records that yt-msd installs yt-dlp
+  through WinGet when it is absent and checks for and applies a newer yt-dlp on each start. Both of
+  those are disclosed in the `Description`, together with the manual "Update with Winget" button.
 - **An installer hash that matches the release asset.** GitHub reports the SHA-256 of every release
   asset in the `digest` field of the releases API, and it is the real hash of the file:
 
