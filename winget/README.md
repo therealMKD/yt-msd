@@ -36,12 +36,26 @@ version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `Privacy
   the root of the installer manifest (a root-level `Dependencies` applies to every installer in the
   file). `GUI Source Code/yt_msd/ytdlp/install.py` keeps the same id in `YTDLP_WINGET_ID`, and
   `winget show --id yt-dlp.yt-dlp` confirms the id resolves in the public source.
-- **A description that says what the product really does with yt-dlp.** Repository policy
+- **No dependency for ffmpeg, because ffmpeg is inside the installer.** `build_gui_exe.py`
+  (`ffmpeg_pair()`) collects a real `ffmpeg.exe` + `ffprobe.exe` pair on the build machine and carries
+  it into the one-folder build, so an installed copy ends up with both files in
+  `%LOCALAPPDATA%\Programs\yt-msd\_internal` (139 MB each in 4.1). `yt_msd/audio/probe.py` runs that
+  bundled pair, `yt_msd/ytdlp/runner.py` and `yt_msd/ytdlp/batch.py` pass yt-dlp a `--ffmpeg-location`
+  pointing at it, and the bootstrap `build_gui_exe.py` writes into the entry script puts that folder on
+  `PATH`. Having ffmpeg on the **build** machine is a build-time need
+  (`requirements-build.txt`), not an end-user one, so nothing is declared for it. If bundling ever
+  stops, the package to name is `Gyan.FFmpeg` - the ffmpeg package in the public source, 9.1 as of
+  2026-12-14 - and the `Description` and `PRIVACY.md` have to change with it.
+- **A description that says what the product really does with yt-dlp and with ffmpeg.** Repository
+  policy
   [1.1](https://learn.microsoft.com/windows/package-manager/package/windows-package-manager-policies#11-distinct-function--value-accurate-representation)
-  is accurate representation, so the default-locale `Description` must not say yt-dlp is merely
-  "already installed on your system": `GUI Source Code/README.md` records that yt-msd installs yt-dlp
-  through WinGet when it is absent and checks for and applies a newer yt-dlp on each start. Both of
-  those are disclosed in the `Description`, together with the manual "Update with Winget" button.
+  is accurate representation, and two claims in the submitted description were wrong. yt-dlp is not
+  merely "already installed on your system" - yt-msd installs it through WinGet when it is absent and
+  checks for and applies a newer one on each start, which `GUI Source Code/README.md` records and the
+  `Description` now discloses along with the manual "Update with Winget" button. And ffmpeg is not
+  something the user has to install at all - it ships inside this installer. `PRIVACY.md` sections 4.3
+  and 9 and the "Downloading fails" troubleshooting note in `GUI Source Code/README.md` were corrected
+  to say the same thing, because the reviewers read the product documentation as well as the manifest.
 - **An installer hash that matches the release asset.** GitHub reports the SHA-256 of every release
   asset in the `digest` field of the releases API, and it is the real hash of the file:
 
@@ -68,7 +82,11 @@ version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `Privacy
    winget validate --manifest .\4.1
    ```
 
-5. Test the install end to end: `winget install --manifest .\4.1`.
+5. Test the install end to end: `winget install --manifest .\4.1` - which now installs `yt-dlp.yt-dlp`
+   first when it is missing, because it is a declared dependency. Then confirm the bundled pair is
+   still being carried:
+   `Get-ChildItem "$env:LOCALAPPDATA\Programs\yt-msd\_internal" -Filter ff*.exe` should list
+   `ffmpeg.exe` and `ffprobe.exe`. That listing is what justifies ffmpeg staying out of `Dependencies`.
 6. Copy the new version folder into `manifests/t/therealMKD/yt-msd/` on the PR branch of the fork,
    commit, and push. For a **new** package the whole submission stays in that one open PR; when the
    version changes, the folder name changes with it and the PR title should be edited to match

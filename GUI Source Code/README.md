@@ -346,10 +346,11 @@ If the instructions listed don't fix the issue, create an issue report in this r
 Uninstall and reinstall, getting the latest version from [releases](https://github.com/therealMKD/yt-msd/releases/latest).
 
 ### Downloading fails (Repeatedly attempts to download)
-Either ffmpeg, or yt-dlp is not installed. 
-1. Verify that both yt-dlp and ffmpeg are installed. Open terminal, and run `winget list ffmpeg`, and `winget list yt-dlp`. Both commands should give results. If the result is `No installed package found matching input criteria`, then install the package with `winget install yt-dlp`, or `winget install ffmpeg`.\
+Either ffmpeg is missing from the install folder, or yt-dlp is not installed. 
+1. Yt-dlp is the one program that has to be installed separately. Open terminal, and run `winget list yt-dlp`. That command should give a result. If the result is `No installed package found matching input criteria`, then install the package with `winget install yt-dlp`. Yt-msd will also install it for you on first run.
+   Ffmpeg does not need to be installed at all. Yt-msd ships its own `ffmpeg.exe` and `ffprobe.exe` inside the install folder (`%LOCALAPPDATA%\Programs\yt-msd\_internal`) and points yt-dlp at that copy, so an empty `winget list ffmpeg` is normal and installing ffmpeg from winget changes nothing. If that folder has lost its ffmpeg.exe - an antivirus quarantine, a manual delete - reinstall yt-msd rather than installing ffmpeg.
    Note that yt-msd is designed to update yt-dlp automatically. Google commonly updates youtube, and then breaks yt-dlp.
-2. If yt-dlp and ffmpeg BOTH exist, but downloads still don't work, Google probably broke yt-dlp again, and a new release hasn't been pushed yet. Your only option is to wait, since yt-msd is hard coded to look for `yt-dlp.yt-dlp`, so if you use `yt-dlp.yt-dlp.nightly` instead, yt-msd will ignore it. You can expect an update to happen within 24 hours or so. Additionally, make sure ffmpeg is updated, by running `winget upgrade ffmpeg`.
+2. If yt-dlp and ffmpeg BOTH exist, but downloads still don't work, Google probably broke yt-dlp again, and a new release hasn't been pushed yet. Your only option is to wait, since yt-msd is hard coded to look for `yt-dlp.yt-dlp`, so if you use `yt-dlp.yt-dlp.nightly` instead, yt-msd will ignore it. You can expect an update to happen within 24 hours or so. Additionally, the ffmpeg that yt-msd ships is refreshed when yt-msd itself updates, so there is no ffmpeg upgrade to run.
 
 ### Youtube Search or playback fails
 Yt-dlp is outdated.

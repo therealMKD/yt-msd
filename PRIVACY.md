@@ -107,7 +107,7 @@ Sync is the one part of yt-msd that talks to other machines, and by design it ca
 
 ### 4.3 The programs yt-msd runs for you
 
-yt-msd does not contain a YouTube downloader of its own. It drives programs you install - **yt-dlp** for searching and downloading, **ffmpeg / ffprobe** for loudness and trimming, **VLC** for playback - and hands each of them exactly what the job needs: the search words, the URL, the file path. It does not pass them your settings file, your sync chains or anything else about you. What those programs send over the network themselves, and how they handle it, is governed by their own policies.
+yt-msd does not contain a YouTube downloader of its own. It drives other programs, and hands each of them exactly what the job needs: the search words, the URL, the file path. **yt-dlp** does the searching and downloading, and is the one program that has to be installed apart from yt-msd - by winget on a first run, as [section 3.4](#34-what-it-changes-outside-its-own-files) says, or by you. **ffmpeg and ffprobe** do the loudness measurement, the silence trimming and the transcoding, and those two come inside the yt-msd installer and are run from the program's own folder; yt-msd never downloads them, and does not look for a copy installed somewhere else first. **VLC** does the playback and is installed separately by you. yt-msd does not pass any of them your settings file, your sync chains or anything else about you. What those programs send over the network themselves, and how they handle it, is governed by their own policies.
 
 ## 5. Credentials, cookies, and accounts
 
@@ -156,7 +156,7 @@ it does not collect telemetry or usage statistics; it does not phone home about 
 | Apple (iTunes Search) and Deezer, plus MusicBrainz and the Cover Art Archive on the phone | artist and title text for a recording it needs a picture of, one lookup each, cached so it is not asked twice | each service's own policy. These are public, key-free search endpoints, and the program names itself in the User-Agent each one asks for |
 | GitHub | the version check described in [section 4.1](#41-out-to-the-internet), and the update download if you take one | GitHub's Privacy Statement |
 | Microsoft (winget, Windows) | whatever winget and Windows send when they install or update yt-dlp, show a firewall prompt, or run the program | Microsoft's Privacy Statement |
-| yt-dlp, ffmpeg, VLC | the search words, the URL, the file paths - nothing else | those programs' own policies and documentation |
+| yt-dlp (installed with winget), ffmpeg and ffprobe (shipped inside the yt-msd installer), VLC (installed separately) | the search words, the URL, the file paths - nothing else | those programs' own policies and documentation |
 
 ## 10. Children
 
