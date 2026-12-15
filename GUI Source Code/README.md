@@ -3,7 +3,7 @@
 This is the full readme for the GUI version, with information on every single feature inside of yt-msd. For the CLI readme, go back to the main readme, at the bottom.
 
 >[!WARNING]
->I'm currently in the process of a few minor updates, along with other stuff. Because of that, this readme is not complete, and some information may be subject to change. This warning will be removed once the readme is finished. I'm writing this readme by hand, because I refuse to use AI for my docs (ironic since the program is vibe coded), so bear with me. I'm also currently waiting on my winget package to be accepted (So far it's been a month and counting). This HAS been updated for the 3.5 update. I'm currently operating under "whenever I feel like it" for README updates. I dislike making readmes, so that's not very often.
+>I'm currently in the process of a few minor updates, along with other stuff. Because of that, this readme is not complete, and some information may be subject to change. This warning will be removed once the readme is finished. I'm writing this readme by hand, because I refuse to use AI for my docs (ironic since the program is vibe coded), so bear with me. I'm currently operating under "whenever I feel like it" for README updates. I dislike making readmes, so that's not very often.
 
 ## Table of Contents
 This is the main table of contents, these main sections also have their own tables of contents for subsections.
@@ -22,7 +22,9 @@ This is the main table of contents, these main sections also have their own tabl
 [Musicbee Plugin](#musicbee-plugin)
 
 ## Exe Version
-Go to [releases](https://github.com/therealMKD/yt-msd/releases/latest) and download `yt-msd-setup.exe`.\
+You can install yt-msd with winget, using `winget install therealmkd.yt-msd`
+
+Or you can go to [releases](https://github.com/therealMKD/yt-msd/releases/latest) and download `yt-msd-setup.exe`.\
 Once it is downloaded, double click to run it, and start the installation. If windows gives you a warning, you can safely click "Run Anyway". There is a virustotal link in the releases if you want to be sure the file is not malicious.
 
 Proceed through the installer, making the choices you want. **If you plan to use the MusicBee plugin, I would recommend not changing the default installation path.**
