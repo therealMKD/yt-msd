@@ -80,7 +80,7 @@ This project makes no guarantees about legacy support, only the latest release i
 
 First of all, sync *should* work as far back to `PRE-2.5`, when it was first added. I haven't changed the core majorly, and obviously most modern features won't work, but the basic sync actions should still be operational. 
 
-Any version older than `RELEASE-3.0` will not be able to play videos, and quite possibly won't be able to search. This is because of yt-dlp previously being bundled with the program until 3.0, when it was made updatable through winget. Yt-dlp constantly updates because Google keeps changing youtube and breaking it, so old versions of yt-msd will have non functional versions of yt-dlp. If you really really want to use yt-msd 1.0 or a different pre-3.0 version, use the python edition, so you can update yt-dlp. Otherwise it won't work.
+Any version older than `RELEASE-4.1` will not be able to play videos, and quite possibly won't be able to search. This is due to Google changing the way I have to call to get streams, making the previous implementation of yt-dlp cause permanent, unresolvable fetching failed errors. Most of the time, the latest version is the only one that will actually fetch streams properly. In fact, a decent amount of the time, the reason for a new version is YouTube breaking stream fetching again.
 
 # CLI Version Readme
 
