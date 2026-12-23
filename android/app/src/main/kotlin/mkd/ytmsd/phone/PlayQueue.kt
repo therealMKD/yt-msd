@@ -173,12 +173,27 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
      * phone with a search word typed in. The rows on the screen keep the numbers they had; the standing
      * track is the one extra name, at the end, where a Next that has walked the visible rows comes back
      * around to it.
+     *
+     * What the shuffle has played carries over the same way, as names and not as numbers. A sync fills the
+     * list on the screen a file at a time, and every file that lands runs through here: a session that threw
+     * its order away on each one of them is a shuffle that starts again with the tracks it has just played,
+     * and a bar whose Previous says nothing came before this one in the middle of a folder. The tracks heard
+     * come back at the numbers the new list gives them, in the order they were heard, with the standing track
+     * last - the place [previous] walks back from. A list that holds none of them - another tab's rows -
+     * leaves no order behind, which is the rebuilt order a tab switch asks for.
      */
     fun reseed(names: List<String>, keep: String? = null): Int {
+        val heard = history.mapNotNull { this.names.getOrNull(it) }
         this.names = if (keep != null && keep !in names) names + keep else names
         history.clear()
         index = keep?.let { this.names.indexOf(it) } ?: -1
-        if (shuffled && index >= 0) history.add(index)
+        if (shuffled) {
+            heard.mapNotNull { name -> this.names.indexOf(name).takeIf { at -> at >= 0 } }
+                .distinct()
+                .filter { at -> at != index }
+                .forEach { at -> history.add(at) }
+            if (index >= 0) history.add(index)
+        }
         return index
     }
 

@@ -1552,6 +1552,14 @@ class SyncViewModel : ViewModel() {
                 // A cancel came between this chain's place in the queue and its turn. It does not start,
                 // and it says nothing: the person pressed Cancel, and Cancel is what answered - and Cancel
                 // took the whole note with it, so there is nothing left here to put right.
+                //
+                // Nothing left, that is, unless the cancel and this cycle wrote the note at the same moment:
+                // the press put this chain's name on the note, and the worker came round to this cycle before
+                // the cancel's clearing of the note landed. A name standing here afterwards is a card that
+                // says "queued" over a sync that is never going to run, and every Force Sync on that card is
+                // then answered with the note instead of with a sync - so a chain a cancel passed over takes
+                // its own name off the note on its way out, whichever of the two writes landed first.
+                _queued.value = _queued.value - chain.key
                 return@submit
             }
             if (store.find(chain.key) == null) {
@@ -1989,14 +1997,24 @@ class SyncViewModel : ViewModel() {
     /**
      * Put a chain's host list on the player, in the shape that chain keeps.
      *
-     * The player plays one chain at a time, and the chain it plays is the one that last synced: a phone
-     * whose cards are four PCs and whose player is a fifth list is a phone whose player is not showing
-     * the thing the person just synced.
+     * The list the sync pulled is published either way, so the chain's tab is the folder as it now stands the
+     * moment the person presses it. What the sync does not get to do is move the player: the chain that just
+     * synced is not the chain the person is listening to. A phone whose person pressed a tab is a phone whose
+     * person chose a tab, and a timed pass - or a Force Sync pressed on the Sync page, the other page in the
+     * app - that filled the player page with another machine's folder in the middle of a shuffle took the list
+     * out from under the bar that was walking it. The bar's Next is then a file of a folder the screen is not
+     * showing, its Previous is a track the shuffle has already played, and the row it was standing on is gone.
+     *
+     * The one case a sync still chooses the tab is the case where the player has no chain to show: nothing
+     * chosen yet, and the YouTube search tab, which is what a phone with no chain on the screen is showing.
+     * The files of a chain that has just finished its first sync are otherwise on the phone and nowhere to
+     * press them.
      */
     private fun showChain(chain: PhoneChain, host: List<HostFile>) {
         _hostLists.value = _hostLists.value + (chain.key to host)
         publishTabs()
-        selectTab(chain.key)
+        val shown = _playing.value
+        if (shown == null || shown.key == chain.key) selectTab(chain.key)
     }
 
     /**
@@ -2053,10 +2071,24 @@ class SyncViewModel : ViewModel() {
         }
     }
 
-    /** Where a track's copy lives on this phone, in the shape the chain being played keeps it. */
+    /**
+     * Where a track's copy lives on this phone, in the shape the chain being played keeps it.
+     *
+     * The chain showing is the first place the file is looked for, and it is where it lies for every press that
+     * comes off the tab's own rows. The second look is for the session standing on a file of a chain the window
+     * has moved off: the bar's Play puts that file on the player again - a finished track replayed from the
+     * top, a paused one taken up - and the tab pressed since then has no such file in its folder. Answering
+     * `not on the phone yet` about it was a lie: the bytes are on the phone, they are in another chain's
+     * folder, and the chain that is holding them is the only answer there is.
+     */
     fun fileFor(track: Track): File {
         val chain = _playing.value ?: return File(track.local)
-        return File(folderFor(chain), track.local)
+        val shown = File(folderFor(chain), track.local)
+        if (shown.isFile) return shown
+        val home = _chains.value.firstOrNull {
+            it.key != chain.key && File(folderFor(it), track.local).isFile
+        } ?: return shown
+        return File(folderFor(home), track.local)
     }
 
     /**

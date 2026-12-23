@@ -3420,7 +3420,27 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // A session already standing on the pool is named by the pool, and that name is the one to keep.
         if (current.contains(ShufflePool.SEPARATOR)) return current
         // A session coming onto the pool stands on a file of the tab it is on, and the pool names its chain.
-        return model.playingChainOrNull()?.let { ShufflePool.key(it.key, name) } ?: name
+        // The chain named is the one holding the file: the tab showing when the file is one of the tab's own,
+        // and the chain the window moved off when it is not. Naming the tab for a file the tab does not hold
+        // writes a pool name for a file that lies nowhere, the session goes on standing on it (a list is
+        // allowed to keep one name it is not showing), and the bar's Next answers that row with `not on the
+        // phone yet` over a file the phone is holding in another chain's folder.
+        val home = homeChainOf(name) ?: model.playingChainOrNull() ?: return name
+        return ShufflePool.key(home.key, name)
+    }
+
+    /**
+     * The chain whose folder is holding [name], and null when no chain's folder holds it.
+     *
+     * The tab showing answers first: a file of the tab is a file of that chain whatever else the phone holds -
+     * two PCs' `Sermon 12.mp3` are two files, and the one on the screen is the one being looked at. Past that
+     * it is whichever chain is holding one, which is the file the session went on standing on after the window
+     * moved off the tab it came from.
+     */
+    private fun homeChainOf(name: String): PhoneChain? {
+        val shown = PlayerTabs.chainFor(model.selectedTabKey.value, model.chains.value)
+        if (shown != null && File(model.folderFor(shown), name).isFile) return shown
+        return model.chains.value.firstOrNull { File(model.folderFor(it), name).isFile }
     }
 
     /**

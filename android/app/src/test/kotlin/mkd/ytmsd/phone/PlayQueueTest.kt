@@ -251,6 +251,26 @@ class PlayQueueTest {
     }
 
     @Test
+    fun `a shuffle keeps the order it made when the list it plays out of grows`() {
+        // A sync fills the tab's list a file at a time, and every file that lands reseeds the session with the
+        // rows now on the screen. The order the shuffle had made is the person's evening: a session that threw
+        // it away on each landing starts handing back the tracks it has already played, and the one file the
+        // sync just pulled is the file the shuffle cannot reach because the shuffle has forgotten everything
+        // else it has heard. So: with the whole short list heard and one new file in the folder, the only file
+        // the shuffle can pick is the new one.
+        val queue = PlayQueue(listOf("a", "b", "c"))
+        queue.toggleShuffle()
+        queue.select("a")
+        queue.select("b")
+        queue.select("c")
+        queue.reseed(listOf("a", "b", "c", "d"), keep = "c")
+        assertEquals("the list did not grow", listOf("a", "b", "c", "d"), queue.names)
+        assertEquals("the session lost the track that is playing", "c", queue.current())
+        assertEquals("the file that just landed is not the only one the shuffle has left to play",
+            3, queue.next() ?: -1)
+    }
+
+    @Test
     fun `the queue takes the list on the screen, and keeps standing on the track that is playing`() {
         val queue = PlayQueue(emptyList())
         queue.reseed(names)

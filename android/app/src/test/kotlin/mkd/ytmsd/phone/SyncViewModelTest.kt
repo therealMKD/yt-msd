@@ -954,6 +954,90 @@ class SyncViewModelTest {
         }
     }
 
+    /**
+     * The sync the person is not looking at.
+     *
+     * A timed pass, or a Force Sync pressed on the Sync page - the other page in the app - that finishes behind
+     * their back used to fill the player page with that chain's folder. That took the list out from under the
+     * bar walking it: the shuffle lost the order it had made, its Previous lost the tracks behind it, and the
+     * file still playing became a file of a folder the screen had stopped showing, which the bar answered by
+     * saying the file was not on the phone at all. The list the sync pulled belongs on that chain's own tab.
+     */
+    @Test
+    fun `a sync that finishes does not move the player off the tab the person is standing on`() {
+        val scene = hosted("ytmsd-phone-sync-keeps-tab")
+        try {
+            val front = scene.connect("Front Room")
+            scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
+            assertTrue("the second chain's first sync never finished: " + scene.model.status.value.text,
+                await { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > 0L })
+            val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
+            assertEquals("a chain's first sync moved the player off the tab it was standing on", front.key,
+                scene.model.playingChainOrNull()?.key)
+
+            // The person is standing on the Front Room's songs when a pass of the Kitchen's folder finishes.
+            scene.model.selectTab(front.key)
+            val before = kitchen.lastSynced
+            scene.model.forceSync(kitchen)
+            assertTrue("the Kitchen's sync never finished: " + scene.model.status.value.text,
+                await(30_000) {
+                    (scene.model.chains.value.firstOrNull { it.key == kitchen.key }?.lastSynced ?: 0L) > before &&
+                        scene.model.syncingKey.value == null
+                })
+            assertEquals("the sync moved the player off the tab the person is standing on", front.key,
+                scene.model.playingChainOrNull()?.key)
+            assertEquals("the sync rewrote the list the player is showing: " + scene.model.tracks.value,
+                listOf("one.mp3", "two.mp3"), scene.model.tracks.value.map { it.name })
+
+            // And the folder it pulled is not lost - it is published, so the tab the person presses next is
+            // that chain's folder as this sync left it.
+            val pulled = scene.model.shuffleRowsAcrossTabs()
+                .filter { it.chainKey == kitchen.key }.map { it.track.local }
+            assertTrue("the sync published no list for the chain it pulled: $pulled",
+                pulled.containsAll(listOf("one.mp3", "two.mp3")))
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * The file of a chain the player has moved off.
+     *
+     * The bar keeps the file it is playing when the window goes on to another tab - the person pressed a tab,
+     * they did not stop the track - and the bar's Play puts that file on the player again. Asked for it while
+     * the player was showing a different chain, the phone used to answer `not on the phone yet`, because it
+     * looked in the folder of the tab on the screen and nowhere else. The bytes were on the phone the whole
+     * time, in the other chain's folder.
+     */
+    @Test
+    fun `the file of a chain the player has moved off is still the phone's file`() {
+        val scene = hosted("ytmsd-phone-file-of-another-tab")
+        try {
+            val front = scene.connect("Front Room")
+            File(scene.model.folderFor(front), "front-only.mp3").writeBytes(ByteArray(1_024))
+            scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
+            assertTrue("the second chain's first sync never finished: " + scene.model.status.value.text,
+                await { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > 0L })
+            val kitchen = scene.model.chains.value.first { it.name == "Kitchen" }
+
+            // The window is on the Kitchen's songs now, and the file the bar is standing on is a Front Room one.
+            scene.model.selectTab(kitchen.key)
+            val held = scene.model.fileFor(Track("front-only.mp3", 1_024L, "", "front-only.mp3"))
+            assertEquals("the file of the chain the player moved off was looked for in the wrong folder",
+                File(scene.model.folderFor(front), "front-only.mp3"), held)
+            assertTrue("and the phone is not holding it: " + held, held.isFile)
+
+            // A file of the tab showing is still found in that tab's own folder, whatever the other folders
+            // hold - two PCs' `one.mp3` are two files, and the one on the screen is the one being looked at.
+            scene.model.selectTab(front.key)
+            assertEquals("the file of the tab showing was looked for somewhere else",
+                File(scene.model.folderFor(front), "one.mp3"),
+                scene.model.fileFor(Track("one.mp3", 36L, "", "one.mp3")))
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun `a chain's rows are in the alphabet, whichever order the files arrived in`() {
         val scene = hosted("ytmsd-phone-alphabet")
@@ -1153,6 +1237,12 @@ class SyncViewModelTest {
     fun `Cancel Sync stops the chain that is running and the ones queued behind it, and the next sync runs`() {
         val scene = hosted("ytmsd-phone-cancel")
         try {
+            // The phone's own timer is put away for the length of this check. Its first pass lands three
+            // seconds after the view model starts, which is inside the window this check stands in, and a
+            // pass nobody ordered here becomes the chain the phone's one worker thread is busy with - which
+            // is exactly what the last line of this check asks about, and an answer the timer and the press
+            // both get to give. What is being asked is what a cancel and a Force Sync do.
+            scene.model.armAutoSync(0)
             val front = scene.connect("Front Room")
             scene.model.addRecordedChain("Kitchen", "5678", scene.host.port)
             assertTrue("Kitchen's first sync never finished: " + scene.model.status.value,
@@ -1176,7 +1266,9 @@ class SyncViewModelTest {
             // The next sync check - here the next Force Sync - runs. A cancel is a pause's opposite: it
             // stops what is running, and nothing after it.
             scene.model.forceSync(kitchen)
-            assertTrue("a Force Sync after a cancel did not run: " + scene.model.status.value,
+            assertTrue(
+                "a Force Sync after a cancel did not run: " + scene.model.status.value +
+                    "  syncing=" + scene.model.syncingKey.value + "  queued=" + scene.model.queuedSyncs.value,
                 await(30_000) { scene.model.chains.value.first { it.name == "Kitchen" }.lastSynced > kitchenSynced })
         } finally {
             scene.close()

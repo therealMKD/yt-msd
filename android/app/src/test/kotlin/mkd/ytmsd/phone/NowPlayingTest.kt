@@ -50,6 +50,7 @@ import androidx.core.view.children
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import org.junit.After
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -81,6 +82,13 @@ private const val PHONE_WINDOW = "w411dp-h891dp-port"
 /** A phone laid sideways - the window that cannot pay for a line of the bar's, and the window a person sees
  *  the now-playing sheet in too. */
 private const val LAND_WINDOW = "w891dp-h411dp-land"
+
+/**
+ * One of the big phones: the 6.9-inch flagship shape - 440 dp across its narrower edge and 956 dp up its
+ * taller one. The window the person asked for smaller now-playing controls on, and the window the app's own
+ * measures for a big phone are written against (see [Playbar.BIG_PHONE_SMALL_WIDTH_DP]).
+ */
+private const val BIG_WINDOW = "sw440dp-w440dp-h956dp-port"
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -856,6 +864,67 @@ class NowPlayingTest {
             "and so is the square's",
             Playbar.NOW_PLAYING_MODE_FRACTION, bar.stopAfterButton.fraction, 0f,
         )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the sheet's transport keeps its boxes on an ordinary phone`() {
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        val density = bar.resources.displayMetrics.density
+        assertEquals("the play button keeps the box the sheet was built at",
+            (Playbar.NOW_PLAYING_PLAY_DP * density).toInt(), bar.playButton.layoutParams.width)
+        assertEquals("and so does the button beside it",
+            (Playbar.NOW_PLAYING_PREV_DP * density).toInt(), bar.prevButton.layoutParams.width)
+        assertEquals("and so does the other one",
+            (Playbar.NOW_PLAYING_PREV_DP * density).toInt(), bar.nextButton.layoutParams.width)
+        assertEquals("and the glyph is drawn at the sheet's own fraction of its ink",
+            Playbar.NOW_PLAYING_TRANSPORT_FRACTION, bar.playButton.fraction, 0f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = BIG_WINDOW)
+    fun `the sheet's transport comes in a little on a big phone`() {
+        // The sheet's boxes were chosen on a phone of six and a half inches, and on the big ones the person
+        // read them as too large. They come in - the fields, the glyphs inside them, and the air under the row
+        // they ride in - and the queue's two modes do not, because those are already at the phone's touch
+        // floor. The bar under the list of files was never part of the ask and is not touched either.
+        val scene = opened()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        val density = bar.resources.displayMetrics.density
+        val shrink = Playbar.BIG_PHONE_SHEET_SCALE
+        // The boxes are rounded to the dp first, exactly as the bar rounds them, and then taken to pixels the
+        // way the bar's own `dp` does - a check that rounded once would disagree with the bar about a dp on a
+        // phone whose density is not a whole number.
+        val playBox = (Playbar.NOW_PLAYING_PLAY_DP * shrink).roundToInt()
+        val prevBox = (Playbar.NOW_PLAYING_PREV_DP * shrink).roundToInt()
+        assertEquals("the play button's field is the sheet's box shrunk for this phone",
+            (playBox * density).toInt(), bar.playButton.layoutParams.width)
+        assertEquals("and so is the button beside it",
+            (prevBox * density).toInt(), bar.prevButton.layoutParams.width)
+        assertEquals("and so is the other one",
+            (prevBox * density).toInt(), bar.nextButton.layoutParams.width)
+        assertEquals("the glyph comes in with its field, so the button is smaller and not the glyph",
+            Playbar.NOW_PLAYING_TRANSPORT_FRACTION * shrink, bar.playButton.fraction, 0f)
+        assertEquals("and the band the row rides in follows the row down",
+            (playBox * density).toInt() - (Playbar.ROW_OVERHANG_DP * density).toInt(),
+            (bar.openSheetButton.layoutParams as android.widget.FrameLayout.LayoutParams).height)
+        assertEquals("the shuffle keeps the touch floor on this phone as on every other",
+            (Playbar.NOW_PLAYING_SHUFFLE_DP * density).toInt(), bar.shuffleButton.layoutParams.width)
+        assertEquals("and so does the square",
+            (Playbar.NOW_PLAYING_STOP_DP * density).toInt(), bar.stopAfterButton.layoutParams.width)
+
+        // And the bar under the list of files is the bar it always was.
+        scene.window.closeNowPlayingForChecks()
+        settleWindow()
+        assertEquals("the bar under the list of files is drawn at the boxes it has always had",
+            (Playbar.BAR_PLAY_DP * density).toInt(), bar.playButton.layoutParams.width)
+        assertEquals("and its glyphs are drawn at the size they have always been drawn",
+            1f, bar.playButton.fraction, 0f)
     }
 
     @Test

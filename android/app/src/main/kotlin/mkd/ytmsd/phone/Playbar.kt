@@ -53,6 +53,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 /** The phone's play bar. One row of controls, the progress strip under them, both always on screen. */
 class Playbar(context: Context) : LinearLayout(context) {
@@ -648,11 +649,19 @@ class Playbar(context: Context) : LinearLayout(context) {
      */
     private fun applyNowPlaying() {
         val big = expanded
+        // The sheet's control boxes, in the dp this phone's sheet is drawn at. A big phone takes a little off
+        // them (see [sheetScale]); every other phone is laid out at the boxes the sheet was built with, at a
+        // shrink of 1. The ink, the field's corners and the air under the row come in by the same amount, so a
+        // smaller box is a smaller button and not a small glyph parked inside the field it already had.
+        val shrink = if (big) sheetScale() else 1f
+        val playDp = (NOW_PLAYING_PLAY_DP * shrink).roundToInt()
+        val prevDp = (NOW_PLAYING_PREV_DP * shrink).roundToInt()
+        val transportInk = NOW_PLAYING_TRANSPORT_FRACTION * shrink
 
         // The invisible open is stretched to the band this form gives the row of controls: the row's own box -
         // the play button's - taken [ROW_OVERHANG_DP] shorter, which is how tall the band comes to.
         val air = openSheetButton.layoutParams as FrameLayout.LayoutParams
-        val bandHeight = dp(if (big) NOW_PLAYING_PLAY_DP else BAR_PLAY_DP) - dp(ROW_OVERHANG_DP)
+        val bandHeight = dp(if (big) playDp else BAR_PLAY_DP) - dp(ROW_OVERHANG_DP)
         if (air.height != bandHeight) {
             air.height = bandHeight
             openSheetButton.layoutParams = air
@@ -661,15 +670,15 @@ class Playbar(context: Context) : LinearLayout(context) {
         // The row of controls, in the order this form reads them, left to right.
         controlRow.removeAllViews()
         if (big) {
-            ink(prevButton, NOW_PLAYING_TRANSPORT_FRACTION)
-            ink(playButton, NOW_PLAYING_TRANSPORT_FRACTION)
-            ink(nextButton, NOW_PLAYING_TRANSPORT_FRACTION)
+            ink(prevButton, transportInk)
+            ink(playButton, transportInk)
+            ink(nextButton, transportInk)
             // Two equal spacers around a symmetric transport: the play button lands dead-centre on a sheet of any
             // width, which is what the fixed 44 dp block on the row's right does for the bar.
             controlRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            controlRow.addView(prevButton, rowSlot(NOW_PLAYING_PREV_DP, 2))
-            controlRow.addView(playButton, rowSlot(NOW_PLAYING_PLAY_DP, 2))
-            controlRow.addView(nextButton, rowSlot(NOW_PLAYING_PREV_DP, 2))
+            controlRow.addView(prevButton, rowSlot(prevDp, 2))
+            controlRow.addView(playButton, rowSlot(playDp, 2))
+            controlRow.addView(nextButton, rowSlot(prevDp, 2))
             controlRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         } else {
             for (button in listOf(prevButton, playButton, nextButton, shuffleButton, stopAfterButton)) {
@@ -724,7 +733,7 @@ class Playbar(context: Context) : LinearLayout(context) {
             // The air the enlarged row needs before the numbers and their strip begin goes above the numbers, so
             // the line stays glued to the groove it names in both forms.
             addView(readoutRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = if (big) dp(NOW_PLAYING_READOUT_SHIFT_DP) else 0
+                topMargin = if (big) dp((NOW_PLAYING_READOUT_SHIFT_DP * shrink).roundToInt()) else 0
             })
         } else {
             controlRow.addView(readoutRow, LinearLayout.LayoutParams(
@@ -773,6 +782,31 @@ class Playbar(context: Context) : LinearLayout(context) {
         requestLayout()
         invalidate()
     }
+
+    /**
+     * Whether the window this bar is standing in belongs to one of the big phones.
+     *
+     * Both measures are asked for, because either one alone answers for a window that is not a big phone
+     * standing up: a wide window is a foldable, a tablet, or a phone lying sideways, and a tall one is a phone
+     * whose person has set its display small. The narrower edge is the device's own and does not move when the
+     * phone turns, and the taller one is taken from whichever way round the window happens to be, so the sheet
+     * is the same size in the phone's two orientations - which is the pair the sheet is worked in.
+     *
+     * Everything is measured in the dp the window is laid out in, so a person who has already grown the phone's
+     * whole display with the display-size setting is not asked to lose these boxes all over again.
+     */
+    private fun bigScreen(): Boolean = resources.configuration.let {
+        it.smallestScreenWidthDp >= BIG_PHONE_SMALL_WIDTH_DP &&
+            maxOf(it.screenWidthDp, it.screenHeightDp) >= BIG_PHONE_HEIGHT_DP
+    }
+
+    /**
+     * The sheet's boxes on this phone, as a fraction of the boxes the sheet was built with.
+     *
+     * One phone's answer, and the collapsed bar never asks: what the person called too big is the transport of
+     * the now-playing sheet, and the bar under the list of files was never part of the complaint.
+     */
+    private fun sheetScale(): Float = if (bigScreen()) BIG_PHONE_SHEET_SCALE else 1f
 
     /**
      * A widget taken off the row it is standing in, for the form that wants it in a different row.
@@ -1043,6 +1077,29 @@ class Playbar(context: Context) : LinearLayout(context) {
          */
         const val NOW_PLAYING_PLAY_DP = 104
         const val NOW_PLAYING_PREV_DP = 90
+
+        /**
+         * The phone that counts as big: [BIG_PHONE_SMALL_WIDTH_DP] dp across its narrower edge and
+         * [BIG_PHONE_HEIGHT_DP] dp up its taller one.
+         *
+         * The pair is the six-and-a-half-inch-and-up flagships: a Pixel 6a's 411 x 914 dp is the phone these
+         * boxes were chosen on, and a 6.9-inch Ultra is 438 x 950 dp of the same dp. Both edges are asked for
+         * so a foldable's wide half-open window and a phone whose display-size setting has flattened the dp
+         * out of the numbers are not read as big phones.
+         */
+        const val BIG_PHONE_SMALL_WIDTH_DP = 420
+        const val BIG_PHONE_HEIGHT_DP = 900
+
+        /**
+         * The now-playing sheet's boxes on such a phone, as a fraction of the boxes every other phone gets.
+         *
+         * Fifteen percent off the transport: the play button's field 104 dp to 88 dp and its neighbours' 90 dp
+         * to 77 dp, the glyphs it draws inside them by the same amount, and the air the enlarged row keeps above
+         * the strip it reaches past with it. The queue's two modes are not touched - they are already at the
+         * phone's 44 dp touch floor, on this phone as on every other, and a mode a thumb misses is a mode made
+         * smaller for no reason.
+         */
+        const val BIG_PHONE_SHEET_SCALE = 0.85f
 
         /**
          * The two modes' boxes: the phone's 44 dp touch floor, in the sheet as in the bar, with the sheet's
