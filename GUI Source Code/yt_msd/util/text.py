@@ -20,6 +20,19 @@ def clean_youtube_title(filename):
     title = title.replace('：', ':')
     title = title.replace('’', "'").replace('‘', "'").replace('`', "'").replace('´', "'")
     title = title.replace('“', '"').replace('”', '"')
+    # Quote lookalikes, folded to the ASCII they stand for. When a title carries a character a Windows
+    # filename cannot hold, yt-dlp puts a fullwidth lookalike in its place - `"` becomes `＂` (U+FF02),
+    # `'` becomes `＇` (U+FF07) - and the lookalike is perfectly legal on disk, so it arrives here intact.
+    # Every rule below is a rule about a quote this function can see, so a quote it cannot see is a quote
+    # the listener ends up wearing: that is how `Brandon Heath - ＂See Me Through It＂` was born, next to
+    # `Brandon Heath - See Me Through It` from the same file spelled with ordinary quotes. The heavy comma
+    # quotes and the Korean reversed primes are folded for the same reason - the same marks, other fonts,
+    # never anything a word needs. Nothing else is folded: a fullwidth colon, question mark or slash can
+    # be a title's own punctuation in another script, and stays exactly as it arrived.
+    title = (title.replace('＂', '"').replace('＇', "'")
+                  .replace('❛', "'").replace('❜', "'")
+                  .replace('❝', '"').replace('❞', '"')
+                  .replace('〝', '"').replace('〞', '"'))
 
     MASK_HYPHEN = "\x00HYPHEN\x00"
     MASK_PIPE   = "\x00PIPE\x00"
@@ -113,11 +126,16 @@ def clean_youtube_title(filename):
     # Quote handling:
     # 1. Double quotes are never part of a contraction, so every double-quote character is
     #    removed outright: ASCII " plus the unicode variants - curly U+201C/U+201D, low
-    #    double U+201E, reversed-9 high U+201F, guillemets U+00AB/U+00BB and the double
-    #    prime U+2033. No pairing and no adjacency rules are applied. This is what stops Bad
+    #    double U+201E, reversed-9 high U+201F, guillemets U+00AB/U+00BB and their single
+    #    forms U+2039/U+203A, and the double prime U+2033. The fullwidth, heavy-comma and
+    #    Korean reversed-prime forms were folded to plain " above, so they need no listing
+    #    here. No pairing and no adjacency rules are applied. This is what stops Bad
     #    Lip Reading style titles (which wrap words in quotes) from leaving floating double
     #    quotes behind in the filename.
-    title = re.sub(r'["\u201c\u201d\u201e\u201f\u00ab\u00bb\u2033]', '', title)
+    #    Whether the name carried one at all is remembered, for step 4b below.
+    _double_quotes = r'["\u201c\u201d\u201e\u201f\u00ab\u00bb\u2039\u203a\u2033]'
+    _had_double_quote = re.search(_double_quotes, title) is not None
+    title = re.sub(_double_quotes, '', title)
 
     # 2. Mask interior word contractions (e.g. Don't, won't, it's, rock'n'roll)
     MASK = "\x00APOS\x00"
@@ -145,6 +163,15 @@ def clean_youtube_title(filename):
 
     # 4. Remove any UNATTACHED single quotes (not touching any letters/numbers on either side)
     title = re.sub(r"(?<![a-zA-Z0-9])'(?![a-zA-Z0-9])", "", title)
+
+    # 4b. A single quote stranded on the far side of a word - `Believin'`, `O' Lord` - is junk only when
+    #     the name arrived decorated with a double quote as well, which is how a title gets closed with
+    #     the wrong half of its pair: ＂Place For Me' and ＂O' Lord＂ both open as a wrapped title, and the
+    #     wrapper is left sitting on a word it has nothing to do with. A name that never carried a double
+    #     quote is left exactly as it arrived, so a title that genuinely ends in a clipped letter
+    #     (`Don't Stop Believin'`) keeps it - and any real contraction is already masked out of reach.
+    if _had_double_quote:
+        title = re.sub(r"(?<=[a-zA-Z0-9])'(?![a-zA-Z0-9])", "", title)
 
     # 5. Restore masked interior contractions (e.g. Don't stays as Don't)
     title = title.replace(MASK, "'")
