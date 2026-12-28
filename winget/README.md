@@ -10,15 +10,15 @@ get reviewed together.
 | Package identifier | `therealMKD.yt-msd` |
 | Moniker | `yt-msd` |
 | Publisher | `therealMKD` |
-| Current submission | `manifests/t/therealMKD/yt-msd/4.1/` |
-| Open pull request | [microsoft/winget-pkgs#459588](https://github.com/microsoft/winget-pkgs/pull/459588), on branch `therealMKD.yt-msd-3.2-7cbe396d-71fe-4214-931b-50cafc859b1c` of `therealMKD/winget-pkgs` (submitted as 3.2, revised to 3.4, and carrying 4.1 from the privacy-policy revision onward) |
+| Current submission | `manifests/t/therealMKD/yt-msd/4.2/` |
+| Open pull request | [microsoft/winget-pkgs#459588](https://github.com/microsoft/winget-pkgs/pull/459588), on branch `therealMKD.yt-msd-3.2-7cbe396d-71fe-4214-931b-50cafc859b1c` of `therealMKD/winget-pkgs` (submitted as 3.2, revised to 3.4, carrying 4.1 from the privacy-policy revision onward, and carrying 4.2 once the folder below is pushed to it) |
 | Privacy policy | `PRIVACY.md` at the root of this repository, published as `PrivacyUrl` in the default-locale manifest |
 
-`3.4/` is the revision that was reviewed before the privacy-policy request; it is kept for the
-history of the submission only. **Only one version folder goes into a new-package PR** - at the
-moment that is `4.1/`, and on the PR branch `3.4/` is deleted so that `4.1/` is the only folder
+`3.4/` and `4.1/` are the revisions that were reviewed before and after the privacy-policy request; they are
+kept for the history of the submission only. **Only one version folder goes into a new-package PR** - at the
+moment that is `4.2/`, and on the PR branch `3.4/` and `4.1/` are deleted so that `4.2/` is the only folder
 under `manifests/t/therealMKD/yt-msd/`. The PR title must read `New package: therealMKD.yt-msd
-version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `PrivacyUrl` to resolve.
+version 4.2`, and `PRIVACY.md` must exist at the root of `main` for the `PrivacyUrl` to resolve.
 
 
 ## What a submission needs to carry
@@ -70,6 +70,15 @@ version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `Privacy
   build, and `Get-FileHash` of it returns exactly the `AE91DA77…1AC342` digest GitHub reports for
   that release's asset - which is the value the installer manifest carries.
 
+  **For 4.2, built 28 Dec 2026 on this machine with `python build_gui_exe.py all`:**
+  `Get-FileHash GUI Source Code\yt-msd-setup.exe` returns
+  `A932D0039718F07652BA836D8222FEA5C9D2F1AF0DA33F005EEF842EF5338BD3` (155.4 MB), and that is what
+  `4.2/therealMKD.yt-msd.installer.yaml` carries. The hash is of *this file*, so the release must
+  publish *this file*: rebuild it, or build it on another machine or at another time, and the digest
+  changes - `yt-msd-gui.exe` carries a timestamped PyInstaller build inside it, so nothing about the
+  hash is reproducible. Check it against the API after publishing, and re-run `winget validate` if
+  they disagree.
+
 ## Rebuilding a manifest for a new release
 
 1. Publish the release, and read the installer URL and the `digest` out of the API call above.
@@ -79,10 +88,10 @@ version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `Privacy
 4. Validate locally, from the folder that holds the version folders:
 
    ```powershell
-   winget validate --manifest .\4.1
+   winget validate --manifest .\4.2
    ```
 
-5. Test the install end to end: `winget install --manifest .\4.1` - which now installs `yt-dlp.yt-dlp`
+5. Test the install end to end: `winget install --manifest .\4.2` - which now installs `yt-dlp.yt-dlp`
    first when it is missing, because it is a declared dependency. Then confirm the bundled pair is
    still being carried:
    `Get-ChildItem "$env:LOCALAPPDATA\Programs\yt-msd\_internal" -Filter ff*.exe` should list
@@ -90,7 +99,7 @@ version 4.1`, and `PRIVACY.md` must exist at the root of `main` for the `Privacy
 6. Copy the new version folder into `manifests/t/therealMKD/yt-msd/` on the PR branch of the fork,
    commit, and push. For a **new** package the whole submission stays in that one open PR; when the
    version changes, the folder name changes with it and the PR title should be edited to match
-   (`New package: therealMKD.yt-msd version 4.1`).
+   (`New package: therealMKD.yt-msd version 4.2`).
 
 The installer needs no silent-switch guesswork: it is an Inno Setup package whose `[Code]` uses
 `SuppressibleMsgBox` throughout, so `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` never blocks waiting
