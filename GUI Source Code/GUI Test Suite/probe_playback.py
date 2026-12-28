@@ -4726,21 +4726,21 @@ check("AN8 an answer that indicts the ask is read as the ask's, and an answer th
       and not any(_AN_runner.stream_failure_wants_another_ask(_m) for _m in _AN_WIRE),
       ([_m for _m in _AN_ASK_ANSWERS if not _AN_runner.stream_failure_wants_another_ask(_m)],
        [_m for _m in _AN_TRACK[1:] + _AN_WIRE if _AN_runner.stream_failure_wants_another_ask(_m)]))
-check("AN9 the ladder is a constant of clients measured to play, opening on the one that answers and closing on the only other one that answered at all",
+check("AN9 the ladder is a constant of clients measured to play, opening on the fastest one that hands the player a file and closing on the one that has never missed",
       "STREAM_PLAYER_CLIENTS = (" in _source
-      and set(_AN_runner.STREAM_PLAYER_CLIENTS) <= {"web_embedded", "android_vr"}
-      and _AN_runner.STREAM_PLAYER_CLIENTS[0] == "web_embedded"
-      and _AN_runner.STREAM_PLAYER_CLIENTS.count("web_embedded") >= 2
-      and _AN_runner.STREAM_PLAYER_CLIENTS[-1] == "android_vr"
+      and set(_AN_runner.STREAM_PLAYER_CLIENTS) <= {"visionos", "web_embedded"}
+      and _AN_runner.STREAM_PLAYER_CLIENTS[0] == "visionos"
+      and _AN_runner.STREAM_PLAYER_CLIENTS.count("visionos") >= 2
+      and _AN_runner.STREAM_PLAYER_CLIENTS[-1] == "web_embedded"
       and len(_AN_runner.STREAM_PLAYER_CLIENTS) <= 4
       and all("youtube:player_client=%s" % _c in " ".join(_AN_runner.stream_cli_args(_c))
               for _c in set(_AN_runner.STREAM_PLAYER_CLIENTS))
       and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENTS[0]
           in " ".join(_AN_runner.stream_cli_args()),
       (" ".join(_AN_runner.stream_cli_args()), _AN_runner.STREAM_PLAYER_CLIENTS))
-check("AN9c every client that answered nothing in that measurement is out of the ladder",
-      not {"android", "mweb", "tv", "tv_embedded", "web_safari", "ios", "default"}
-      & set(_AN_runner.STREAM_PLAYER_CLIENTS),
+check("AN9c every client that answered nothing in that measurement, or answered something the player never opened, is out of the ladder",
+      not {"android", "mweb", "tv", "tv_embedded", "web_safari", "ios", "default",
+           "android_vr", "web", "tv_simply"} & set(_AN_runner.STREAM_PLAYER_CLIENTS),
       (_AN_runner.STREAM_PLAYER_CLIENTS,))
 check("AN9b an answer with nothing to give is re-asked sooner than a failure of the wire, because only the wire needs the wait",
       "STREAM_REASK_SECONDS = " in _source
@@ -4748,11 +4748,12 @@ check("AN9b an answer with nothing to give is re-asked sooner than a failure of 
       and "STREAM_RETRY_SECONDS if for_the_wire else STREAM_REASK_SECONDS" in _source,
       (_AN_runner.STREAM_REASK_SECONDS, _AN_runner.STREAM_RETRY_SECONDS))
 
-# A link that resolves is not the same thing as a stream. Measured: `android_vr` answers every row and
-# plays none of them, because what it offers is a video container whose link googlevideo serves to no
-# one else - 403 to the one header the player is given, and 403 to yt-dlp's own header set as well. An
-# answer like that is worse than a refusal, because the app believes it, so no answer is played until
-# it has been fetched with the header the player will carry.
+# A link that resolves is not the same thing as a stream. Measured again on 28 Dec 2026: `android_vr`
+# answered all four rows and the player opened none of them - three of its links were 403 to the one
+# header the player is given, and the fourth answered that GET 206 and still opened nothing. An answer
+# like that is worse than a refusal, because the app believes it, so no answer is played until it has
+# been fetched with the header the player will carry - and what that buys is the 403s, which are most
+# of them, not the last one.
 _an_dead = _an_resolve([_AN_STREAM, _AN_STREAM2], verdicts=[False, True])
 check("AN10 a stream URL that will not answer the player's own header is not played - the track is asked again, and the second link is",
       len(_an_dead[0].args) == 2
@@ -5470,7 +5471,9 @@ unpatch()
 #     with js_configs skipped too (6.8 s, 6.6 s), and dropping the -J dump for --get-url (7.1 s, 6.4 s)
 #     all answered no sooner than the plain ask, because the wait is YouTube's player API rather than
 #     yt-dlp reading its own bookkeeping. Only asking over IPv4 bought anything: 5.0 s and 5.3 s for
-#     the same answers, the same itags, the same preflight.
+#     the same answers, the same itags, the same preflight. What did move the ask, four and a half weeks
+#     later, was asking a different player: 2.4-5.1 s as `visionos` against 3.9-8.5 s as `web_embedded`
+#     (see STREAM_PLAYER_CLIENTS), which is a client rather than a flag, and no reason to stop warming.
 #
 #     So the way to make a first click quick is not a quicker ask. It is the trick the changeover has
 #     always used, moved in front of the click: ask as the results land, and when a click arrives while
@@ -5481,15 +5484,15 @@ print("AQ. the click does not wait on the ask")
 check("AQ1 the stream ask is asked over IPv4, the one flag measured to make it shorter, and is otherwise still the ask the player's answer depends on",
       _AN_runner.stream_cli_args()[0] == "-4"
       and _AN_runner.stream_cli_args()[1:3] == ["-J", "--format"]
-      and "youtube:player_client=web_embedded" in " ".join(_AN_runner.stream_cli_args())
+      and "youtube:player_client=%s" % _AN_runner.STREAM_PLAYER_CLIENTS[0] in " ".join(_AN_runner.stream_cli_args())
       and "--no-playlist" in _AN_runner.stream_cli_args(), _AN_runner.stream_cli_args())
 check("AQ2 and every client the ladder asks as gets it, because it is one switch in one place - a machine with no IPv4 route is told there, not here",
       _AN_runner.STREAM_CLI_PREFER_IPV4 is True
-      and _AN_runner.stream_cli_args("android_vr")[0] == "-4"
-      and _AN_runner.stream_cli_args("android_vr")[-3:] == ["--extractor-args",
-                                                            "youtube:player_client=android_vr",
-                                                            "--no-playlist"],
-      _AN_runner.stream_cli_args("android_vr"))
+      and _AN_runner.stream_cli_args("visionos")[0] == "-4"
+      and _AN_runner.stream_cli_args("visionos")[-3:] == ["--extractor-args",
+                                                          "youtube:player_client=visionos",
+                                                          "--no-playlist"],
+      _AN_runner.stream_cli_args("visionos"))
 check("AQ3 how many rows a landing warms, and how long a click will wait for an ask already running, sit with the other playback clocks",
       (mod.PREFETCH_WARM_ROWS, mod.PREFETCH_JOIN_WAIT) == (2, 25),
       (mod.PREFETCH_WARM_ROWS, mod.PREFETCH_JOIN_WAIT))

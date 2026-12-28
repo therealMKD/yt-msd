@@ -2,11 +2,12 @@
 # Part of the yt-msd GUI package (yt_msd.playback.prefetch).
 
 # Playback reads ahead of the player. A stream URL takes a handful of seconds to resolve with yt-dlp -
-# measured on 11 Dec 2026 at 5.0-5.3 s over IPv4, 5.9-6.3 s without it, and nothing tried on the command
-# line got it below that (see STREAM_CLI_PREFER_IPV4 for what was tried) - and that time used to land
-# between two tracks: the player sat on an empty media while the successor's URL was fetched, which
-# looked like a skip or a laggy start. So the successor is resolved while the current track still has
-# this many seconds left, on its own thread, and the resolved URL is held ready.
+# measured on 11 Dec 2026 at 5.0-5.3 s over IPv4 and 5.9-6.3 s without it, and re-measured on
+# 28 Dec 2026 at 2.4-5.1 s now that the ask goes to a quicker player (STREAM_PLAYER_CLIENTS in
+# yt_msd.ytdlp.runner) - and that time used to land between two tracks: the player sat on an empty
+# media while the successor's URL was fetched, which looked like a skip or a laggy start. So the
+# successor is resolved while the current track still has this many seconds left, on its own thread,
+# and the resolved URL is held ready.
 # PREFETCH_URL_MAX_AGE is the guard: a YouTube stream URL that has been sitting
 # longer than that has expired and is resolved again.
 PREFETCH_SECONDS_BEFORE_END = 30

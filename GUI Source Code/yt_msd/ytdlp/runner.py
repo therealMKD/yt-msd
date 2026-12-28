@@ -469,56 +469,113 @@ def run_yt_dlp_text_search(query, status_cb=None, retries=SEARCH_CHANNEL_RETRIES
 # refuses outright: the ask is a success as far as this file can see, the player is handed a dead
 # link, and the listener watches a status line reading "Playing" in front of silence.
 #
-# Re-measured on 11 Dec 2026 with yt-dlp 2026.12.06, because the ladder below is the answer to the
-# report "I can't get a single stream to fetch, and the phone plays them fine". Four rows out of the
-# listener's own search list, every client yt-dlp knows asked for each row, and every answer given
-# the one ranged GET the player is about to make with the one header the player will carry:
+# Re-measured on 28 Dec 2026 with yt-dlp 2026.12.12 - three releases past the measurement the
+# ladder below replaced - because the report was "this used to be instant and consistent, and it is
+# neither". Four rows out of the listener's own search list (`0-p5EbAsxUM`, `fIeKy8mD-1k`,
+# `qugrqkWfEx4`, `8RvAKRoIDqU`), every client yt-dlp knows asked for every row, every answer given
+# the one ranged GET the player is about to make with the one header the player will carry, and
+# every answer that survived that GET then opened in this machine's own libVLC and read for a
+# position above zero. `tmp/scratch_client_matrix.py` is the first half of that and
+# `tmp/scratch_player_verdict.py` the second; the player is the only judge, which is what the two
+# measurements below this one kept having to learn the hard way:
 #
-#   web_embedded  4 of 4. Audio-only mp4a (itag 96/301) every time, answering in 4.1-6.1s. The only
-#                 client here that served a link this machine was allowed to fetch on every row.
-#   android_vr    1 of 4. Answers fast (2.2-3.2s) with a progressive mp4 (itag 18); three of the four
-#                 links it handed back refused the GET.
-#   android       0 of 4. Refused every single row with "Requested format is not available" - not a
-#                 flap this time, a standing answer. Two of these dead asks in front of an ask that
-#                 works is what a row measured 9-13s end to end instead of 4s.
-#   mweb          0 of 4 - itag 18 on all four rows, and every link refused the GET.
-#   default       0 of 4 - itag 251 (webm/opus) on all four, refused on all four. This is the shape
-#                 yt-dlp answers with when nothing is pinned, and this machine cannot fetch it with
-#                 the one header the player is carried by.
-#   tv_embedded   0 of 4 - the same itag 251 links, the same refusals.
-#   tv            0 of 4 - "The page needs to be reloaded." on every row.
-#   ios, web_safari 0 of 4 - "Requested format is not available" on every row.
+#   visionos      4 of 4, and 4 of 4 played. itag 251 - a webm/opus audio file, plain https, one
+#                 fetch, no manifest - served to this machine on every row. Asked in 2.4-5.1s and
+#                 opened by libVLC 0.4-0.9s later. The only client here that hands over audio as a
+#                 file and gets it away fast.
+#   tv_simply     4 of 4, and 4 of 4 played. itag 18 - a 360p mp4, the audio inside a video
+#                 container - fetching and playing every row, but at 4.4-8.4s a question. Measured,
+#                 and not shipped: the shape of visionos at twice the wait for twice the bytes.
+#   android_vr    4 of 4 resolved, 0 of 4 played. itag 18 again, and googlevideo will not serve what
+#                 this client mints: three of the four links answered the GET 403, and the fourth -
+#                 the one that answered 206 - opened nothing in the player. It also answers quicker
+#                 than anything here (2.4-4.9s), which is precisely what makes it expensive.
+#   mweb          4 of 4 resolved, 0 of 4 fetchable. The same itag 18 links, every one 403.
+#   tv_embedded   4 of 4 resolved, 0 of 4 fetchable. itag 251 webm links this machine is not given.
+#   default       4 of 4 resolved, 0 of 4 fetchable. yt-dlp's own choice, and it is those same 251
+#                 links with those same 403s - which is what the answer was before anything was
+#                 pinned to a player at all.
+#   web_embedded  4 of 4, and 4 of 4 played - but itag 96/301 is an HLS media playlist rather than a
+#                 file, the ask took 3.9-8.5s where visionos took 2.4-5.1s, and libVLC sat on the
+#                 hand-off 1.3-2.0s before a position came out of it against visionos' 0.4-0.9s.
+#   android, web, web_safari, tv, ios
+#                 0 of 4 each, every one of them "Requested format is not available", at 2.1-6.8s a
+#                 go. yt-dlp explains the rest of them itself: "Some <client> client https formats
+#                 have been skipped as they are missing a URL. YouTube may have enabled the
+#                 SABR-only streaming experiment for the current session" - the same sentence that
+#                 had just taken `android` off the board, arriving now for `web` and `ios` as well.
 #
-# That measurement is also the whole of the bug this replaced. The ladder before it was the fast
-# client twice and the reliable client once - `android` twice, then `web_embedded` - and `android`
-# stopped answering. So a clicked row spent two dead asks, two preflights of links that did not
-# exist and two waits - nine to thirteen seconds measured end to end - before the ask that works was
-# even made, and a row whose android refusal came worded "No video formats found!" was given up on
-# without reaching the ask that plays it. Nothing the phone does is affected by this file at all, which
-# is why the same search played fine there.
+# That is the whole answer to "go back to the instant, consistent fetch", and it is not in the shape
+# of the ask - the section below this one measured that road to its end and found nothing on it. It is
+# in which player gets asked. Measured again over eight rows with the two players trading places on alternate
+# rows - so neither one pays for what YouTube has started doing to this machine by the time it is asked - one
+# fresh ask and one open each: `visionos` answered in a median 3.3s and gave the listener audio a median 3.9s
+# after the click, and the player this ladder used to open with took 7.5s to answer and 10.3s to audio. It
+# opened 6 of those 8 rows against 4, and that is the noisy half of the difference - every other measurement
+# today put both nearer two thirds - so nothing here bets on the quick player's links opening better. The ladder
+# asks twice, the same-link hand-back in yt_msd.playback.stream stays exactly where it is, and the quick ask is
+# the one to open with for the plain reason that a fast ask that has to be made twice is still the quicker
+# fetch, and a slow ask is slow twice.
 #
-# So the ladder opens on the client that answers, asks it twice because a "page needs to be reloaded"
-# or a refused ask is a flap and asking the same client again a moment later has always answered, and
-# closes on the only other client that served a fetchable link at all. One ask when YouTube is
-# cooperating, in the time of one yt-dlp run - which is what "it should work the first time" means.
+# The shape of the answer is the other half of why, and it is not noise: visionos gives an audio file,
+# which is one request; web_embedded gives an HLS media playlist, which has to be fetched, parsed and
+# its segments asked for before a position appears - 1.3-2.0s against 0.4-0.9s, measured in the same
+# sitting, on the rows where both of them opened at all.
+#
+# So the ladder opens on visionos, asks it twice, and closes on web_embedded. One ask when YouTube is
+# cooperating, in the time of the quickest ask that works - which is what "it should work the first
+# time" means, and what the ladder before this one did not do: it put android_vr last and
+# web_embedded twice, so the ask that worked was the slow one and it was made first.
+#
+# The second ask is the same client rather than a different one because of how visionos fails when it
+# fails at all: `8RvAKRoIDqU` handed back a link that answered the preflight 206 and then opened
+# nothing, and the next fresh ask of that same row - a new ask, not the same link a second time -
+# brought a link that opened in 0.4s, as did the one after it (`tmp/scratch_repeat_ask.py`). A link is
+# what goes wrong, not the row, so the recovery is another ask; and it is the quick ask, 5.1s against
+# the closer's 8.4s, so a ladder that spends its second ask somewhere else pays for the mistake twice.
+#
+# It closes on web_embedded, which has answered every row it was asked about in three separate
+# measurements now - 8 of 8 on 8 Dec, 4 of 4 on 11 Dec, 4 of 4 today - and is the only fetchable
+# client here whose answer is audio rather than a video container. It stays last because it is the
+# slowest thing that works.
+#
+# `android_vr` is out, and it is worth writing the reason down twice because this ladder held it twice:
+# it resolves everything, fast, and plays nothing. Last cost every fetch nothing; first, which is where
+# it sat before 11 Dec, cost 2.4-4.9s of every one of them. Neither does `tv_simply`, which played all
+# four rows and needed 4.4-8.4s to do it.
+#
+# One thing worth having in writing, because `visionos` is a newer client than the yt-dlp on some of
+# these machines and somebody will ask: yt-dlp skips a player it does not know - "Skipping unsupported
+# client" - and carries on down the rest of the list, verified on 2026.12.12. A ladder that ends on a
+# client every yt-dlp knows is therefore an old yt-dlp's ordinary fetch rather than a failed one, which
+# is a second reason web_embedded keeps the last slot.
 #
 # A bad link is the other thing an ask can do wrong, and that is what stream_url_answers() is for: it
 # fetches the link once, with that one header, before the player is asked to open it. What it catches
 # is a link minted for another machine's proof of origin, which googlevideo refuses outright, and that
 # is worth catching because a refusal still leaves asks left to make. What it does not catch is a link
-# the player cannot open, and saying so is the point of writing this down: measured again on 11 Dec
-# 2026, every answer the ladder accepts answered this GET with 200 - the answer is an HLS playlist,
-# and a playlist is a text file a server hands over without a thought about the segments inside it -
-# while libVLC in the same breath failed to open the first attempt at four of six such links. So the
-# check is a filter on refusals, not a promise about playback, and the promise is made somewhere else:
-# see yt_msd.playback.stream, which hands a refused link back to the player again.
-STREAM_PLAYER_CLIENTS = ("web_embedded", "web_embedded", "android_vr")
+# the player cannot open, and saying so is the point of writing this down: measured again on 28 Dec
+# 2026, every answer the ladder accepts answered this GET with 200 or 206 - the closer answers with an
+# HLS playlist, and a playlist is a text file a server hands over without a thought about the segments
+# inside it - while libVLC opened nothing on four of the eight answers it was handed, one of which had
+# had its bytes fetched by the GET that believed it. It is not one client's fault either: on that same
+# row, asked three times over, the first fresh ask of visionos and the first fresh ask of
+# web_embedded each opened nothing and the second and third of each opened. So the check is a filter on
+# refusals, not a promise about playback, and the promise is made somewhere else: see
+# yt_msd.playback.stream, which hands a refused link back to the player again.
+STREAM_PLAYER_CLIENTS = ("visionos", "visionos", "web_embedded")
 
 # What the ask is asked over, and it is a flag rather than a guess because it was measured on
 # 11 Dec 2026 on the two rows the playback probe uses, one ask of the ladder's own first client each,
-# timed: 5.9 s and 6.3 s as this program asks today, and 5.0 s and 5.3 s over IPv4 only. Same itag,
-# same protocol, same answer from the preflight either way, so the saving is the whole of it and costs
+# timed: 5.9 s and 6.3 s as that program asked then, and 5.0 s and 5.3 s over IPv4 only. Same itag,
+# same protocol, same answer from the preflight either way, so the saving was the whole of it and cost
 # a tenth of the wait on every cold click.
+#
+# Re-measured on 28 Dec 2026 on the ask the ladder makes now, both arms asked of the same rows back to
+# back: 3.3 s and 4.4 s with the flag, 3.2 s and 3.7 s without it. Nothing much to read out of a pair
+# that small except that the second is gone, and nothing measured says to take the flag out either -
+# the ask it was bought on is still the one the ladder falls back to - so it stays as it is, and this
+# is the paragraph to distrust if it ever comes back.
 #
 # The flag is a switch and not a certainty, because it is a machine-level assumption: a machine with no
 # IPv4 route to YouTube would lose every stream ask with this set, and that is a worse failure than
@@ -529,9 +586,9 @@ STREAM_PLAYER_CLIENTS = ("web_embedded", "web_embedded", "android_vr")
 # 5.7 s, player_skip=webpage,js_configs in 6.8 s and 6.6 s, and dropping the -J dump for --get-url in
 # 7.1 s and 6.4 s - all of them no quicker than the 5.9 s and 6.3 s above, and the last of them giving
 # up the headers and the length the answer comes with. The wait is YouTube's player API answering, not
-# yt-dlp reading its own bookkeeping. The ladder's other client does answer quicker (android_vr in
-# 3.1 s and 2.6 s) and stays where it is for the reason recorded above: the link it minted refused the
-# fetch on one of the two rows, and an ask that has to be asked twice is not the quick one.
+# yt-dlp reading its own bookkeeping. What did answer quicker, and answers quicker still, is asking a
+# different player - which is what the ladder above is for, and where the second that used to be worth
+# a flag now comes from.
 STREAM_CLI_PREFER_IPV4 = True
 
 

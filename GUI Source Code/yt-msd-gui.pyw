@@ -5528,9 +5528,9 @@ class MainApp(BootstrapMixin,
         """Resolve the first rows of a search as it lands, ahead of whichever one gets clicked.
 
         The listener noticed the difference themselves: a track whose URL was already resolved starts the
-        moment it is picked, and the first track picked out of a fresh search starts five or six seconds
-        later, because that is how long one yt-dlp ask takes and nothing done to the ask makes it shorter
-        (see STREAM_CLI_PREFER_IPV4). The read-ahead between tracks has always been the answer to that
+        moment it is picked, and the first track picked out of a fresh search starts a whole yt-dlp ask
+        later, because that is how long one ask takes and nothing done to the ask makes it shorter (see
+        STREAM_CLI_PREFER_IPV4). The read-ahead between tracks has always been the answer to that
         wait; this is the same answer moved in front of the click, taking the ask out of the click's way
         rather than making the ask quicker.
 
@@ -5762,7 +5762,8 @@ class MainApp(BootstrapMixin,
         open is fixed by pointing the player at that link again a moment later: measured on 11 Dec 2026,
         six of six refusals opened on the second hand-off, none of them on another request to YouTube
         first. A re-resolution is the expensive answer and it mints a link with the same problem - the
-        ask alone is five or six seconds here - so while the free one is still available every automatic
+        ask alone is three to five seconds here (see STREAM_PLAYER_CLIENTS for which player is asked) -
+        so while the free one is still available every automatic
         recovery in this block stands down, whichever tick noticed the failure: the stream's own Error, an
         ending well short of the length, or the watchdog's never-opened verdict itself.
 
@@ -5791,7 +5792,7 @@ class MainApp(BootstrapMixin,
         This is `_stream_has_handed_out_time` with the floor the measurement asks for. A link the player
         is refused can hand out a few hundred milliseconds before it gives up, and every rule here reads a
         position above zero as proof that a stream was carrying the listener - so that fault was being
-        answered by a re-resolution, which costs the five or six seconds a stream ask measures here, when
+        answered by a re-resolution, which costs the three to five seconds a stream ask measures here, when
         what fixes a refused link is pointing the player back at the one it already has. Under
         STREAM_CARRIED_MS a media has not been carried: it belongs to the free try and the track keeps its
         allowance.

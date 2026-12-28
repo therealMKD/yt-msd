@@ -1305,6 +1305,95 @@ one go while it is silent or recovering and pick a different row: the track just
 `--trace` should say `stream reload of <old id> dropped: <new id> owns the player now` if the old one tried to speak.
 
 
+## It was never the shape of the ask: the ladder's first player hands the listener a file, not a playlist (28 Dec 2026)
+
+`probe_playback.py` stayed at **703** and the gate ran green at **1783 checks** across 12 scripts. Nothing was
+added: the four checks that pinned the ladder's old shape - `AN9`, `AN9c`, `AQ1`, `AQ2` - were re-pointed at the
+new one, and `run_suite.py`'s expected counts did not move.
+
+The report was the same one from 11 Dec arriving from the other direction: `this used to be instant and
+consistent, and it is neither`. The 3.5 build asked one client once and started in about four seconds; 4.x
+carries a three-ask ladder, a preflight and an open-retry, and was starting in nine. Three yt-dlp releases went
+between the two measurements, and the ladder had been standing on a YouTube that is not the one it ships into.
+
+- **Every player yt-dlp 2026.12.12 knows, asked of four ordinary search hits; every answer given the player's
+  own ranged GET with the player's own one header; and every answer that survived that GET opened in libVLC and
+  read for a position** (`tmp/scratch_client_matrix.py`, then `tmp/scratch_player_verdict.py`):
+  - `visionos` - 4 of 4 asked, 4 of 4 fetched, and **itag 251 every time: a webm/opus audio file over plain
+    https**. Asked in 2.4-5.1 s, and handing the player a position **0.4-0.9 s later**.
+  - `web_embedded` - 4 of 4 asked, 4 of 4 fetched, and itag 96/301 every time: **an HLS media playlist, not a
+    file**. 3.9-8.5 s to ask, and **1.3-2.0 s** before a position came out of it, on the rows where it opened.
+  - `tv_simply` - 4 of 4 asked, 4 of 4 played, at 4.4-8.4 s: itag 18, the audio inside a 360p mp4. The right
+    shape at twice the wait and twice the bytes. Measured, and not shipped.
+  - `android_vr` - 4 of 4 asked, **0 of 4 played**: three of its links 403 to the one header the player carries
+    and the fourth answered 206 and then opened nothing. `mweb`, `tv_embedded` and yt-dlp's own unpinned choice
+    (`default`) likewise answered every row and were unfetchable on every row. `android`, `web`, `web_safari`,
+    `tv` and `ios` answered nothing at all - `Requested format is not available`, 2.1-6.8 s each - and yt-dlp
+    says why for the rest of them: the SABR-only streaming experiment has taken their https formats too.
+- **The ask is the half of the wait that is stable, and the new client halves it.** Eight rows, one fresh ask
+  per player per row, and the two arms trading places on alternate rows so neither one pays for whatever
+  YouTube has started doing to this machine by the time it is asked:
+
+  | | asked | opened by libVLC | median ask | median ask + open |
+  |---|---|---|---|---|
+  | `visionos` | 8 of 8 | **6 of 8** | **3.3 s** | **3.9 s** |
+  | `web_embedded` | 8 of 8 | 4 of 8 | 7.5 s | 10.3 s |
+
+  One attempt at a fresh link, counted as the listener counts it: **3.9 s against 10.3 s.** The open is the noisier
+  half of that - 6 of 8 against 4 of 8, where every other probe today put both players nearer two thirds - so the
+  ladder is not being sold as a bet that the fast player's links open better. It is the observation that a fast ask
+  that has to be made twice is still the quicker fetch, and a slow ask is slow twice.
+- **`STREAM_PLAYER_CLIENTS` is now `("visionos", "visionos", "web_embedded")`.** It opens on the player that
+  answers quickest and hands over a file. It asks that player **twice**, because what goes wrong with it is the
+  link and not the row: `8RvAKRoIDqU` gave a link that answered the preflight 206 and then opened nothing in the
+  player, and the *next fresh ask of that same row* gave a link that opened in 0.4 s - as did the one after it
+  (`tmp/scratch_repeat_ask.py`, which found the same thing about `web_embedded` on the same row: first fresh ask
+  opened nothing, second and third opened). A second ask of the client that answers is therefore both the
+  recovery and the cheap one, 5.1 s against the closer's 8.4 s; a ladder that spends its second ask on a
+  different player pays for the mistake twice. And it closes on `web_embedded`, which has now answered every row
+  it was ever asked about in three separate measurements - 8 of 8 on 8 Dec, 4 of 4 on 11 Dec, 4 of 4 today - and
+  is the only fetchable player here whose answer is audio rather than a video container. It stays last because it
+  is the slowest thing that works.
+- **`android_vr` is out.** It resolves everything, fast, and plays nothing; it has now been measured doing that
+  twice, on 8 Dec (0 of 8) and today (0 of 4, one of its links passing the preflight on the way to opening
+  nothing). It sat last in the ladder this replaces, which is the cheapest place for it; before that it sat
+  first, which cost every fetch 2.4-4.9 s. `tv_simply` does not replace it: it played all four rows, and took
+  4.4-8.4 s to do it.
+- **`STREAM_CLI_PREFER_IPV4` is unchanged, and its saving has gone.** Asked of the same two rows back to back,
+  both arms, on the ask the ladder makes now: **3.3 s and 4.4 s with `-4`, 3.2 s and 3.7 s without.** Two rows
+  is not a measurement of much except that the second is no longer there; nothing measured says to take the flag
+  out either, so it stays and the paragraph beside it says which numbers it is standing on.
+- **Old ladder against new, through the app's own rules** - `resolve_stream_url()`, the hand-off, the 1.5 s and
+  3.0 s same-link hand-backs, the 4.5 s conviction, and the re-resolutions the track's allowance buys
+  (`tmp/scratch_ship_e2e.py`). This one did not come out as a number: the same arm on the same row moved by more
+  between two runs minutes apart than the two ladders differ by, and one row opened for the old ladder in 7.3 s in
+  one run and never opened in four resolutions in the other. That is the finding rather than a flaw in it - a
+  refused open is a per-link coin and not a per-player property, which is why the free hand-back and the
+  re-resolution stay exactly where the 11 Dec waves left them, and why the ladder change is founded on the
+  order-balanced ask numbers above instead. Every run of that probe reached audio, on both ladders, on every row
+  except the one above; none of them needed the ladder's third ask.
+- **Four checks re-pointed, none added.** `AN9` fixes the new order and allows nothing outside
+  `visionos`/`web_embedded`; `AN9c` keeps out every player measured to answer nothing *or to answer something
+  the player never opened*, which is how `android_vr` and `tv_simply` are both now named there; and `AQ1`/`AQ2`
+  ask the ladder's own first client rather than naming `web_embedded` and `android_vr` in the fixture, which is
+  how they went stale in the first place. `A10` and `TR39` were already built from the constant and needed
+  nothing, which is the lesson from 11 Dec working.
+- Comments that made claims rather than reporting a date were corrected where the measurement moved: the length
+  of an ask in `playback/prefetch.py`, two `five or six seconds` in the entry point's reload rules, the ladder
+  and IPv4 paragraphs in `ytdlp/runner.py`, and `measure_changeover.py`'s default arms (now `visionos` against
+  `web_embedded`).
+
+Nothing in this batch draws, so the manual checklist did not grow. The check is the desktop app: click a search
+row and `--trace` should show the ask going to `youtube:player_client=visionos` and the answer coming back in
+three or four seconds, with the player starting on that answer. When the first open is refused - it still will
+be, about a third of the time, for any player - what the listener should lose is a second and a half to the
+same-link hand-back, and only then a second `visionos` ask; a trace that walks to `web_embedded` on a first
+click is the ladder being asked about a row that the quick player refused twice, which is a row that was already
+being fetched in nine seconds before this change.
+
+
+
+
 
 
 
