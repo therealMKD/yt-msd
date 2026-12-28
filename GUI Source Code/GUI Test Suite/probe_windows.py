@@ -85,6 +85,7 @@ from yt_msd.sync.host import issue_push_code as _issue_push_offer
 from yt_msd.sync.host import issue_restore_code as _issue_restore_offer
 from yt_msd.sync import transcode
 from yt_msd.ui import bootstrap
+from yt_msd import constants as constants_mod
 
 CHECKS = 0
 FAILS = []
@@ -468,6 +469,67 @@ check("WN-A32 the tags round-trip through the settings file untouched: they are 
       and _w_text.count("split_startup_tags(") == 1
       and _w_text.index("'relaunch_tags': getattr(self") < _w_text.index("def relaunch_with_tags"),
       _w_text.count("split_startup_tags("))
+
+# Which storefront a cover is looked up from. The box above this one says whether to look at all; this
+# says where, and the difference is only visible on the run: `Apple only` never asks Deezer at all, and a
+# limit on the single storefront being asked has nobody to be handed to, so the renamer waits in front of
+# the file rather than moving past it. So the words in this dropdown and the values behind them have to be
+# the shipped ones: the values are what the settings file and `--art-source` speak, and a label that ever
+# became the stored value would be a setting the next copy of the program cannot read.
+_art_app = AppStandIn()
+_art_w = mod.SettingsDialog(_art_app)
+_art_options = [(_art_w.album_art_source_combo.itemData(_row),
+                 _art_w.album_art_source_combo.itemText(_row))
+                for _row in range(_art_w.album_art_source_combo.count())]
+_art_widgets = _art_w.findChildren(QWidget)
+_art_labels = [_lbl.text() for _lbl in _art_w.findChildren(QLabel)]
+check("WN-A33 the album-art source dropdown offers the shipped modes, in the shipped order, under the shipped words",
+      _art_options == list(constants_mod.ART_SOURCE_CHOICES)
+      and [mode for mode, _label in _art_options] == list(constants_mod.ART_SOURCE_MODES),
+      _art_options)
+check("WN-A34 and it sits under the box it qualifies, named: a choice about where to look belongs under the choice about whether to look",
+      hasattr(_art_w, "album_art_cb") and "Album art source:" in _art_labels
+      and _art_widgets.index(_art_w.album_art_cb) < _art_widgets.index(_art_w.album_art_source_combo),
+      [hasattr(_art_w, "album_art_cb"),
+       _art_widgets.index(_art_w.album_art_cb) if hasattr(_art_w, "album_art_cb") else -1,
+       _art_widgets.index(_art_w.album_art_source_combo)])
+_art_deezer = mod.SettingsDialog(AppStandIn(album_art_source="deezer"))
+_art_stranger = mod.SettingsDialog(AppStandIn(album_art_source="MusicBrainz"))
+check("WN-A35 it opens on the mode the app is on, and a mode this build has never heard of opens on auto rather than on nothing",
+      _art_w.album_art_source_combo.currentData() == constants_mod.ART_SOURCE_AUTO
+      and _art_deezer.album_art_source_combo.currentData() == "deezer"
+      and _art_stranger.album_art_source_combo.currentData() == constants_mod.ART_SOURCE_AUTO
+      and _art_stranger.album_art_source_combo.currentIndex() == 0,
+      (_art_w.album_art_source_combo.currentData(), _art_deezer.album_art_source_combo.currentData(),
+       _art_stranger.album_art_source_combo.currentData()))
+_art_app.calls.clear()
+_art_w.album_art_source_combo.setCurrentIndex(_art_w.album_art_source_combo.findData("deezer"))
+check("WN-A36 choosing a storefront writes the mode - never the words beside it - straight onto the app, and asks the app to remember it once",
+      _art_app.album_art_source == "deezer" and _art_app.album_art_source != "Deezer only"
+      and _art_app.called("save_config") == 1, (_art_app.album_art_source, _art_app.calls))
+_art_w.album_art_source_combo.setCurrentIndex(_art_w.album_art_source_combo.findData("deezer"))
+check("WN-A36b and a choice that has not changed is not taken for a change: the same row again saves nothing",
+      _art_app.called("save_config") == 1, _art_app.calls)
+_reset_text = open(Path(SRC_DIR) / "yt_msd" / "ui" / "settings_reset.py", encoding="utf-8").read()
+check("WN-A37 a reset puts the mode back to auto on the app first, then finds that row in the widget - signals held down, so putting a widget back is not taken for a person's choice and saved again",
+      "self.album_art_source = ART_SOURCE_AUTO" in _reset_text
+      and "_at = self.album_art_source_combo.findData(self.album_art_source)" in _reset_text
+      and _reset_text.index("self.album_art_source = ART_SOURCE_AUTO")
+      < _reset_text.index("self.album_art_source_combo.findData(self.album_art_source)")
+      and _reset_text.count("self.album_art_source_combo.blockSignals(") == 2,
+      (_reset_text.count("self.album_art_source = ART_SOURCE_AUTO"),
+       _reset_text.count("self.album_art_source_combo.blockSignals(")))
+check("WN-A38 and the entry point carries the choice the whole way: read back through the one normalizer, saved as the mode, re-shown when a settings package is imported, and handed to the renamer after --fetch-art",
+      "self.album_art_source = normalize_art_source(c.get('album_art_source'," in _w_text
+      and "'album_art_source': getattr(self, 'album_art_source', ART_SOURCE_AUTO)," in _w_text
+      and _w_text.index("self.fetch_album_art = bool(c.get('fetch_album_art', True))")
+      < _w_text.index("self.album_art_source = normalize_art_source(c.get('album_art_source',")
+      and _w_text.index("if 'fetch_album_art' in cfg:")
+      < _w_text.index("self.album_art_source = normalize_art_source(cfg.get('album_art_source'))")
+      and "args.append(f'--art-source=" in _w_text
+      and _w_text.index("--fetch-art=") < _w_text.index("args.append(f'--art-source=")
+      and "self.album_art_source_combo.findData(" in _w_text,
+      (_w_text.count("album_art_source"), _w_text.count("normalize_art_source(")))
 
 
 

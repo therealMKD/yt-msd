@@ -7,7 +7,9 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QFontMetrics
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import LOUDNESS_RANGE, SILENCE_DURATION, SILENCE_KEEP, SILENCE_THRESHOLD, TARGET_LUFS, TRUE_PEAK, TUNING
-from yt_msd.constants import APP_VERSION, INSTALLER_ASSET, SOURCE_ASSET, UPDATE_MODE_INSTALLER, UPDATE_MODE_REPLACE, UPDATE_MODE_SWAP
+from yt_msd.constants import (APP_VERSION, ART_SOURCE_AUTO, ART_SOURCE_CHOICES, INSTALLER_ASSET,
+                              SOURCE_ASSET, UPDATE_MODE_INSTALLER, UPDATE_MODE_REPLACE,
+                              UPDATE_MODE_SWAP)
 from yt_msd.export import ExportDialog
 from yt_msd.paths import is_packaged_build
 from yt_msd.sync.startup import is_run_on_startup_enabled, set_run_on_startup
@@ -268,7 +270,7 @@ class SettingsDialog(QDialog):
         self.album_art_cb = QCheckBox("Fetch album art for files that have none")
         self.album_art_cb.setToolTip(
             "A cover is looked up by the artist and title in the file, in that order from\n"
-            "Apple, then Deezer.\n"
+            "Apple, then Deezer - or from one of them alone, out of the choice below.\n"
             "It is only ever taken when the answer is about that recording, so a wrong\n"
             "cover is never written into a file to be found there later.\n"
             "A track neither store has a picture of is skipped, and remembered as skipped,\n"
@@ -281,6 +283,36 @@ class SettingsDialog(QDialog):
         right_layout.addWidget(QLabel("Found by artist and title  |  "
                                       "never touches a file that already carries a picture",
                                       font=QFont("Segoe UI", 8)))
+
+        # Which of those two stores to knock on. `Auto` is the order the box's own tooltip describes, and
+        # the two single-storefront answers are for the collection whose covers are known to live in one
+        # catalogue and never in the other - a Deezer-only pressing, or an Apple Store exclusive. Picking
+        # one is a promise about what will never be fetched, so the tooltip says that, and says the other
+        # half of what it changes: with one storefront there is nobody to hand a rate-limited track on to,
+        # so the renamer waits in front of the file instead of walking past. See
+        # `ChainOfSources.waits_for_limit`, and `--art-source` in the flag list for the same choice from
+        # a terminal - which is the reason this is a choice and not a folder-by-folder guess.
+        art_source_h = QHBoxLayout()
+        art_source_h.addWidget(QLabel("Album art source:"))
+        self.album_art_source_combo = QComboBox()
+        self.album_art_source_options = list(ART_SOURCE_CHOICES)
+        for _mode, _label in self.album_art_source_options:
+            self.album_art_source_combo.addItem(_label, _mode)
+        self.album_art_source_combo.setToolTip(
+            "Where a cover is looked up from.\n"
+            "Auto: Apple first, then Deezer for anything Apple has no picture of.\n"
+            "Apple only / Deezer only: that storefront alone. Nothing is ever fetched\n"
+            "from the other one, so a track it has no picture of stays uncovered - and\n"
+            "when it says it is at its limit, the renamer waits and asks it again rather\n"
+            "than moving on to files it cannot answer for either.\n"
+            "The choice reaches the renamer as --art-source, so a run started from a\n"
+            "terminal can say the same thing without opening this window.")
+        _at = self.album_art_source_combo.findData(getattr(parent, 'album_art_source', ART_SOURCE_AUTO))
+        self.album_art_source_combo.setCurrentIndex(_at if _at >= 0 else 0)
+        self.album_art_source_combo.currentIndexChanged.connect(self._choose_album_art_source)
+        art_source_h.addWidget(self.album_art_source_combo)
+        art_source_h.addStretch()
+        right_layout.addLayout(art_source_h)
 
         # Silence pad duration
         pad_h = QHBoxLayout()
@@ -565,6 +597,17 @@ class SettingsDialog(QDialog):
         the settings are saved at once, so a window closed without touching anything else is a window
         that kept what it was shown."""
         self.main_app.fetch_album_art = state
+        self.main_app.save_config()
+
+    def _choose_album_art_source(self, _index):
+        """The dropdown's own write-back, and the same shape as the box above it - the value lands on
+        MainApp and the settings are saved at once. What is stored is the mode and never the label,
+        because the label is this window's wording and the mode is what the renamer's flag and the
+        phone's setting both speak. Nothing is re-normalized here: the choices are the modes, and the
+        one place an unknown value becomes `auto` is `normalize_art_source`, which the run reads it
+        through."""
+        self.main_app.album_art_source = (self.album_art_source_combo.currentData()
+                                         or ART_SOURCE_AUTO)
         self.main_app.save_config()
 
     def _update_silence_pad(self, text):

@@ -806,6 +806,7 @@ check("SH-D19 the renamer-only branch folds the flag's dashes, so --renameronly 
 # checking against the code it describes: a flag the list names but the program does not answer sends a
 # person away convinced they had typed it correctly.
 from yt_msd.cli_help import cli_help_text as _cli_help_text          # noqa: E402
+from yt_msd import cli_help as _cli_help                              # noqa: E402  (the print itself)
 from yt_msd.constants import HELP_FLAGS as _HELP_FLAGS               # noqa: E402
 from yt_msd.constants import RENAMER_ONLY_FLAGS as _RENAMER_FLAGS    # noqa: E402
 
@@ -864,6 +865,33 @@ check("SH-D23 the launcher the packaged exe runs answers the same three words ah
       and 'HELP_FLAGS = ("--help", "-help", "-h")' in _launcher_src
       and "def is_help_arg" in _launcher_src,
       (_l_help_at, _l_renamer_at, _l_branch[:100]))
+
+# The other half of that hold. A copy started from source has no launcher to tell it whether the console
+# window it printed into belongs to it, and the relaunch button starts one detached - `start ""` - so the
+# copy is handed a console of its own with nothing behind it. The question is asked of Windows instead.
+_cli_help_src = (Path(SRC_DIR) / "yt_msd" / "cli_help.py").read_text(encoding="utf-8")
+_cli_hold_at = _cli_help_src.find("def print_cli_help")
+_cli_hold_body = _cli_help_src[_cli_hold_at:] if _cli_hold_at >= 0 else ""
+check("SH-D23b and the half a copy started from source reaches holds a console it owns with the same words the launcher uses, and asks who else is attached to the window rather than assuming - a copy started detached by a relaunch has no terminal to return to, so a flag list it closed on itself is a list nobody read",
+      _cli_hold_at >= 0 and "print(cli_help_text())" in _cli_hold_body
+      and "_owns_this_console()" in _cli_hold_body and "input(CLOSE_PROMPT)" in _cli_hold_body
+      and "GetConsoleProcessList" in _cli_help_src and _cli_help.CLOSE_PROMPT == "Press ENTER to close... "
+      and _cli_help.CLOSE_PROMPT in _launcher_src
+      and _cli_hold_body.index("print(cli_help_text())") < _cli_hold_body.index("if _owns_this_console()"),
+      (_cli_hold_at, _cli_help.CLOSE_PROMPT, "GetConsoleProcessList" in _cli_help_src))
+
+# And the other direction, because the same rule read the wrong way is a program that stops on a
+# keypress nobody asked for: `--help` out of a terminal, or out of a script, prints and is finished. The
+# print is only attempted when this copy is not the console's only process - were that the other way
+# round, this check would be the program waiting for a key, and the suite would hang rather than fail.
+_owns_here = _cli_help._owns_this_console()
+_captured_help = io.StringIO()
+if not _owns_here:
+    with contextlib.redirect_stdout(_captured_help):
+        _cli_help.print_cli_help()
+check("SH-D23c while a copy that shares its console with the shell that started it prints the list and is done, asking nothing of anybody - which is the check that the hold above is a hold on one window and not a stop at the end of every --help",
+      _owns_here is False and _captured_help.getvalue() == _cli_help_text() + "\n",
+      (_owns_here, len(_captured_help.getvalue())))
 
 _forward_body = _body_after("run_mp3_renamer")
 _art_forwards = [line.strip() for _offset, line in _forward_body

@@ -31,6 +31,15 @@ asks apiece at most, and a recording neither of them has a picture of is a recor
 storefront that says it is at its limit is set aside for ten tracks and then asked one question again,
 because the flakier of the two is the one with the catalogue the other never carried.
 
+The "Album art source" choice in Settings - and `--art-source` on this program's own command line - can
+narrow that chain to one storefront, `apple` or `deezer`, for the collection whose covers are known to
+live in one storefront's catalogue and never in the other's. A chain with one door cannot walk past a
+refusal, so that case waits the limit out in front of the file instead: `ART_LIMIT_POLL_SECONDS` at a
+time, up to `ART_LIMIT_WAIT_SECONDS` about one recording, and only then the set-aside rule above. The
+answer to the two questions the waiting cannot answer is still the rule that has always answered them -
+nothing written to the cache, the file left exactly as it was, and the next run asking from scratch.
+`auto` is both doors, and is what everything that has ever built a chain has asked for.
+
 The gate is not decoration. A storefront answers the words it was
 given rather than the recording meant: `Celine Dion - Goodbye My Love` comes back as "The Power of
 Love", `L'Arc~en~Ciel - Honey` comes back with four cover bands. A player that painted its first hit
@@ -63,10 +72,13 @@ from mutagen.mp4 import MP4, MP4Cover
 from yt_msd.audio.tags import read_metadata_tags
 from yt_msd.constants import (ART_CACHE_FOLDER, ART_CACHE_INDEX, ART_CACHE_KEY_HEX_DIGITS,
                               ART_CACHE_SUFFIX, ART_CONNECT_SECONDS, ART_HOME_FOLDER,
-                              ART_JPEG_QUALITY, ART_MAX_BODY_BYTES, ART_MAX_PIXELS, ART_NAME_LIMIT,
+                              ART_JPEG_QUALITY, ART_LIMIT_POLL_SECONDS, ART_LIMIT_WAIT_SECONDS,
+                              ART_MAX_BODY_BYTES, ART_MAX_PIXELS, ART_NAME_LIMIT,
                               ART_PACING_SECONDS, ART_PICTURE_SIZE, ART_RATE_LIMIT_CODES,
-                              ART_READ_SECONDS, ART_SEARCH_LIMIT, ART_SOURCE_RETRY_TRACKS,
-                              ART_USER_AGENT, AUDIO_EXTENSIONS, TAGGABLE_EXTENSIONS)
+                              ART_READ_SECONDS, ART_SEARCH_LIMIT, ART_SOURCE_AUTO,
+                              ART_SOURCE_RETRY_TRACKS, ART_SOURCES, ART_USER_AGENT,
+                              AUDIO_EXTENSIONS, TAGGABLE_EXTENSIONS, art_source_words,
+                              normalize_art_source)
 from yt_msd.util import trace
 from yt_msd.util.console import Colors
 
@@ -583,7 +595,7 @@ class DeezerSource(_SearchSource):
 
 
 class ChainOfSources:
-    """The two storefronts, asked in order, stopped by the first one that agrees it has the picture.
+    """The storefronts, asked in order, stopped by the first one that agrees it has the picture.
 
     The order is the order of the answer and not of the paperwork: Apple first, because it answers at the
     size asked for in one ask; Deezer after it, because it is the deeper catalogue of the two and what
@@ -613,20 +625,92 @@ class ChainOfSources:
     replied is not two storefronts that have never heard of the song, and that difference is the difference
     between a cache that is right and a cache a person has to delete by hand.
 
+    Set-aside is only the right answer while there is somebody else to hand the track to, so a chain built
+    out of one storefront - `default_chain(source_mode="apple")`, or `"deezer"`, the two Settings choices
+    that name a single provider - answers a limit differently, under `waits_for_limit`. There is no second
+    door to knock on, so the chain waits `poll_seconds`, asks the same recording again, and says each wait
+    out loud as it takes it, until the storefront answers something or `wait_seconds` of waiting have gone
+    by about that one recording. Then, and only then, it falls back to the set-aside rule above - because a
+    limit that lasts an hour in front of a 400-file folder must not become a folder that runs all night, and
+    the next run starts the waiting again from the first file that is still bare.
+
     What it keeps for the summary line is `report`: a file with no cover is two storefronts that each had
     their own reason, and "not found" written over both of them is the sentence that tells a person nothing
     they could not see.
     """
 
-    def __init__(self, sources, retry_tracks=ART_SOURCE_RETRY_TRACKS):
+    def __init__(self, sources, retry_tracks=ART_SOURCE_RETRY_TRACKS,
+                 poll_seconds=ART_LIMIT_POLL_SECONDS, wait_seconds=ART_LIMIT_WAIT_SECONDS,
+                 sleep=time.sleep, waits_for_limit=None, notice=None):
         self.sources = list(sources)
         self.retry_tracks = max(1, int(retry_tracks))
+        self.poll_seconds = float(poll_seconds)
+        self.wait_seconds = float(wait_seconds)
+        self._sleep = sleep
+        # Where a line about this chain's own waiting goes - the pass hands its own `say` in, and a
+        # chain a check built has None and says nothing, which is what keeps these waits out of a
+        # probe's expected console while they still reach the person watching a folder.
+        self.notice = notice
+        # One storefront and nobody to hand a refused track on to, so a limit is waited out instead of
+        # walked past. Left out by everything that just builds a chain, because the rule is about how
+        # many doors there are and not about which one was chosen: a chain built by hand out of a single
+        # source waits too, and a chain built by hand out of both does not.
+        self.waits_for_limit = (len(self.sources) == 1 if waits_for_limit is None
+                                else bool(waits_for_limit))
         self.outcome = OUTCOME_NONE
         self.matched = None
         self.report = ""
         self.limited = False
         self.retired = []
         self.waiting = {}
+        # What the lookup in hand has cost in waiting, and how many of its asks were re-asks of a
+        # storefront that had already refused it. Both are kept on the chain so a check can see the
+        # polling without a clock or a network, the same reason `retired` and `waiting` are on it.
+        self.waited = 0.0
+        self.reasks = 0
+
+    @property
+    def retry_words(self):
+        """What this chain does next about a storefront that refused, in the words the pass repeats
+        back. The two provider settings answer that differently, because sitting a storefront out is
+        only cheap while another one is standing: the pass says the sentence its own chain keeps,
+        rather than one it was handed from outside."""
+        if self.waits_for_limit:
+            return ("that storefront is waited out and asked again - %d s at a time, up to %d minutes - "
+                    "then set aside and asked again in %d tracks"
+                    % (int(self.poll_seconds), int(self.wait_seconds // 60), self.retry_tracks))
+        return "that service is set aside and asked again in %d tracks" % self.retry_tracks
+
+    def _notice(self, line):
+        """One line for the person watching the folder, if anybody is listening to this chain."""
+        if self.notice is None:
+            return
+        try:
+            self.notice(line)
+        except Exception:
+            pass
+
+    def _ask_of(self, source, query):
+        """One ask of one storefront: the picture it handed back, how the lookup ended, and whether the
+        ask threw instead of answering."""
+        fell = ""
+        try:
+            data = source.cover_for(query)
+        except Exception as problem:
+            fell = ":%s" % type(problem).__name__.lower()
+            data = None
+        return data, (OUTCOME_FOUND if data else getattr(source, "outcome", OUTCOME_NONE)), fell
+
+    def _wait_out(self, label, left):
+        """One pause of waiting a limit out - said before it is taken, so a console that looks stalled
+        has said why it is stalled, and counted once the wait has actually happened."""
+        self._notice("  %s%s is at its limit - waiting %.0f s and asking it again (%.0f s of waiting "
+                     "left on this file)%s"
+                     % (Colors.YELLOW, label, self.poll_seconds, left, Colors.END))
+        if self.poll_seconds > 0:
+            self._sleep(self.poll_seconds)
+        self.waited += self.poll_seconds
+        self.reasks += 1
 
     def cover_for(self, query):
         said = []
@@ -636,9 +720,12 @@ class ChainOfSources:
         limited = bool(self.retired)
         asked_of = 0
         silent = 0
+        self.waited = 0.0
+        self.reasks = 0
         for source in self.sources:
             label = getattr(source, "name", "") or "source"
             polled = False
+            refused = False
             if label in self.retired:
                 waited = self.waiting.get(label, 0) + 1
                 if waited < self.retry_tracks:
@@ -650,43 +737,57 @@ class ChainOfSources:
                 # this recording still goes on to whoever is left standing if it has not.
                 self.waiting[label] = 0
                 polled = True
-            asked_of += 1
-            fell = ""
-            try:
-                data = source.cover_for(query)
-            except Exception as problem:
-                fell = ":%s" % type(problem).__name__.lower()
-                data = None
-            how = OUTCOME_FOUND if data else getattr(source, "outcome", OUTCOME_NONE)
-            if polled and how == OUTCOME_RATE_LIMITED:
-                # Asked whether the limit had lifted and told no again, which is a different sentence from
-                # the refusal that put it away - and the trace is where a person reads that difference.
-                said.append("%s=still_rate_limited" % label)
-            else:
-                said.append("%s=%s%s" % (label, how, fell))
-            if fell or getattr(source, "unanswered", False):
-                silent += 1
-            if label in self.retired and how != OUTCOME_RATE_LIMITED:
-                # It answered - a cover, a "no", a "that is not searchable", anything but a refusal - so it
-                # is back in the chain and every storefront has now had its say about this recording. A
-                # storefront that would not answer at all is not put back by this: it never refused, and the
-                # no-answer rule below is what catches that one.
-                self.retired.remove(label)
-                self.waiting.pop(label, None)
-                limited = bool(self.retired)
-            if how == OUTCOME_FOUND:
-                self.outcome = OUTCOME_FOUND
-                self.matched = getattr(source, "matched", None)
-                self.limited = limited
-                self.report = " ".join(said)
-                return data
-            if how == OUTCOME_RATE_LIMITED:
-                # Refused. Set aside for another interval, and the recording goes on to the storefront
-                # behind it - which is where every recording in the folder goes in the meantime.
+            while True:
+                asked_of += 1
+                data, how, fell = self._ask_of(source, query)
+                if (polled or refused) and how == OUTCOME_RATE_LIMITED:
+                    # Asked whether the limit had lifted and told no again, which is a different sentence
+                    # from the refusal that started the asking - whether that asking was a poll ten tracks
+                    # later or a wait of twenty seconds beside this very file.
+                    said.append("%s=still_rate_limited" % label)
+                else:
+                    said.append("%s=%s%s" % (label, how, fell))
+                if fell or getattr(source, "unanswered", False):
+                    silent += 1
+                if how != OUTCOME_RATE_LIMITED:
+                    if label in self.retired:
+                        # It answered - a cover, a "no", a "that is not searchable", anything but a
+                        # refusal - so it is back in the chain and every storefront has now had its say
+                        # about this recording. A storefront that would not answer at all is not put back
+                        # by this: it never refused, and the no-answer rule below is what catches that one.
+                        self.retired.remove(label)
+                        self.waiting.pop(label, None)
+                        limited = bool(self.retired)
+                    if how == OUTCOME_FOUND:
+                        self.outcome = OUTCOME_FOUND
+                        self.matched = getattr(source, "matched", None)
+                        self.limited = limited
+                        self.report = " ".join(said)
+                        return data
+                    break
+                if self.waits_for_limit and not polled and \
+                        self.waited + self.poll_seconds <= self.wait_seconds:
+                    # The only storefront this chain has, so this recording gets its cover from here or
+                    # gets no cover at all: there is nobody to hand it to, so wait and ask it the same
+                    # question again. `not polled` is what keeps the second pass over a folder cheap - a
+                    # storefront already set aside gets its one ask per interval, not a second ceiling of
+                    # waiting, or a limit that lasts an hour runs a 400-file folder overnight.
+                    self._wait_out(label, max(0.0, self.wait_seconds - self.waited - self.poll_seconds))
+                    refused = True
+                    continue
+                if self.waits_for_limit and self.waited:
+                    # Patience out. Said once, because the line the pass goes on to say carries the rest,
+                    # and a folder that has been waiting five minutes does not need telling twice.
+                    self._notice("  %s%s is still at its limit after %.0f s of waiting - this file goes "
+                                 "uncovered%s" % (Colors.YELLOW, label, self.waited, Colors.END))
+                # Refused, and no more asking about this recording. Set aside for another interval, and the
+                # recording goes on to the storefront behind it - which is where every recording in the
+                # folder goes in the meantime.
                 limited = True
                 if label not in self.retired:
                     self.retired.append(label)
                 self.waiting[label] = 0
+                break
         # Nothing answered this recording at all - every ask threw, timed out, or found no signal - so the
         # honest answer is that there was no answer, not that both storefronts have never heard of it. The
         # pass counts it as a failure and writes no cache entry, so the next run asks again.
@@ -697,18 +798,41 @@ class ChainOfSources:
         return None
 
 
-def default_chain(fetch=None, sleep=time.sleep, clock=time.monotonic):
-    """The services this program asks, in the order it asks them: `ART_SOURCES` - the phone's chain
-    (`CoverSources.phoneSources()`) with its third service left off - in the desktop's own pacing numbers.
+def sources_for(source_mode):
+    """The storefront classes this run is allowed to knock on, in the order it knocks.
 
-    Built once per run and kept, because the gap each service is kept to is measured across the
+    `auto` - which is everything that has ever been passed to this function, and what Settings says
+    until a person changes it - is the whole of `ART_SOURCES`, and `apple` or `deezer` is that one
+    storefront alone: the value of the setting names the storefronts to ask, never the storefront to
+    ask first, and `normalize_art_source` has already turned anything unrecognisable back into
+    `auto`. A single storefront is also the only case where a limit is waited out instead of walked
+    past, which is what `ChainOfSources.waits_for_limit` reads off the length of this list."""
+    wanted = normalize_art_source(source_mode)
+    classes = {AppleSource.name: AppleSource, DeezerSource.name: DeezerSource}
+    return [classes[name] for name in ART_SOURCES if wanted == ART_SOURCE_AUTO or wanted == name]
+
+
+def default_chain(source_mode=ART_SOURCE_AUTO, fetch=None, sleep=time.sleep, clock=time.monotonic,
+                  notice=None):
+    """The storefronts this program asks, in the order it asks them, for the album-art source the run
+    was given: `ART_SOURCES` - the phone's chain (`CoverSources.phoneSources()`) with its third service
+    left off - in the desktop's own pacing numbers, or one storefront of it when the setting names one.
+
+    Built once per run and kept, because the gap each storefront is kept to is measured across the
     recordings a pass walks, and a chain built afresh for every file is a chain that has forgotten how
     recently it last asked - and because a storefront set aside for having a bad afternoon is counted in
-    tracks of this folder, and not in the one file that happened to ask it first."""
-    return ChainOfSources([
-        AppleSource(fetch=fetch, sleep=sleep, clock=clock),
-        DeezerSource(fetch=fetch, sleep=sleep, clock=clock),
-    ])
+    tracks of this folder, and not in the one file that happened to ask it first.
+
+    `notice` is where the chain's own waiting is said out loud; the pass hands its `say` in.
+
+    `sleep` is handed to both halves: the storefronts, because the gap a service states is kept there,
+    and the chain, because a wait out of a limit is kept there too. Handed to one of the two and a caller
+    that thinks it has removed the clock is still sitting in front of one - which is the difference
+    between a suite that waits and a suite that measures.
+    """
+
+    return ChainOfSources([source(fetch=fetch, sleep=sleep, clock=clock)
+                           for source in sources_for(source_mode)], sleep=sleep, notice=notice)
 
 
 # ==========================================================================================
@@ -1057,7 +1181,8 @@ def names_for(path):
     return artist, title
 
 
-def run_art_pass(folder, chain=None, cache=None, say=None):
+def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURCE_AUTO,
+                 fetch=None, sleep=time.sleep, clock=time.monotonic):
     """Every file in `folder` that has no picture, given one - and the counts that say what happened.
 
     `chain` is anything with `cover_for(query)` and an `outcome` (see `default_chain`; a probe stands a
@@ -1066,18 +1191,36 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
     next file is asked about, and the answer is remembered so that neither of them is asked again next
     run. A chain that says its answer was shortened by a limit - `chain.limited`, or an outcome of
     `OUTCOME_RATE_LIMITED` - has had a storefront refuse it, so that recording is skipped as well but
-    remembered as nothing: the storefront is set aside and asked again in `retry_tracks` tracks, and the
-    recording is asked about from scratch whether that has come round by then or a later run asks it.
+    remembered as nothing: the storefront is set aside and the recording is asked about from scratch,
+    whether that set-aside has come round by the next run or the waiting this pass does has not.
     `cache` is an `ArtworkCache`, or None to keep nothing. `say` is where a line goes. Nothing here raises:
     a pass that dies on file 90 of 120 has taught a person nothing about the other 30.
+
+    `source_mode` is the album-art source the run was given - `auto`, `apple`, or `deezer`, the three
+    values of the Settings choice and of `--art-source` - and it only means anything about the chain this
+    pass builds itself: a caller that hands a chain in has already decided the question. The mode is said
+    out loud on the way in, because a folder that took forty minutes to do nothing is a folder a person
+    wants to know which storefront they are looking at afterwards.
+
+    `fetch`, `sleep` and `clock` go the same way, and only as far as the chain this pass builds: they are
+    `default_chain`'s own three seams, held here so that the whole of a pass - the waiting through a
+    limit included, which is otherwise three minutes of a test suite's wall clock - is walkable against a
+    table of answers. A caller that hands a chain in has already wired its own.
     """
     folder = Path(folder)
     if say is None:
         say = print
+    source_mode = normalize_art_source(source_mode)
     if chain is None:
-        chain = default_chain()
+        # The voice this chain's waiting is said in is this pass's voice, because it is this pass that is
+        # standing in front of a folder while a storefront sits out a limit.
+        chain = default_chain(source_mode, fetch=fetch, sleep=sleep, clock=clock, notice=say)
     if cache is None:
         cache = ArtworkCache()
+    # The one line that says which storefronts this pass will knock on, before the first file asks. Said
+    # even when a chain was handed in, because the caller named the mode and the person reading the
+    # console is the same person who chose it in Settings.
+    say("Album art: %s" % art_source_words(source_mode))
 
     counts = dict((key, 0) for key in ART_COUNT_KEYS)
     try:
@@ -1204,10 +1347,13 @@ def run_art_pass(folder, chain=None, cache=None, say=None):
             if counts["rate_limited"] == 1:
                 # Said once and not once per file, because a folder of files nobody will answer for is one
                 # sentence and not four hundred - and its wording is the promise the chain then keeps, which
-                # is that the storefront is asked again in ART_SOURCE_RETRY_TRACKS tracks and not never.
-                say("  %sA music service is at its limit (%s) - this file is skipped, and that service is "
-                    "set aside and asked again in %d tracks.%s"
-                    % (Colors.YELLOW, report or "no answer", ART_SOURCE_RETRY_TRACKS, Colors.END))
+                # is why it is read off the chain and not out of the constant: an `auto` folder sits the
+                # storefront out for `ART_SOURCE_RETRY_TRACKS` tracks, and an `apple`-only folder waits the
+                # limit out in front of this file first and only then sits it out.
+                retry_note = getattr(chain, "retry_words", "") or \
+                    ("that service is set aside and asked again in %d tracks" % ART_SOURCE_RETRY_TRACKS)
+                say("  %sA music service is at its limit (%s) - this file is skipped, and %s.%s"
+                    % (Colors.YELLOW, report or "no answer", retry_note, Colors.END))
         else:
             # Both storefronts were asked and neither had a picture of this recording. That is an answer
             # and not a shrug, so it is written down: neither this file nor another copy of the same

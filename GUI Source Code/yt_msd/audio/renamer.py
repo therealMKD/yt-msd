@@ -7,7 +7,7 @@ from yt_msd.audio.artwork import art_summary_line, run_art_pass
 from yt_msd.audio.normalize import run_loudness_normalization
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import TUNING, _available_threads
-from yt_msd.constants import TAGGABLE_EXTENSIONS
+from yt_msd.constants import TAGGABLE_EXTENSIONS, normalize_art_source
 from yt_msd.util import trace
 from yt_msd.util.console import Colors
 from yt_msd.util.text import clean_youtube_title
@@ -399,6 +399,13 @@ def run_integrated_renamer_cli():
                         help="Album art and nothing else: a picture for every file in the folder without one")
     parser.add_argument('--fetch-art', choices=['on', 'off'], default='on',
                         help="Run (on, the default) or skip (off) the album-art pass at the end of a normal run")
+    # Not `choices=`: like the setting it mirrors, an unrecognisable value is the default and not a run
+    # that failed to start, and `normalize_art_source` is the one place that sentence is written. A value
+    # the phone's Settings could hold is a value this flag takes.
+    parser.add_argument('--art-source', default='auto', metavar='SOURCE',
+                        help="Where album art comes from: auto (Apple, then Deezer - the default), apple, "
+                             "or deezer. Either single storefront waits out a rate limit instead of "
+                             "falling back to the other one")
     args, _ = parser.parse_known_args()
 
     if args.silence_pad is not None:
@@ -420,6 +427,9 @@ def run_integrated_renamer_cli():
     norm_mode = args.norm
     start_auto = args.auto
     fetch_art = (args.fetch_art == 'on')
+    # Normalized here and not at the two places it is used, so that a flag typed as `--art-source Apple`
+    # or left at a value from a Settings file this build does not know is one answer for the whole run.
+    art_source = normalize_art_source(args.art_source)
 
     _print_renamer_banner()
 
@@ -438,7 +448,7 @@ def run_integrated_renamer_cli():
         # run for the same reason it is the only thing here: nothing after it may re-encode the picture.
         print(f"{Colors.BOLD}Album Art Pass{Colors.END}  {Colors.DIM}(pictures only - no renames, no tags, no loudness){Colors.END}\n")
         try:
-            art_counts = run_art_pass(folder)
+            art_counts = run_art_pass(folder, source_mode=art_source)
         except KeyboardInterrupt:
             print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
             sys.exit(0)
@@ -492,7 +502,7 @@ def run_integrated_renamer_cli():
     art_counts = None
     if fetch_art:
         try:
-            art_counts = run_art_pass(folder)
+            art_counts = run_art_pass(folder, source_mode=art_source)
         except KeyboardInterrupt:
             print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
             sys.exit(0)

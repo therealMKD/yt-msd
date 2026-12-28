@@ -780,8 +780,9 @@ flaky_web = FakeWebOnce([("api.deezer.com/search", CoverAnswer(429)),      # Dee
                          DEEZER_NONE_ROW])                                 # the poll: it has come round
 flaky_cache = ArtworkCache(folder=FIX / "cache-flaky")
 flaky_spoken = []
-flaky_counts = run_art_pass(flaky_folder, chain=ChainOfSources(storefronts(flaky_web), retry_tracks=2),
-                            cache=flaky_cache, say=flaky_spoken.append)
+flaky_chain = ChainOfSources(storefronts(flaky_web), retry_tracks=2)
+flaky_counts = run_art_pass(flaky_folder, chain=flaky_chain, cache=flaky_cache,
+                            say=flaky_spoken.append)
 check("AR-57 Deezer at its limit costs the tracks it covers and not the folder, and the cache hears "
       "nothing until Deezer has answered",
       flaky_counts["rate_limited"] == 2 and flaky_counts["not_found"] == 2
@@ -795,11 +796,143 @@ check("AR-57 Deezer at its limit costs the tracks it covers and not the folder, 
       % (flaky_counts, asks_of(flaky_web, "api.deezer.com/search"),
          asks_of(flaky_web, "itunes.apple.com"),
          [flaky_cache.state(cover_key("Flaky Set", "Track %d" % track)) for track in range(3)]))
-check("AR-58 and the folder is told once about it, in the words the chain then goes on to keep",
+check("AR-58 and the folder is told once about it, in the words the chain then goes on to keep - which are "
+      "that chain's interval and not the shipped one, because it is the chain that has to keep the promise",
       len([line for line in flaky_spoken if "at its limit" in line]) == 1
-      and "set aside and asked again in %d tracks" % constants_mod.ART_SOURCE_RETRY_TRACKS
-      in "".join(flaky_spoken),
+      and "set aside and asked again in %d tracks" % flaky_chain.retry_tracks in "".join(flaky_spoken)
+      and "%d tracks" % constants_mod.ART_SOURCE_RETRY_TRACKS not in "".join(flaky_spoken),
       repr(flaky_spoken))
+# ---------------------------------------------------------------- one storefront, when a folder says so
+# The Settings choice "Album art source" has three answers and only one of them is both doors. The other
+# two are a promise with two halves, and each half is a thing a person learns by being burned: nothing is
+# ever fetched from the storefront left out, so a track the chosen one has no picture of stays uncovered
+# and is remembered as uncovered; and a limit on the chosen one has nobody to be handed to, so the pass
+# waits in front of the file instead of walking past it. What follows holds both halves still - at the
+# chain, at the pass, and at the two numbers the program ships with for the waiting.
+
+APPLE_BODY_ROW = ("itunes.apple.com/search", CoverAnswer(200, json.dumps(APPLE_BODY).encode("utf-8")))
+APPLE_MISS_ROW = ("itunes.apple.com/search", CoverAnswer(200, json.dumps(APPLE_MISS).encode("utf-8")))
+DEEZER_ONE_ROW = ("api.deezer.com/search", CoverAnswer(200, json.dumps(DEEZER_ONE).encode("utf-8")))
+APPLE_COVER_ROW = ("600x600bb.jpg", CoverAnswer(200, JPEG_ONE))
+
+
+def mode_chain(mode, web):
+    """The chain this program builds for one album-art source, stood behind the same fake web. Built
+    through `default_chain` and not by hand, because which storefronts the setting names is exactly the
+    part a hand-built chain would be checking nothing about."""
+    return default_chain(mode, fetch=web.fetch, sleep=web.sleep, clock=web.clock)
+
+
+single_web = FakeWeb([APPLE_MISS_ROW, APPLE_BODY_ROW, APPLE_COVER_ROW, DEEZER_ONE_ROW, DEEZER_COVERS])
+apple_only = mode_chain(constants_mod.ART_SOURCE_APPLE, single_web)
+apple_only_cover = apple_only.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-59 `apple` asks Apple alone: what Apple has no picture of stays uncovered, and Deezer is never asked at all",
+      [s.name for s in apple_only.sources] == ["apple"] and apple_only.waits_for_limit is True
+      and apple_only_cover is None and apple_only.outcome == OUTCOME_NONE
+      and apple_only.limited is False and apple_only.report == "apple=none"
+      and asks_of(single_web, "itunes.apple.com") == 1 and asks_of(single_web, "api.deezer.com") == 0,
+      "sources=%r report=%r outcome=%s apple=%d deezer=%d"
+      % ([s.name for s in apple_only.sources], apple_only.report, apple_only.outcome,
+         asks_of(single_web, "itunes.apple.com"), asks_of(single_web, "api.deezer.com")))
+
+deezer_web = FakeWeb([APPLE_BODY_ROW, APPLE_COVER_ROW, DEEZER_ONE_ROW, DEEZER_COVERS])
+deezer_only = mode_chain(constants_mod.ART_SOURCE_DEEZER, deezer_web)
+deezer_only_cover = deezer_only.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-60 `deezer` asks Deezer alone, takes the cover it does have, and Apple - which had one - is never asked",
+      [s.name for s in deezer_only.sources] == ["deezer"] and deezer_only.waits_for_limit is True
+      and deezer_only_cover == JPEG_ONE and deezer_only.report == "deezer=found"
+      and asks_of(deezer_web, "itunes.apple.com") == 0 and asks_of(deezer_web, "api.deezer.com") == 1,
+      "sources=%r report=%r cover=%s apple=%d deezer=%d"
+      % ([s.name for s in deezer_only.sources], deezer_only.report,
+         len(deezer_only_cover or b""), asks_of(deezer_web, "itunes.apple.com"),
+         asks_of(deezer_web, "api.deezer.com")))
+
+check("AR-61 `auto` - and a value this build has never heard of - is still both doors in the phone's order, and waits for nothing",
+      [s.name for s in default_chain().sources] == list(ART_SOURCES)
+      and [s.name for s in default_chain("musicbrainz").sources] == list(ART_SOURCES)
+      and [s.name for s in default_chain(None).sources] == list(ART_SOURCES)
+      and default_chain().waits_for_limit is False
+      and default_chain(constants_mod.ART_SOURCE_APPLE).waits_for_limit is True,
+      [name for name in ("auto", "musicbrainz", None, "deezer")
+       for name in [[s.name for s in default_chain(name).sources]]])
+
+lifted_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),   # the ask that opens the waiting
+                          ("itunes.apple.com/search", CoverAnswer(429)),   # the re-ask: still not done
+                          APPLE_BODY_ROW, APPLE_COVER_ROW])                # the second re-ask: it lifted
+lifted_apple = mode_chain(constants_mod.ART_SOURCE_APPLE, lifted_web)
+lifted_apple_cover = lifted_apple.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-62 a limit on the only storefront is waited out, the same recording is asked again, and the cover is still the one used",
+      lifted_apple_cover == JPEG_ONE and lifted_apple.outcome == OUTCOME_FOUND
+      and lifted_apple.retired == [] and lifted_apple.limited is False
+      and lifted_apple.waited == 2 * constants_mod.ART_LIMIT_POLL_SECONDS
+      and lifted_apple.reasks == 2
+      and lifted_web.slept.count(constants_mod.ART_LIMIT_POLL_SECONDS) == 2
+      and lifted_apple.report == "apple=rate_limited apple=still_rate_limited apple=found"
+      and asks_of(lifted_web, "api.deezer.com") == 0,
+      "slept=%r waited=%s reasks=%s report=%r" % (lifted_web.slept, lifted_apple.waited,
+                                                  lifted_apple.reasks, lifted_apple.report))
+
+deezer_lifted_web = FakeWebOnce([("api.deezer.com/search", CoverAnswer(429)),
+                                 ("api.deezer.com/search", CoverAnswer(429)),
+                                 DEEZER_ONE_ROW, DEEZER_COVERS])
+deezer_lifted = mode_chain(constants_mod.ART_SOURCE_DEEZER, deezer_lifted_web)
+deezer_lifted_cover = deezer_lifted.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-63 the same waiting happens in front of Deezer alone, and Apple is not the answer to a Deezer limit",
+      deezer_lifted_cover == JPEG_ONE and deezer_lifted.outcome == OUTCOME_FOUND
+      and deezer_lifted.waited == 2 * constants_mod.ART_LIMIT_POLL_SECONDS
+      and deezer_lifted.reasks == 2
+      and deezer_lifted.report == "deezer=rate_limited deezer=still_rate_limited deezer=found"
+      and asks_of(deezer_lifted_web, "itunes.apple.com") == 0,
+      "slept=%r report=%r apple=%d" % (deezer_lifted_web.slept, deezer_lifted.report,
+                                       asks_of(deezer_lifted_web, "itunes.apple.com")))
+
+alone_folder = FIX / "alone"
+alone_folder.mkdir(parents=True, exist_ok=True)
+for track in range(2):
+    tagged("alone/t%d.mp3" % track, ".mp3", "Alone Set", "Track %d" % track)
+alone_web = FakeWeb([("itunes.apple.com/search", CoverAnswer(429))])
+alone_cache = ArtworkCache(folder=FIX / "cache-alone")
+alone_spoken = []
+alone_counts = run_art_pass(alone_folder, cache=alone_cache, say=alone_spoken.append,
+                            source_mode=constants_mod.ART_SOURCE_APPLE, fetch=alone_web.fetch,
+                            sleep=alone_web.sleep, clock=alone_web.clock)
+alone_asks = 1 + int(constants_mod.ART_LIMIT_WAIT_SECONDS // constants_mod.ART_LIMIT_POLL_SECONDS)
+check("AR-64 through the pass, one storefront at its limit is waited out to the shipped ceiling and said the whole way - then costs one file, and not the folder",
+      alone_counts["rate_limited"] == 2 and alone_counts["added"] == 0
+      and alone_counts["not_found"] == 0 and alone_counts["failed"] == 0
+      and asks_of(alone_web, "itunes.apple.com") == alone_asks
+      and asks_of(alone_web, "api.deezer.com") == 0
+      and alone_web.slept.count(constants_mod.ART_LIMIT_POLL_SECONDS) == alone_asks - 1
+      and len([line for line in alone_spoken if " is at its limit - waiting " in line]) == alone_asks - 1
+      and any(" still at its limit after " in line for line in alone_spoken)
+      and alone_cache.state(cover_key("Alone Set", "Track 0")) is None
+      and alone_cache.state(cover_key("Alone Set", "Track 1")) is None
+      and art_summary_line(alone_counts) == "Album art: 2 skipped while a music service was at its limit",
+      "counts=%r apple=%d slept=%d spoken=%r"
+      % (alone_counts, asks_of(alone_web, "itunes.apple.com"),
+         alone_web.slept.count(constants_mod.ART_LIMIT_POLL_SECONDS), alone_spoken))
+
+modes_folder = FIX / "modes"
+modes_folder.mkdir(parents=True, exist_ok=True)
+modes_spoken = []
+for _mode in ("auto", "apple", "deezer", "MusicBrainz"):
+    run_art_pass(modes_folder, cache=ArtworkCache(folder=FIX / "cache-modes"),
+                 say=modes_spoken.append, source_mode=_mode,
+                 fetch=lambda url, agent: CoverAnswer(404))
+check("AR-65 the pass says which storefronts it is about to ask, in Settings' own words, before it asks either of them - and a mode this build does not know says the default",
+      modes_spoken == ["Album art: Apple, then Deezer", "Album art: Apple only",
+                       "Album art: Deezer only", "Album art: Apple, then Deezer"],
+      repr(modes_spoken))
+
+check("AR-66 what the pass says next about a refused storefront is the promise that chain keeps, and the two shapes of that promise are different sentences",
+      default_chain().retry_words == ("that service is set aside and asked again in %d tracks"
+                                      % constants_mod.ART_SOURCE_RETRY_TRACKS)
+      and default_chain("deezer").retry_words != default_chain().retry_words
+      and "waited out" in default_chain("deezer").retry_words
+      and "%d s at a time" % int(constants_mod.ART_LIMIT_POLL_SECONDS) in default_chain("deezer").retry_words
+      and any("waited out" in line for line in alone_spoken),
+      (default_chain().retry_words, default_chain("deezer").retry_words))
+
 print()
 print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))
 if FAILS:

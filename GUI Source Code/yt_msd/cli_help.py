@@ -15,6 +15,16 @@
 # a console first, because the exe is windowed and has no stream to print into) and the program's own
 # entry block, for a copy started from a terminal. Both ask for this text and neither adds to it, so
 # `--help` says the same thing whichever way the program was started.
+#
+# Only one of the two starts off knowing whether the window the list landed in is its own to keep. The
+# launcher learns that from `attach_console()`, which answers True when the copy had to make the console
+# for itself, and holds it for one keypress when it did. A copy run from source has no launcher to ask -
+# and a copy started by Settings' "Relaunch Now" is started detached, by `start ""`, so it is handed a
+# console of its own with no terminal behind it and no shell to return to. `print_cli_help()` below asks
+# Windows the same question instead, so a flag list cannot appear and vanish in the same blink whichever
+# half of the program was asked for it.
+
+import sys
 
 from yt_msd.constants import (APP_VERSION, ART_CACHE_FOLDER, ART_HOME_FOLDER, HELP_FLAGS,
                               RENAMER_ONLY_FLAGS, TAGGABLE_EXTENSIONS)
@@ -86,6 +96,12 @@ def _flag_rows():
         ("--fetch-art=on|off",
          "run, or do not run, the album-art pass at the end of a normal run\n"
          "                       (on). This is the Settings box on the command line."),
+        ("--art-source=auto|apple|deezer",
+         "which storefront a cover is looked up from (auto). apple and\n"
+         "                       deezer ask that one storefront alone, so nothing is ever fetched\n"
+         "                       from the other, and a rate limit is waited out in front of the\n"
+         "                       file instead of being walked past - there is nobody to walk\n"
+         "                       past to. This is the Settings choice on the command line."),
         ("--from-musicbee",
          "the MusicBee plugin's own flag. Not for typing."),
     ]
@@ -203,14 +219,26 @@ def cli_help_text():
         "  Source: %s [flags] [folder]" % SOURCE_COMMAND,
         "",
     ]
+    # The two columns of this list are separated by whatever is left of the flag column plus this gap,
+    # and four is what the widest row needs: the renamer's row spells itself out as four comma-separated
+    # flags, so the column is that wide, and two spaces after it reads as `--renameronly the renamer in a
+    # console window` - one sentence, and the wrong one.
+    gap_flags = 4
     width = max(len(row[0]) for row in _flag_rows())
-    gap = " " * (2 + width + 2)
-    for flag, description in _flag_rows():
+    gap = " " * (2 + width + gap_flags)
+    rows = list(_flag_rows())
+    for _row, (flag, description) in enumerate(rows):
         first, _, rest = description.partition("\n")
-        lines.append("  %-*s  %s" % (width, flag, first))
+        lines.append("  %-*s%s%s" % (width, flag, " " * gap_flags, first))
         for follow in rest.split("\n") if rest else []:
             # Continuation lines line up under the first description, whatever the widest flag is.
             lines.append(gap + follow.lstrip())
+        if _row < len(rows) - 1:
+            # And a flag is separated from the flag under it, because most of these descriptions wrap
+            # onto a second and third line. Run together, a list of wrapped rows reads as one long
+            # paragraph, and the flag at the head of each block - the only part anybody is hunting for -
+            # is the part the eye loses on the way.
+            lines.append("")
     lines.extend([
         "",
         "  Two things that are always true of the album-art pass:",
@@ -229,6 +257,52 @@ def cli_help_text():
     return "\n".join(lines)
 
 
+# The words that keep open a console this copy opened for itself. The launcher inside the installed exe
+# says the same words (see build_gui_exe.py), restated there rather than shared for the same reason it
+# restates HELP_FLAGS: that half has to work before any of this package can be imported.
+CLOSE_PROMPT = "Press ENTER to close... "
+
+
+def _owns_this_console():
+    """Whether the console window these words are being printed into belongs to this copy alone.
+
+    `GetConsoleProcessList` names the processes sharing the console this copy is attached to, which is
+    the question the launcher asks from the other side - there, `attach_console()` answers True when the
+    copy had to allocate the console itself. Started from a terminal, the shell that typed the command is
+    attached to the same console, so the window is the shell's and goes back to its prompt on its own;
+    started detached - by Settings' "Relaunch Now", or by a shortcut that names `python` and a flag -
+    this copy is the only process on it, and the window dies the instant the copy does.
+
+    Both streams are then asked whether they are a terminal, because a keypress is only worth waiting on
+    where one can arrive: a copy whose output was pointed at a file or a pipe - a scheduled task, a script
+    that asked for the flag list to read it later - would otherwise wait on nobody, forever. And a copy
+    started by `pythonw` is attached to no console at all (the call answers zero) and has no streams to
+    ask, which the same exception guard reports as "nothing to hold". Anything the call cannot answer - no
+    Windows, a console that went away mid-call - is answered that way too, since holding a terminal
+    hostage for a keypress nobody asked for is the worse mistake of the two.
+    """
+    try:
+        import ctypes
+        pids = (ctypes.c_uint32 * 4)()
+        attached = ctypes.windll.kernel32.GetConsoleProcessList(pids, len(pids))
+        at_a_terminal = sys.stdin.isatty() and sys.stdout.isatty()
+    except Exception:
+        return False
+    return attached == 1 and at_a_terminal
+
+
 def print_cli_help():
-    """Print the flag list. Called by whoever asked for help, after a console was made for it."""
+    """Print the flag list, and hold the console when this copy is the only thing inside it.
+
+    Called by whoever asked for help, after a console was made for it. A copy started from a terminal
+    prints there and is finished; a copy started detached owns the window it printed into and would
+    otherwise close it with the list still on the screen, which is a list nobody had the chance to read.
+    """
     print(cli_help_text())
+    if _owns_this_console():
+        try:
+            input(CLOSE_PROMPT)
+        except Exception:
+            # Nothing to read a keypress from - a redirected stream or a closed window. The list was the
+            # job, and it went out.
+            pass

@@ -51,6 +51,7 @@ from concurrent.futures.thread import ThreadPoolExecutor
 # still reads them by name. Wave 5h checked the group and dropped whatever nothing read.
 from yt_msd.constants import (
     APP_VERSION,
+    ART_SOURCE_AUTO,
     AUDIO_EXTENSIONS,
     DEFAULT_DOWNLOAD_FORMAT,
     DOWNLOAD_FORMATS,
@@ -73,10 +74,11 @@ from yt_msd.constants import (
     UPDATE_REPO,
 )
 # The two names this program takes from its own constants that are questions and not values:
-# whether one command-line word means "the renamer on its own, not the player", and whether it
-# means "print the flags and stop". See RENAMER_ONLY_FLAGS and HELP_FLAGS for the flags, and
+# whether one command-line word means "the renamer on its own, not the player", whether it
+# means "print the flags and stop", and what to do with an album-art source a settings file spelled
+# some way this build has never heard of. See RENAMER_ONLY_FLAGS and HELP_FLAGS for the flags, and
 # is_renamer_only_arg / is_help_arg for every shape one of them arrives in.
-from yt_msd.constants import is_help_arg, is_renamer_only_arg
+from yt_msd.constants import is_help_arg, is_renamer_only_arg, normalize_art_source
 # The flag list itself - the words, and the two functions that print them. Asked for here, ahead of
 # everything else, because the entry block answers `--help` before it decides what kind of program
 # this copy is, and the launcher calls cli_help_text() for the same words from the compiled module.
@@ -2186,6 +2188,12 @@ class MainApp(BootstrapMixin,
                     # Default on, matching the constructor and the box: a person who never opened
                     # Settings gets covers, and the one who turned them off has a box that says so.
                     self.fetch_album_art = bool(c.get('fetch_album_art', True))
+                    # Normalized on the way in, which is the one place a value this build does not know
+                    # becomes `auto`: a settings file written by a version that had a fourth storefront
+                    # would otherwise be read as a mode nothing here answers, and a mode nothing answers
+                    # is a pass that asks nobody at all.
+                    self.album_art_source = normalize_art_source(c.get('album_art_source',
+                                                                        ART_SOURCE_AUTO))
                     self.silence_pad_dur = c.get('silence_pad_dur', 2.0)
                     self.silence_trim = bool(c.get('silence_trim', True))
                     self.use_custom_norm_cmd = c.get('use_custom_norm_cmd', False)
@@ -2271,6 +2279,9 @@ class MainApp(BootstrapMixin,
             'auto_rename': self.auto_rename,
             'channel_prefix_rename': getattr(self, 'channel_prefix_rename', True),
             'fetch_album_art': getattr(self, 'fetch_album_art', True),
+            # The mode and not the label it was chosen from, so this line and `--art-source=` are the
+            # same words, and so an imported settings package carries a mode the next copy can read.
+            'album_art_source': getattr(self, 'album_art_source', ART_SOURCE_AUTO),
             'silence_pad_dur': self.silence_pad_dur,
             'silence_trim': self.silence_trim,
             'use_custom_norm_cmd': self.use_custom_norm_cmd,
@@ -2989,6 +3000,13 @@ class MainApp(BootstrapMixin,
                 self.album_art_cb.blockSignals(True)
                 self.album_art_cb.setChecked(self.fetch_album_art)
                 self.album_art_cb.blockSignals(False)
+        if 'album_art_source' in cfg:
+            # Where that search is allowed to go, read through the one normalizer this program has: a
+            # package written by a build that had a fourth storefront, or edited by hand, becomes `auto`
+            # here rather than becoming a mode no storefront answers. There is no box to re-show, because
+            # the settings window is closed below and rebuilt from these attributes when it is opened
+            # again - which is also why the two boxes above are refreshed by attribute rather than by key.
+            self.album_art_source = normalize_art_source(cfg.get('album_art_source'))
         if 'silence_pad_dur' in cfg:
             try:
                 self.silence_pad_dur = float(cfg.get('silence_pad_dur'))
@@ -3283,6 +3301,16 @@ class MainApp(BootstrapMixin,
             self.album_art_cb.blockSignals(True)
             self.album_art_cb.setChecked(bool(getattr(self, 'fetch_album_art', True)))
             self.album_art_cb.blockSignals(False)
+        if hasattr(self, 'album_art_source_combo'):
+            # The dropdown under that box, and the same shape as the box: the index is found out of the
+            # modes the combo was built with, so an imported value this build does not know leaves the
+            # box showing `auto`, which is exactly what load_config() has just stored in the attribute.
+            _source_at = self.album_art_source_combo.findData(
+                normalize_art_source(getattr(self, 'album_art_source', ART_SOURCE_AUTO)))
+            self.album_art_source_combo.blockSignals(True)
+            if _source_at >= 0:
+                self.album_art_source_combo.setCurrentIndex(_source_at)
+            self.album_art_source_combo.blockSignals(False)
         if (hasattr(self, 'main_splitter') and hasattr(self, 'content_splitter')
                 and len(self.splitter_sizes) == 3):
             self.main_splitter.setSizes([self.splitter_sizes[0],
@@ -5198,6 +5226,12 @@ class MainApp(BootstrapMixin,
         # sent, which is also what makes `--fetch-art=off` from a terminal mean the same thing it means
         # in the box.
         args.append(f'--fetch-art={"on" if getattr(self, "fetch_album_art", True) else "off"}')
+        # ...and which storefront that pass is allowed to ask. Sent always, and not only when it is not
+        # `auto`, for the same reason the line above is: a copy started from a terminal with no flag at
+        # all gets the program's own default, and a copy started from here gets what this window says -
+        # which is the only way the two copies of the program can be trusted to agree about where a
+        # person's covers came from.
+        args.append(f'--art-source={normalize_art_source(getattr(self, "album_art_source", ART_SOURCE_AUTO))}')
         if self.use_custom_norm_cmd and self.custom_norm_cmd.strip():
             args.append(f'--custom-norm-cmd={self.custom_norm_cmd.strip()}')
         if trace.enabled():
@@ -7707,7 +7741,10 @@ if __name__ == "__main__":
     # the renamer branch for a reason: `--renameronly --art --help` asks what the flags are, and the
     # answer is the list - not a console asking which folder it meant. Run from a terminal this prints in
     # that terminal; packaged, the launcher has already answered the same flag from its own copy of the
-    # rule (see build_gui_exe.py), because a windowed exe has no stream for this print to reach.
+    # rule (see build_gui_exe.py), because a windowed exe has no stream for this print to reach. Started
+    # detached - the way Settings' "Relaunch Now" starts a copy carrying a tag a person typed - there is
+    # no terminal behind the print at all, and that is the one case the print itself keeps the window up
+    # for, the same hold the launcher keeps on its half (see cli_help.print_cli_help).
     if len(sys.argv) > 1 and any(is_help_arg(a) for a in sys.argv[1:]):
         print_cli_help()
         sys.exit(0)

@@ -9,7 +9,7 @@
 
 import os
 from yt_msd.audio.tuning import TUNING
-from yt_msd.constants import STOP_AFTER_OFF
+from yt_msd.constants import ART_SOURCE_AUTO, STOP_AFTER_OFF
 from yt_msd.sync.config import DEFAULT_SYNC_SETTINGS
 
 class SettingsResetMixin:
@@ -45,6 +45,10 @@ class SettingsResetMixin:
         # and the default is on - a person who wants no covers unticks the box, and a factory reset is
         # not the place a preference to keep them off is punished for being a preference.
         self.fetch_album_art = True
+        # And the same for the choice under it: `auto` is the answer the constructor gives and the answer
+        # the flag list gives, so a reset that left "Deezer only" behind would keep refusing a whole
+        # storefront through a reset that asked for both of them back.
+        self.album_art_source = ART_SOURCE_AUTO
         self.silence_pad_dur = 2.0
         self.silence_trim = True
         self.use_custom_norm_cmd = False
@@ -141,6 +145,15 @@ class SettingsResetMixin:
             self.album_art_cb.blockSignals(True)
             self.album_art_cb.setChecked(self.fetch_album_art)
             self.album_art_cb.blockSignals(False)
+        if hasattr(self, 'album_art_source_combo'):
+            # And the dropdown under that box, for the same reason again - with the index found out of
+            # the modes the combo was built with rather than assumed to be the first row, which is the
+            # shape every other combo in this program is put back at.
+            _at = self.album_art_source_combo.findData(self.album_art_source)
+            self.album_art_source_combo.blockSignals(True)
+            if _at >= 0:
+                self.album_art_source_combo.setCurrentIndex(_at)
+            self.album_art_source_combo.blockSignals(False)
         self.splitter_sizes = [300, 800, 300]
         
         # Apply changes

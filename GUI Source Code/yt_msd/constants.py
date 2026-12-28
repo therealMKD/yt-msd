@@ -201,6 +201,46 @@ MUTAGEN_TAGGABLE_EXTENSIONS = {'.mp3', '.m4a', '.alac', '.flac', '.ogg', '.opus'
 # rather than one it goes hunting for a third way. This tuple is the whole of the chain.
 ART_SOURCES = ("apple", "deezer")
 
+# Where a cover is allowed to come from, which is a Settings dropdown directly under the "Fetch album
+# art" box and a command-line flag (`--art-source`) beside it. `auto` is the chain above, and the two
+# single-storefront settings exist because the two storefronts are not the same picture: Apple serves
+# the artwork its own storefront shows a person browsing, Deezer serves a 500 px cover of its own
+# crop, and a person who has decided which one he wants on his files should get that one and only
+# that one - not the other one for the tracks the first has nothing to say about.
+ART_SOURCE_AUTO = "auto"
+ART_SOURCE_APPLE = "apple"
+ART_SOURCE_DEEZER = "deezer"
+ART_SOURCE_MODES = (ART_SOURCE_AUTO, ART_SOURCE_APPLE, ART_SOURCE_DEEZER)
+
+# The dropdown's three rows, in the order a person reads them: the value stored in gui_config.json
+# and carried to the renamer on the command line first, then the words. `art_source_words()` below is
+# the same three settings in the shorter shape the renamer's console line uses, so the box and the
+# console cannot tell a person two different stories about one setting.
+ART_SOURCE_CHOICES = (
+    (ART_SOURCE_AUTO, "Auto  (Apple, then Deezer)"),
+    (ART_SOURCE_APPLE, "Apple only"),
+    (ART_SOURCE_DEEZER, "Deezer only"),
+)
+ART_SOURCE_PHRASES = {ART_SOURCE_AUTO: "Apple, then Deezer",
+                      ART_SOURCE_APPLE: "Apple only",
+                      ART_SOURCE_DEEZER: "Deezer only"}
+
+
+def normalize_art_source(value):
+    """One of `ART_SOURCE_MODES` out of whatever a settings file, an imported package or a command
+    line held. Anything this copy does not know - a blank, a word from a newer yt-msd, a number - is
+    answered with `auto`, which is the chain this program has always run: a provider nobody chose must
+    never become a folder that silently fetches nothing."""
+    folded = str(value if value is not None else "").strip().lower()
+    return folded if folded in ART_SOURCE_MODES else ART_SOURCE_AUTO
+
+
+def art_source_words(value):
+    """The provider setting in the words this program shows a person - the dropdown's own words are
+    `ART_SOURCE_CHOICES`, and this is the same three settings said once, for a console line."""
+    return ART_SOURCE_PHRASES[normalize_art_source(value)]
+
+
 # The picture size Apple is asked for. The phone's own number, chosen there because it is a cover on
 # a phone and not a download; the desktop writes what the service gives at this size rather than
 # taking Apple's own 100 px thumbnail or its 3000 px master.
@@ -240,6 +280,23 @@ ART_PACING_SECONDS = 0.4
 # on, and a folder walked as fast as a loop walks it is four hundred leans a minute. Ten tracks, one ask,
 # and the cache never hears about a recording whose answer is still only half in.
 ART_SOURCE_RETRY_TRACKS = 10
+
+# The other half of what a limit costs, for the two Settings choices that name one storefront. When
+# there is a second storefront behind the one that refused, setting it aside is cheap: the folder keeps
+# getting covers from the other one while it sits out `ART_SOURCE_RETRY_TRACKS` tracks. When there is
+# no second storefront there is nobody to hand the track to - the answer is either a cover from that
+# storefront or no cover at all, so setting it aside costs the folder. Instead the pass waits, asks the
+# same recording again, and keeps the folder moving the moment the limit lifts.
+#
+# `ART_LIMIT_POLL_SECONDS` is how long one of those waits is, and `ART_LIMIT_WAIT_SECONDS` how long the
+# pass will go on waiting about one recording before it says so out loud and falls back to the set-aside
+# rule above - which is what stops an hour-long limit in front of a 400-file folder becoming a five-hour
+# folder: after the ceiling the rest of the files move past the storefront at one ask per
+# `ART_SOURCE_RETRY_TRACKS`, and the next run starts the waiting again from the first file still bare.
+# Every wait is said on the console as it happens, because a renamer that prints nothing for four
+# minutes is a renamer a person turns off.
+ART_LIMIT_POLL_SECONDS = 20.0
+ART_LIMIT_WAIT_SECONDS = 300.0
 
 # How many ranked answers a search is asked for. The gate wants a few to choose between, and no more.
 ART_SEARCH_LIMIT = 5

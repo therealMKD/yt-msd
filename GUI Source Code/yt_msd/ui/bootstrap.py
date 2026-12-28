@@ -19,7 +19,7 @@ from concurrent.futures.thread import ThreadPoolExecutor
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QTimer
 from yt_msd.audio.tuning import TUNING
-from yt_msd.constants import STOP_AFTER_OFF
+from yt_msd.constants import ART_SOURCE_AUTO, STOP_AFTER_OFF
 from yt_msd.paths import program_folder
 from yt_msd.sync.config import SyncConfigManager
 from yt_msd.sync.discovery import UDPBeaconBroadcaster
@@ -145,6 +145,12 @@ class BootstrapMixin:
         # who puts covers there himself. It is on the list here because the renamer reads it as a flag
         # and a setting the constructor never made is a setting load_config() writes back as a default.
         self.fetch_album_art = True
+        # Which of the two storefronts above the pass is allowed to knock on, and the same shape as the
+        # box it belongs to: `auto` is Apple then Deezer, which is everything this program has ever done,
+        # and the two single-storefront values are for the collection whose covers are known to live in
+        # one storefront's catalogue. It reaches the renamer as `--art-source` rather than through this
+        # file for the same reason the box above does - the renamer is a second copy, in its own process.
+        self.album_art_source = ART_SOURCE_AUTO
         self.silence_pad_dur = 2.0
         self.silence_trim = True
         self.use_custom_norm_cmd = False

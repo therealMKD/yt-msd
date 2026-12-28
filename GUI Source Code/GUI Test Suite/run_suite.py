@@ -1,7 +1,7 @@
 """Run the gate - all ten probe scripts - at once, and say what the whole of it did.
 
-The gate is eleven scripts and 1728 checks. Run one after the other, in the order the README lists them,
-the wall clock is seven minutes: each script starts by copying the 7,001-line `.pyw` and importing it,
+The gate is eleven scripts and 1745 checks. Run one after the other, in the order the README lists them,
+the wall clock is seven minutes: each script starts by copying the 7,765-line `.pyw` and importing it,
 then builds widgets, binds sockets, converts fixture audio, and a check at a time is what it is -
 `time.sleep` across all eleven scripts together is under five seconds, so the time is not waiting, it is
 work, and one script's work is the work of one core.
@@ -48,7 +48,7 @@ SRC_DIR = os.path.dirname(HERE)                       # `GUI Source Code`, where
 LOG_DIR = os.path.join(HERE, "copy", "logs")
 
 # The gate, in the README's order, with the count each script is expected to report. These are the counts the
-# gate header quotes: they sum to 1728, measured across the eleven on 11 Dec 2026. A script that reports a
+# gate header quotes: they sum to 1745, measured across the eleven on 28 Dec 2026. A script that reports a
 # different number prints its own count with the expected one beside it; `--list` prints this table.
 # A script's real count is read out of its own last line; these numbers only say what to compare it to,
 # and a difference is printed rather than silenced.
@@ -56,14 +56,14 @@ GATE = [
     ("playback", "probe_playback.py", 703),
     ("sync", "probe_sync.py", 257),
     ("phone_wire", "probe_phone_wire.py", 70),
-    ("windows", "probe_windows.py", 379),
-    ("shell", "probe_shell.py", 91),
+    ("windows", "probe_windows.py", 386),
+    ("shell", "probe_shell.py", 93),
     ("export", "probe_export.py", 70),
     ("trace", "probe_trace.py", 45),
     ("local_pane", "probe_local_pane.py", 16),
     ("glyphs", "check_glyphs.py", 22),
     ("tuning", "probe_tuning_seam.py", 14),
-    ("artwork", "probe_artwork.py", 61),
+    ("artwork", "probe_artwork.py", 69),
 ]
 
 # A script that has not finished in this long has hung: a socket that will not answer, a worker parked
