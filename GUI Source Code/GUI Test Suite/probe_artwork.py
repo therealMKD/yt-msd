@@ -933,6 +933,63 @@ check("AR-66 what the pass says next about a refused storefront is the promise t
       and any("waited out" in line for line in alone_spoken),
       (default_chain().retry_words, default_chain("deezer").retry_words))
 
+# --------------------------------------------------------------------------------------
+# What the cache costs, and taking it back: the two halves of the row Settings shows. The
+# number has to come off the folder rather than out of `index.json`, because that window is
+# opened at any moment and not at the end of a pass - and taking the covers back has to leave
+# a stranger's file in that folder alone, which is the rule every other read here obeys.
+# --------------------------------------------------------------------------------------
+SIZE_FOLDER = FIX / "cache-size"
+check("AR-67 a folder that was never asked for a cover reads as nothing - in numbers and in words - and finding that out does not make the folder",
+      artwork_mod.cache_report(SIZE_FOLDER) == (0, 0)
+      and artwork_mod.cache_words(SIZE_FOLDER) == "no covers cached"
+      and not SIZE_FOLDER.exists(),
+      (artwork_mod.cache_report(SIZE_FOLDER), artwork_mod.cache_words(SIZE_FOLDER),
+       SIZE_FOLDER.exists()))
+
+size_cache = ArtworkCache(folder=SIZE_FOLDER)
+for _who, _what in (("A2O Lite", "Snowdrop"), ("A2O Lite", "Pale Blue")):
+    size_cache.remember_found(cover_key(_who, _what), Art(data=JPEG_TWO, mime="image/jpeg"),
+                              ArtworkQuery(_who, _what))
+size_cache.remember_none(cover_key("A2O Lite", "Unfindable"), ArtworkQuery("A2O Lite", "Unfindable"))
+STRANGER = SIZE_FOLDER / "somebody else's file.txt"
+STRANGER.write_text("not a cover", encoding="utf-8")
+(SIZE_FOLDER / "my notes.jpg").write_text("not a cover either", encoding="utf-8")
+Covers, Used = artwork_mod.cache_report(SIZE_FOLDER)
+check("AR-68 the number a person is shown is the covers this cache wrote and nothing else: two covers of known size, with a text file, a wrongly-shaped .jpg and index.json in the same folder costing nothing",
+      Covers == 2 and Used == 2 * len(JPEG_TWO), (Covers, Used, len(JPEG_TWO)))
+check("AR-69 and the same number in the words Settings prints, plural where the count is plural, sized where the bytes are sized",
+      artwork_mod.cache_words(SIZE_FOLDER) == "2 covers, %s" % artwork_mod._words_for_bytes(Used),
+      artwork_mod.cache_words(SIZE_FOLDER))
+
+Removed, Freed, Problem = artwork_mod.clear_cache(SIZE_FOLDER)
+check("AR-70 taking the covers back says what came off - two covers and their bytes, and nothing that went wrong",
+      Removed == 2 and Freed == 2 * len(JPEG_TWO) and Problem == "",
+      (Removed, Freed, Problem))
+check("AR-71 and afterwards the folder reads as empty again, while the files this cache did not write sit exactly where they were",
+      artwork_mod.cache_report(SIZE_FOLDER) == (0, 0)
+      and artwork_mod.cache_words(SIZE_FOLDER) == "no covers cached"
+      and STRANGER.read_text(encoding="utf-8") == "not a cover"
+      and (SIZE_FOLDER / "my notes.jpg").read_text(encoding="utf-8") == "not a cover either",
+      (artwork_mod.cache_report(SIZE_FOLDER), sorted(p.name for p in SIZE_FOLDER.iterdir())))
+check("AR-72 the record of having asked goes with the pictures, so a cache cleared from Settings really asks again - the cover forgotten, and the `no cover` answer forgotten with it",
+      ArtworkCache(folder=SIZE_FOLDER).state(cover_key("A2O Lite", "Snowdrop")) is None
+      and ArtworkCache(folder=SIZE_FOLDER).state(cover_key("A2O Lite", "Unfindable")) is None,
+      sorted(p.name for p in SIZE_FOLDER.iterdir()))
+check("AR-73 a clear asked of a folder that was never made reports nothing removed, nothing freed and no problem - and still makes no folder to report it from",
+      artwork_mod.clear_cache(FIX / "never-made") == (0, 0, "")
+      and not (FIX / "never-made").exists())
+remembered_only = FIX / "cache-none-only"
+remembered_only_cache = ArtworkCache(folder=remembered_only)
+remembered_only_cache.remember_none(cover_key("A2O Lite", "Unfindable"),
+                                     ArtworkQuery("A2O Lite", "Unfindable"))
+check("AR-74 a cache holding nothing but `no cover` answers shows as no covers cached, and clearing it removes no pictures while still forgetting every one of those answers",
+      artwork_mod.cache_report(remembered_only) == (0, 0)
+      and artwork_mod.clear_cache(remembered_only) == (0, 0, "")
+      and ArtworkCache(folder=remembered_only).state(cover_key("A2O Lite", "Unfindable")) is None,
+      (artwork_mod.cache_report(remembered_only),
+       sorted(p.name for p in remembered_only.iterdir())))
+
 print()
 print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))
 if FAILS:

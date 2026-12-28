@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox, QScrollArea, QFileDialog, QMessageBox, QDialog, QFrame, QGridLayout
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QFontMetrics
+from yt_msd.audio import artwork
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import LOUDNESS_RANGE, SILENCE_DURATION, SILENCE_KEEP, SILENCE_THRESHOLD, TARGET_LUFS, TRUE_PEAK, TUNING
 from yt_msd.constants import (APP_VERSION, ART_SOURCE_AUTO, ART_SOURCE_CHOICES, INSTALLER_ASSET,
@@ -314,6 +315,33 @@ class SettingsDialog(QDialog):
         art_source_h.addStretch()
         right_layout.addLayout(art_source_h)
 
+        # What those covers cost, and a way to take them back. The number is counted off the folder rather
+        # than read out of `index.json`, because this window is opened at any moment and not at the end of
+        # a pass: the folder can have been emptied by hand since the last run, and the renamer is a second
+        # copy of the program that may be filling it up in a terminal right now. Clearing cannot be undone,
+        # so it asks first - the same shape as the reset at the bottom of this window.
+        art_cache_h = QHBoxLayout()
+        self.art_cache_lbl = QLabel(artwork.cache_words())
+        self.art_cache_lbl.setFont(QFont("Segoe UI", 8))
+        self.art_cache_lbl.setToolTip(
+            "Covers this program has fetched, kept under ~/.yt-msd/artwork so that the next\n"
+            "renamer pass costs nothing. Counted off the folder itself, so a cache emptied by\n"
+            "hand reads as empty here as well.")
+        art_cache_h.addWidget(self.art_cache_lbl)
+        art_cache_h.addStretch()
+        self.art_cache_clear_btn = QPushButton("Clear album art cache")
+        self.art_cache_clear_btn.setObjectName("topIconBtn")
+        self.art_cache_clear_btn.setToolTip(
+            "Delete every cover this program fetched, and its record of which recordings it has\n"
+            "already looked for. A file in that folder that this program did not write is left\n"
+            "alone.\n"
+            "Nothing you downloaded changes: a cover already written into a file stays in it.\n"
+            "The next fetch pass asks the storefronts again - so a renamer pass that is running\n"
+            "right now will start filling the folder straight back up.")
+        self.art_cache_clear_btn.clicked.connect(self._clear_album_art_cache)
+        art_cache_h.addWidget(self.art_cache_clear_btn)
+        right_layout.addLayout(art_cache_h)
+
         # Silence pad duration
         pad_h = QHBoxLayout()
         pad_h.addWidget(QLabel("Silence padded at end of file (seconds):"))
@@ -609,6 +637,53 @@ class SettingsDialog(QDialog):
         self.main_app.album_art_source = (self.album_art_source_combo.currentData()
                                          or ART_SOURCE_AUTO)
         self.main_app.save_config()
+
+    def _refresh_art_cache_row(self):
+        """The cache line, counted again where the covers are. Called when this window is shown as well as
+        after a clear, because the window is kept and reused rather than rebuilt: a fetch pass that ran in
+        a terminal, or one the download path has just finished, changes the folder without ever asking this
+        window to be built again."""
+        self.art_cache_lbl.setText(artwork.cache_words())
+
+    def showEvent(self, event):
+        """A window that is shown again is a window being looked at again, so it is shown the folder as it
+        is now. `open_settings_dialog` keeps this dialog and calls `show()` on it, which is the only moment
+        a person who has since run a pass - or emptied the folder themselves - would otherwise be shown a
+        number from before that happened."""
+        super().showEvent(event)
+        self._refresh_art_cache_row()
+
+    def _clear_album_art_cache(self):
+        """Take the covers back, having said first what that costs.
+
+        Nothing here is a person's work: no file they downloaded, no tag they wrote, no picture already
+        inside a recording - the folder holds only what the storefronts handed the program, and the program
+        can ask again. It is still not small and not quick to refill, so the question spells out both what
+        goes and what does not, and the row underneath reports what actually came off the folder.
+        """
+        covers, _bytes = artwork.cache_report()
+        if not covers:
+            # Nothing to warn about, so nothing to ask about - but the folder may still be holding the
+            # index, and with it every "this recording has no cover" the last pass remembered. A person
+            # who pressed the button means that forgotten as much as the pictures, so it is done quietly
+            # rather than explained away, and the row underneath is the answer either way.
+            artwork.clear_cache()
+            self._refresh_art_cache_row()
+            return
+        warning = ("This deletes the cached covers under %s - %s. It also forgets which recordings "
+                   "yt-msd has already looked for, so the next fetch pass asks again.\n\n"
+                   "Nothing you downloaded is touched: a cover already written into a file stays in "
+                   "it. Continue?") % (artwork.artwork_cache_folder(), artwork.cache_words())
+        if QMessageBox.question(self, "Clear Album Art Cache", warning) != QMessageBox.Yes:
+            # Asked, refused - and the row refreshed anyway, because the folder may have changed while
+            # the question was sitting in front of them.
+            self._refresh_art_cache_row()
+            return
+        _removed, _freed, problem = artwork.clear_cache()
+        self._refresh_art_cache_row()
+        if problem:
+            QMessageBox.warning(self, "Album Art Cache",
+                                "Some covers could not be deleted:\n%s" % problem)
 
     def _update_silence_pad(self, text):
         try:

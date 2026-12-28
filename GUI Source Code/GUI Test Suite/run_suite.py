@@ -1,6 +1,6 @@
 """Run the gate - all twelve probe scripts - at once, and say what the whole of it did.
 
-The gate is twelve scripts and 1766 checks. Run one after the other, in the order the README lists them,
+The gate is twelve scripts and 1783 checks. Run one after the other, in the order the README lists them,
 the wall clock is seven minutes: most scripts start by copying the 7,765-line `.pyw` and importing it,
 then build widgets, bind sockets, convert fixture audio, and a check at a time is what it is -
 `time.sleep` across all twelve scripts together is under five seconds, so the time is not waiting, it is
@@ -48,7 +48,7 @@ SRC_DIR = os.path.dirname(HERE)                       # `GUI Source Code`, where
 LOG_DIR = os.path.join(HERE, "copy", "logs")
 
 # The gate, in the README's order, with the count each script is expected to report. These are the counts the
-# gate header quotes: they sum to 1766, measured across the twelve on 28 Dec 2026. A script that reports a
+# gate header quotes: they sum to 1783, measured across the twelve on 28 Dec 2026. A script that reports a
 # different number prints its own count with the expected one beside it; `--list` prints this table.
 # A script's real count is read out of its own last line; these numbers only say what to compare it to,
 # and a difference is printed rather than silenced.
@@ -56,14 +56,14 @@ GATE = [
     ("playback", "probe_playback.py", 703),
     ("sync", "probe_sync.py", 257),
     ("phone_wire", "probe_phone_wire.py", 70),
-    ("windows", "probe_windows.py", 386),
+    ("windows", "probe_windows.py", 395),
     ("shell", "probe_shell.py", 93),
     ("export", "probe_export.py", 70),
     ("trace", "probe_trace.py", 45),
     ("local_pane", "probe_local_pane.py", 16),
     ("glyphs", "check_glyphs.py", 22),
     ("tuning", "probe_tuning_seam.py", 14),
-    ("artwork", "probe_artwork.py", 69),
+    ("artwork", "probe_artwork.py", 77),
     ("text", "probe_text.py", 21),
 ]
 

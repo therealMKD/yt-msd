@@ -967,6 +967,89 @@ def artwork_cache_folder():
     return Path(os.path.expanduser("~")) / ART_HOME_FOLDER / ART_CACHE_FOLDER
 
 
+def cache_report(folder=None):
+    """What this machine's covers cost it: `(covers, bytes)`, read off the folder.
+
+    `ArtworkCache.words()` answers the same question out of `index.json`, which is right at the end of a
+    pass because the pass is what wrote the index. Settings is not at the end of a pass: it is opened at
+    any moment, by a program that may have had its cache emptied by hand since the last run, or by a
+    person with a second copy of yt-msd filling the folder up in a terminal right now. So the number a
+    person is shown is counted where the covers are.
+
+    Only files `is_cache_entry` accepts are counted - the same guard every read, count and delete here
+    runs through - and `index.json` is deliberately not counted, because what a person is asking about is
+    the pile of pictures, not the few kilobytes of decisions beside it.
+    """
+    root = Path(folder) if folder else artwork_cache_folder()
+    covers = 0
+    used = 0
+    try:
+        names = os.listdir(str(root))
+    except OSError:
+        return 0, 0          # no folder yet: the ordinary answer before a first cover was ever fetched
+    for name in names:
+        if not is_cache_entry(name):
+            continue
+        try:
+            used += os.path.getsize(str(root / name))
+        except OSError:
+            continue         # gone between the listing and the asking, so there is nothing to count
+        covers += 1
+    return covers, used
+
+
+def cache_words(folder=None):
+    """The cache in the words a person reads a size in: `412 covers, 58.3 MB`, or `no covers cached`."""
+    covers, used = cache_report(folder)
+    if not covers:
+        return "no covers cached"
+    return "%d cover%s, %s" % (covers, "" if covers == 1 else "s", _words_for_bytes(used))
+
+
+def clear_cache(folder=None):
+    """Throw the covers away - every image this cache wrote, and the index that remembers asking - and
+    report `(covers_removed, bytes_freed, problem)`, `problem` being `""` when nothing went wrong.
+
+    The index goes with the pictures on purpose. It holds both answers a search can give: `found`, which
+    points at an image this function has just deleted, and `none`, which is the promise that the next run
+    will not ask about a coverless recording again. Clearing the images and keeping the index would leave
+    four hundred recordings still remembered as having no cover, which is not what emptying the folder of
+    covers was meant to achieve - and every one of those pointers would be a miss the next pass has to
+    discover for itself anyway.
+
+    A file this cache did not write is left exactly where it is. Nothing here asks permission; that is the
+    window's job.
+    """
+    root = Path(folder) if folder else artwork_cache_folder()
+    try:
+        names = os.listdir(str(root))
+    except FileNotFoundError:
+        return 0, 0, ""      # nothing was ever fetched, so there was nothing to clear
+    except OSError as cannot_look:
+        return 0, 0, str(cannot_look)
+    removed = 0
+    freed = 0
+    problem = ""
+    for name in names:
+        if not is_cache_entry(name):
+            continue
+        try:
+            freed += os.path.getsize(str(root / name))
+        except OSError:
+            pass             # counted as gone either way; its size was never the point
+        try:
+            os.remove(str(root / name))
+            removed += 1
+        except OSError as cannot_delete:
+            problem = str(cannot_delete)
+    for leftover in (ART_CACHE_INDEX, ART_CACHE_INDEX + ".tmp"):
+        try:
+            os.remove(str(root / leftover))
+        except OSError:
+            pass             # the ordinary answer is that there was no index to remove
+    return removed, freed, problem
+
+
 class ArtworkCache:
     """What this machine already knows about a recording: the cover it kept, or the fact that it looked
     and there was none.

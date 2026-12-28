@@ -52,7 +52,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QLabel, QLineEdit,
                                QPushButton, QSlider, QSplitter, QWidget)
 from PySide6.QtCore import QThread, Qt
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QShowEvent
 
 HERE = os.path.dirname(os.path.abspath(__file__))              # .../GUI Source Code/GUI Test Suite
 SRC = os.path.join(os.path.dirname(HERE), "yt-msd-gui.pyw")    # the master copy, one folder up
@@ -531,6 +531,68 @@ check("WN-A38 and the entry point carries the choice the whole way: read back th
       and "self.album_art_source_combo.findData(" in _w_text,
       (_w_text.count("album_art_source"), _w_text.count("normalize_art_source(")))
 
+# What the covers cost, and the button that takes them back. The folder is pointed at a fixture for the
+# length of these checks: a suite that cleared this machine's real cover cache would be a suite nobody
+# runs twice. The rest of this section does build settings windows against the real folder, which is
+# harmless - `cache_report` only ever lists and sizes it, and creates nothing.
+_CACHE_APP = AppStandIn()
+_CACHE_FOLDER = fixture("art cache")
+_CACHE_KEY_ONE = "0123456789abcdef0123456789abcdef01234567"
+_CACHE_KEY_TWO = "0123456789abcdef0123456789abcdef01234568"
+with seam.patched("artwork_cache_folder", lambda: _CACHE_FOLDER):
+    (_CACHE_FOLDER / "notes.txt").write_text("not a cover", encoding="utf-8")
+    (_CACHE_FOLDER / (_CACHE_KEY_ONE + ".jpg")).write_bytes(b"\xff\xd8" + b"x" * 4096)
+    (_CACHE_FOLDER / (_CACHE_KEY_TWO + ".jpg")).write_bytes(b"\xff\xd8" + b"y" * 8192)
+    _cache_w = mod.SettingsDialog(_CACHE_APP)
+    _cache_widgets = _cache_w.findChildren(QWidget)
+    check("WN-A39 the cache line sits under the storefront it belongs to, and beside it the button that takes the covers back",
+          hasattr(_cache_w, "art_cache_lbl") and hasattr(_cache_w, "art_cache_clear_btn")
+          and "Clear album art cache" in [btn.text() for btn in _cache_w.findChildren(QPushButton)]
+          and _cache_widgets.index(_cache_w.album_art_source_combo)
+          < _cache_widgets.index(_cache_w.art_cache_lbl)
+          < _cache_widgets.index(_cache_w.art_cache_clear_btn),
+          [_cache_widgets.index(_cache_w.album_art_source_combo),
+           _cache_widgets.index(_cache_w.art_cache_lbl),
+           _cache_widgets.index(_cache_w.art_cache_clear_btn)])
+    check("WN-A40 and it opens counting the covers that are actually in the folder, and nothing else - two covers, with a text file sitting among them",
+          _cache_w.art_cache_lbl.text().startswith("2 covers,"), _cache_w.art_cache_lbl.text())
+    answering(False, lambda: _cache_w.art_cache_clear_btn.click())
+    check("WN-A41 taking them back is not undoable, so it is asked for first - and the question says what goes, where it lives and what does not go",
+          len(_Answers.asked) == 1 and "cached covers" in _Answers.asked[0][1]
+          and str(_CACHE_FOLDER) in _Answers.asked[0][1]
+          and "stays in" in _Answers.asked[0][1],
+          _Answers.asked)
+    check("WN-A42 refused, nothing at all is deleted - the covers are where they were, and the line still counts them",
+          sorted(p.name for p in _CACHE_FOLDER.iterdir()) == sorted([_CACHE_KEY_ONE + ".jpg",
+                                                                     _CACHE_KEY_TWO + ".jpg",
+                                                                     "notes.txt"])
+          and _cache_w.art_cache_lbl.text().startswith("2 covers,"),
+          sorted(p.name for p in _CACHE_FOLDER.iterdir()))
+    answering(True, lambda: _cache_w.art_cache_clear_btn.click())
+    check("WN-A43 answered yes, every cover this cache wrote is gone, the line has changed without the window being rebuilt, and the file this cache did not write is left behind",
+          [p.name for p in _CACHE_FOLDER.iterdir()] == ["notes.txt"]
+          and _cache_w.art_cache_lbl.text() == "no covers cached",
+          (sorted(p.name for p in _CACHE_FOLDER.iterdir()), _cache_w.art_cache_lbl.text()))
+    check("WN-A44 none of it is a setting, so none of it is saved: the line, the count and the clearing ask the app for nothing",
+          _CACHE_APP.called("save_config") == 0, _CACHE_APP.calls)
+
+    # A window kept and re-shown rather than rebuilt, so the number in it cannot be from before the
+    # pass that filled the folder. `open_settings_dialog` does exactly this: `show()` on the copy it kept.
+    _cache_w.showEvent(QShowEvent())
+    check("WN-A45 a folder with nothing this cache wrote in it says so in words, not as a bare zero",
+          _cache_w.art_cache_lbl.text() == "no covers cached", _cache_w.art_cache_lbl.text())
+    (_CACHE_FOLDER / (_CACHE_KEY_ONE + ".jpg")).write_bytes(b"\xff\xd8" + b"z" * 512)
+    _cache_w.showEvent(QShowEvent())
+    check("WN-A46 and a window shown again is a window recounted - counted where the covers are, in the singular when there is one of them",
+          _cache_w.art_cache_lbl.text().startswith("1 cover,"), _cache_w.art_cache_lbl.text())
+    (_CACHE_FOLDER / (_CACHE_KEY_ONE + ".jpg")).unlink()
+    (_CACHE_FOLDER / "index.json").write_text('{"%s": {"state": "none"}}' % _CACHE_KEY_ONE,
+                                              encoding="utf-8")
+    answering(True, lambda: _cache_w.art_cache_clear_btn.click())
+    check("WN-A47 a folder holding no covers asks no question - there is nothing to warn about - and still forgets every recording the last pass remembered as having no cover",
+          _Answers.asked == [] and not (_CACHE_FOLDER / "index.json").exists()
+          and [p.name for p in _CACHE_FOLDER.iterdir()] == ["notes.txt"],
+          (_Answers.asked, sorted(p.name for p in _CACHE_FOLDER.iterdir())))
 
 
 # ===========================================================================
@@ -1241,7 +1303,7 @@ check("WN-G9 no module under yt_msd reads its own __file__ for a location - sinc
 # WN-F: the seam - a replacement lands where these windows read it
 # ===========================================================================
 _owner_pairs = {
-    "SettingsDialog": ("get_accent_color", "set_run_on_startup"),
+    "SettingsDialog": ("get_accent_color", "set_run_on_startup", "cache_words"),
     "SyncManagerDialog": ("is_client_chain_paused", "get_local_ip"),
     "MetadataRenameDialog": ("read_metadata_tags", "write_metadata_tags"),
 }
