@@ -1,5 +1,7 @@
 # winget package - therealMKD.yt-msd
 
+**AI generated file, for my model's reference**
+
 This folder is the local copy of the manifests submitted to
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). It is kept here so the
 manifests, the release they point at, and this repo's own privacy policy stay in one place and

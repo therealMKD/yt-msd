@@ -20,21 +20,22 @@ val buildRoot = File(System.getenv("LOCALAPPDATA")
 layout.buildDirectory.set(buildRoot)
 
 // --- DEVELOPMENT BUILD NUMBER ---
-// The version is 4.0.<build>, where <build> is a zero-padded counter that rises by exactly 1 on every
+// The version is 4.1.<build>, where <build> is a zero-padded counter that rises by exactly 1 on every
 // build. The counter lives outside OneDrive (beside the redirected build output, in `yt-msd-build/`, the
 // parent of `app/`) so the build can read and rewrite it without OneDrive locking it. The configuration
 // phase only reads it - configuration runs several times per invocation, so a write here would jump the
 // number by more than 1. The single write is the `bumpBuildNumber` task below, registered to run once at
-// the end of the build. The name a person reads on the Settings page is this name. The 4.0 in front of it is
-// the app's own major: it moved to 4.0 when the app's own id moved to `mkd.ytmsd.phone`, because a phone
-// that gets the app under a new id gets a new app, whatever the code inside says.
+// the end of the build. The name a person reads on the Settings page is this name. The 4.1 in front of it
+// is the app's own major.minor: it moved to 4.0 when the app's own id moved to `mkd.ytmsd.phone`, because
+// a phone that gets the app under a new id gets a new app, whatever the code inside says, and it moved to
+// 4.1 on 28 Dec 2026, for the release line whose signed APK a person sideloads from the releases page.
 val buildNumberFile = buildRoot.parentFile.resolve("build_number.txt")
 val buildNumber = if (buildNumberFile.exists()) {
     (buildNumberFile.readText().trim().toIntOrNull() ?: 1)
 } else {
     1
 }
-val devVersionName = "4.0.%03d".format(buildNumber)
+val devVersionName = "4.1.%03d".format(buildNumber)
 
 // --- RELEASE SIGNING ---
 // The release APK a person sideloads is signed with this app's own key, and the key is not in the repository:
@@ -95,8 +96,9 @@ android {
         // layer uses exist on a phone, so no compatibility shim is needed between the two copies of it.
         minSdk = 26
         targetSdk = 36
-        // The number the phone installs by. It rose to 4 with the 4.0 name, and it is the same number the
-        // debug build carries: the two archives are the same app, and one is not an upgrade of the other.
+        // The number the phone installs by. It is the app's major: it rose to 4 with the 4.0 name, and a
+        // move from 4.0 to 4.1 in the name does not move it. It is the same number the debug build carries:
+        // the two archives are the same app, and one is not an upgrade of the other.
         versionCode = 4
         versionName = devVersionName
         // Chaquopy's CPython is a native component: name the ABIs to bundle. arm64-v8a for phones, x86_64
@@ -104,7 +106,7 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
-        // The header shows the version a person is reading, so the build's `3.5.<build>` name is handed
+        // The header shows the version a person is reading, so the build's `4.1.<build>` name is handed
         // to the code as a field; BuildConfig is generated for the app (see buildFeatures below).
         buildConfigField("String", "DEV_VERSION", "\"$devVersionName\"")
     }
