@@ -7,6 +7,8 @@ import time
 import random
 from typing import List, Optional
 
+from yt_msd.util import config_io
+
 
 
 def is_client_chain_paused(cc: dict) -> tuple[bool, int]:
@@ -207,15 +209,19 @@ class SyncConfigManager:
                 pass
 
         if os.path.exists(self.config_file):
-            try:
-                with open(self.config_file, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    if not migrated or 'hosted_chains' in data:
-                        self.settings = data.get('sync_settings', self.settings)
-                        self.hosted_chains = data.get('hosted_chains', self.hosted_chains)
-                        self.client_chains = data.get('client_chains', self.client_chains)
-            except Exception:
-                pass
+            # Read through config_io, for the same reason both writers now go through it. A file that is
+            # there and will not parse used to be read as though it had said nothing, which left this
+            # manager holding no chains at all - and the Sync dialog's cards, the auto-sync timer, the
+            # hosted folder watchers and the host server all read the manager rather than the file, so a
+            # machine whose settings were merely unreadable spent the session saying it synced with
+            # nobody. What went wrong is the main window's to say out loud, once, at startup; this
+            # manager's job is to keep the chains it can and to write nothing over the file it could not
+            # read, which is what save() below does about it.
+            ok, data, _why_not = config_io.read_config(self.config_file)
+            if ok and (not migrated or 'hosted_chains' in data):
+                self.settings = data.get('sync_settings', self.settings)
+                self.hosted_chains = data.get('hosted_chains', self.hosted_chains)
+                self.client_chains = data.get('client_chains', self.client_chains)
 
         # bind_client_wifi() used to write the Wi-Fi binding as 'bound_wifi_ssid' while every
         # reader - the chain card label, the auto-sync gate, the LAN-notification path and the
@@ -233,24 +239,36 @@ class SyncConfigManager:
             self.save()
 
     def save(self):
+        """Write this machine's chains and sync settings into the shared settings file.
+
+        Answers whether the file now holds them. Every caller so far is a user action that has already
+        been reported on screen - a chain card that appeared, an interval that changed - and a chain
+        operation that cannot be written is not a thing this manager can put right on its own; the
+        reason it cannot is the reason the main window said out loud when it started, that its settings
+        file could not be read. The answer is here so the caller that wants to say more can.
+        """
         with _CONFIG_WRITE_LOCK:
-            data = {}
             if os.path.exists(self.config_file):
-                try:
-                    with open(self.config_file, 'r', encoding='utf-8') as f:
-                        data = json.load(f)
-                except Exception:
-                    data = {}
+                # The same read-merge-write MainApp.save_config() does, and the same way of failing at
+                # it. A merge that falls back to `data = {}` when the read goes wrong writes a settings
+                # file holding nothing but these three keys - every download folder, playlist and
+                # setting the user calls theirs, gone because somebody added a sync chain. So the write
+                # does not happen. The window that owns the settings file is the one that says out loud
+                # it cannot read it; this manager keeps its mouth and keeps the file.
+                ok, data, _why_not = config_io.read_config(self.config_file)
+                if not ok:
+                    return False
+            else:
+                data = {}
 
             data['sync_settings'] = self.settings
             data['hosted_chains'] = self.hosted_chains
             data['client_chains'] = self.client_chains
 
-            try:
-                with open(self.config_file, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=4)
-            except Exception:
-                pass
+            # Through config_io, so the two rules that apply everywhere else apply here too: the bytes
+            # are on the disk before the real name points at them, and the file being replaced survives
+            # as gui_config.json.bak rather than being overwritten in place.
+            return config_io.write_config(self.config_file, data)
 
     def generate_unique_sync_code(self) -> str:
         used = {str(c.get('sync_code')) for c in self.hosted_chains}

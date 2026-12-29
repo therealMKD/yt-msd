@@ -11,12 +11,22 @@ import os
 from yt_msd.audio.tuning import TUNING
 from yt_msd.constants import ART_SOURCE_AUTO, STOP_AFTER_OFF
 from yt_msd.sync.config import DEFAULT_SYNC_SETTINGS
+from yt_msd.util import config_io
 
 class SettingsResetMixin:
     def reset_to_defaults(self):
+        # Kept before anything is removed, for the same reason the export button exists: "back to the
+        # way it came" is a decision, and one somebody can take back costs them nothing. The copy is
+        # dated and the newest ten are kept beside the settings file.
+        kept = config_io.snapshot_config(self.config_path, "reset")
         if os.path.exists(self.config_path):
             try: os.remove(self.config_path)
             except: pass
+        # What this method is about to write IS the defaults, on purpose and after a click that said
+        # so, so the guard that keeps a copy which failed to read its settings from writing them over
+        # the top of the file is stood down here: this copy knows exactly what it is putting in.
+        self._config_load_failed = False
+        self._config_load_error = ""
         
         # Reset variables
         self.appearance_mode = "Dark"
@@ -239,4 +249,9 @@ class SettingsResetMixin:
             except Exception:
                 pass
         self.save_config()
-        self._on_status_update("Settings, recent data and sync chains reset to defaults.", False, "#3B8ED0")
+        # Named in the status line, because a copy nobody can find is not a backup: the file the user
+        # had before this click is sitting beside gui_config.json with this name on it.
+        message = "Settings, recent data and sync chains reset to defaults."
+        if kept:
+            message += " What was there before is kept beside the settings file as %s." % os.path.basename(kept)
+        self._on_status_update(message, False, "#3B8ED0")
