@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Open Source Software under the Apache License, Version 2.0 - part of the yt-msd phone client.
+
+  What the launcher offers when a person presses and holds this app's icon: four asks, each of them a link of
+  this app's own, sent to this app's own window. They are not a second way of playing - the window reads them
+  with `VoiceLinks`, the same reader an assistant's or a shortcut app's link goes through, so a shortcut on a
+  launcher and a sentence said to a phone's assistant are the same ask in two wrappers.
+
+  The four are the four a thumb reaches for without looking, and they are written out here rather than
+  declared in code because the phone reads this file at install and shows it without the app ever running.
+  Every other ask - play this recording, show that tab, search for these words - is a name only the person
+  knows, so it stays a link they write themselves; the shapes of those are on the app's Settings page.
+
+  The `&amp;` in the first link is an XML escaping and not part of the link.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The phone's own files, all of them, on shuffle: the ask a person means when they say "play
+         something of mine" and do not name a thing. `everything` is this app's own word for the whole
+         phone (`VoiceCollections.EVERYTHING`) - no chain can be called that, because a chain's key is an
+         ip, a port and a code. -->
+    <shortcut
+        android:shortcutId="play-shuffled"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_play_shuffled"
+        android:shortcutLongLabel="@string/shortcut_play_shuffled_long"
+        android:shortcutDisabledMessage="@string/shortcut_play_shuffled">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="mkd.ytmsd.phone"
+            android:targetClass="mkd.ytmsd.phone.MainActivity"
+            android:data="ytmsd://collection?name=everything&amp;shuffle=1" />
+    </shortcut>
+
+    <!-- The bar's middle button, from outside the bar: it starts what the bar was standing on, and leaves a
+         track that is already playing alone - the same rule the button follows (see VoiceTransport.PLAY). -->
+    <shortcut
+        android:shortcutId="play"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_play"
+        android:shortcutLongLabel="@string/shortcut_play_long"
+        android:shortcutDisabledMessage="@string/shortcut_play">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="mkd.ytmsd.phone"
+            android:targetClass="mkd.ytmsd.phone.MainActivity"
+            android:data="ytmsd://transport?action=play" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="next"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_next"
+        android:shortcutLongLabel="@string/shortcut_next_long"
+        android:shortcutDisabledMessage="@string/shortcut_next">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="mkd.ytmsd.phone"
+            android:targetClass="mkd.ytmsd.phone.MainActivity"
+            android:data="ytmsd://transport?action=next" />
+    </shortcut>
+
+    <!-- The question, answered in the window's own status line: what this phone is playing, and what comes
+         next. A person asks it with the phone in a pocket, so the answer is said out loud as well. -->
+    <shortcut
+        android:shortcutId="now-playing"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_now_playing"
+        android:shortcutLongLabel="@string/shortcut_now_playing_long"
+        android:shortcutDisabledMessage="@string/shortcut_now_playing">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="mkd.ytmsd.phone"
+            android:targetClass="mkd.ytmsd.phone.MainActivity"
+            android:data="ytmsd://nowplaying" />
+    </shortcut>
+</shortcuts>

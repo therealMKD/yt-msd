@@ -458,6 +458,31 @@ object PhonePlayback {
         refreshSession()
     }
 
+    /**
+     * A headset's single button, from a thread that is not the window's: whichever of the two the sound is
+     * not doing. It is the middle button's own rule - replay a finished file, fall back on the row the
+     * window has checked, restart a player the phone shut down, else pause or play - and not a new one.
+     */
+    internal fun sessionPlayPause() = runOnMain { pressPlayPause() }
+
+    /**
+     * A media key, from outside the app entirely: a headset's stem, a car's wheel, an assistant that sends a
+     * key instead of pressing a session's control.
+     *
+     * The answers are the five the notification's controls already go through (see [AppSessionPlayer]), and
+     * that is the point: a headset's Next and the shade's Next are the same step over the same list, with the
+     * shuffle and the pool in both. A key with its own rule would be a second walk of the queue that nobody
+     * can see, and the person would find out when the bar and the sound disagreed about what had been played.
+     */
+    internal fun sessionKey(key: MediaKey) = when (key) {
+        MediaKey.PLAY -> sessionPlay()
+        MediaKey.PAUSE -> sessionPause()
+        MediaKey.PLAY_PAUSE -> sessionPlayPause()
+        MediaKey.NEXT -> sessionNext()
+        MediaKey.PREVIOUS -> sessionPrevious()
+        MediaKey.STOP -> sessionStopped()
+    }
+
     /** Stand the window on the session's [position]th file, and paint the row it lands on. */
     private fun playThroughWindow(position: Int) {
         val window = stage ?: return

@@ -123,6 +123,12 @@ from yt_msd.util.yaml import (
 # program this one starts. It is silent unless --trace (or -v) was on the command line, and the
 # entry block below is where that flag is read.
 from yt_msd.util import trace
+# Everything this program does to gui_config.json - reading it, writing it, replacing it, and keeping
+# a copy before it throws one away - goes through here. The short version of why: a settings file this
+# program could not read used to be a settings file this program then wrote over with the defaults it
+# started the copy with, and nothing anywhere said a word about it.
+from yt_msd.util import config_io
+
 import webbrowser
 import urllib.request
 import urllib.parse
@@ -2138,10 +2144,42 @@ class MainApp(BootstrapMixin,
 
     def load_config(self):
         default_dl = os.path.join(os.path.expanduser("~"), "Downloads")
+        # The read is yt_msd.util.config_io's, and this copy remembers whether it worked. Both halves
+        # of that matter. The read answers what went wrong when a file that is there cannot be read -
+        # truncated, emptied, half a JSON document, held open by something else - rather than answering
+        # nothing; and the flag is what stops save_config() from writing this window's constructor
+        # defaults over a file it never read, which is how one bad read used to turn into a machine with
+        # no settings at all and no message anywhere. Where a backup of the last file that did read sits
+        # beside it, that backup is put back first and the unreadable bytes are kept as a dated
+        # snapshot, so the ordinary case is that the settings come back by themselves and the user is
+        # told where the broken file went.
+        ok, c, why_not = config_io.read_config(self.config_path)
+        if not ok:
+            broken_reason = why_not or "reason unknown"
+            kept, backup = config_io.repair_from_backup(self.config_path)
+            if backup:
+                ok, c, why_not = config_io.read_config(self.config_path)
+                self._config_io_problem(
+                    "yt-msd's settings file was unreadable",
+                    "%s could not be read (%s). The last copy of it that read all the way through was "
+                    "put back in place%s." % (self.config_path, broken_reason,
+                                              (" and the unreadable file kept beside it as %s"
+                                               % os.path.basename(kept)) if kept else ""),
+                    repaired=True)
+        self._config_load_failed = not ok
+        self._config_load_error = "" if ok else (why_not or "reason unknown")
+        if not ok:
+            # Nothing was repaired, so say it now rather than leaving the user to work out from a
+            # window full of defaults that their settings are still on the disk, unread.
+            self._config_io_problem(
+                "yt-msd could not read its settings",
+                "%s is there but could not be read (%s), and there is no good copy of it to fall back "
+                "on. This window is running on default settings, and it will not write that file: "
+                "writing now would replace what is in it with those defaults."
+                % (self.config_path, self._config_load_error))
         try:
-            if os.path.exists(self.config_path):
-                with open(self.config_path, 'r') as f:
-                    c = json.load(f)
+            if not self._config_load_failed:
+                if c:
                     self.format_var = c.get('format', DEFAULT_DOWNLOAD_FORMAT)
                     # A format that is no longer offered must not survive in a config
                     # written by an older version. aac, flac and wav were all dropped
@@ -2236,7 +2274,19 @@ class MainApp(BootstrapMixin,
                         self._update_local_rescan_timer()
                     if self.save_place:
                         self.session_data = c.get('session_data', {})
-        except Exception: pass
+        except Exception as exc:
+            # Not the file's fault, and not something to pass over: a key this build cannot turn into
+            # an attribute leaves the window holding half the settings, and the next save writes exactly
+            # that half back as though it were the whole of them. Which key, in the log, so it is a bug
+            # somebody can find rather than a settings file that appears to have been thrown away - and
+            # the flag goes up with it, because a half-read settings file must not be written over.
+            self._config_load_failed = True
+            self._config_load_error = "%s: %s" % (type(exc).__name__, exc)
+            self._config_io_problem(
+                "yt-msd's settings could not be read into this window",
+                "Turning %s into settings failed (%s), so this window is not holding a complete set of "
+                "them and will not write the file over the top of itself."
+                % (self.config_path, self._config_load_error))
         if not self.recent_folders:
             self.recent_folders = [default_dl]; self.download_path = default_dl
 
@@ -2246,13 +2296,34 @@ class MainApp(BootstrapMixin,
         # SyncConfigManager.save) are preserved. The whole read-modify-write runs
         # under a shared lock so it never interleaves with SyncConfigManager.save().
         with _CONFIG_WRITE_LOCK:
+            if getattr(self, '_config_load_failed', False):
+                # This copy never read the file it is about to write. Everything in this window is
+                # therefore what the constructor made it - the Downloads folder, no playlists, no
+                # chains - and the update below replaces every key it names rather than adding to them.
+                # That is how one unreadable read used to become a machine with no settings: the window
+                # that could not read them closed, and its defaults went into the file. Say so, and
+                # leave the file alone. Settings' import (or a reset to defaults) are how writing
+                # starts again, because both of those know what they are putting in the file.
+                self._config_io_problem(
+                    "yt-msd did not save its settings",
+                    "This copy could not read %s when it started (%s), so it is not writing the "
+                    "settings it never read over the top of it. Everything else still works, and the "
+                    "settings file on the disk is unchanged."
+                    % (self.config_path, getattr(self, '_config_load_error', '') or "reason unknown"))
+                return
             c = {}
-            try:
-                if os.path.exists(self.config_path):
-                    with open(self.config_path, 'r') as f:
-                        c = json.load(f)
-            except Exception:
-                c = {}
+            if os.path.exists(self.config_path):
+                # Read the way load_config() reads it, because the fault guarded here is the same one:
+                # a merge that falls back to `c = {}` when the read fails is a replacement, and it
+                # happens on the way out of a window as cheerfully as anywhere else.
+                ok, c, why_not = config_io.read_config(self.config_path)
+                if not ok:
+                    self._config_io_problem(
+                        "yt-msd did not save its settings",
+                        "%s could not be read to be merged into (%s), so nothing was written. A merge "
+                        "that could not read the file would have left this window's keys in it and "
+                        "nothing else's." % (self.config_path, why_not or "reason unknown"))
+                    return
             c.update({
             'format': self.format_combo.currentText(),
             'bitrate': self.bitrate_combo.currentText(),
@@ -2316,9 +2387,96 @@ class MainApp(BootstrapMixin,
                     c['host_window_geometry'] = bytes(self.saveGeometry().toBase64()).decode('ascii')
                 except Exception:
                     pass
+            # Written through config_io: to a side name, flushed all the way to the disk, and only then
+            # moved into place. A copy that dies half way through therefore leaves the settings file as
+            # it was, instead of the empty or half-written file that was the first half of this story;
+            # and the file being replaced is kept as gui_config.json.bak on the way past.
+            if not config_io.write_config(self.config_path, c):
+                self._config_io_problem(
+                    "yt-msd could not write its settings",
+                    "%s could not be written, so nothing was changed. What is there now was left "
+                    "exactly as it was and nothing was lost, but these settings are only in memory, "
+                    "and the next thing that asks will try to write them again."
+                    % self.config_path, repeat=True)
+
+    def _config_io_problem(self, headline, detail, repaired=False, repeat=False):
+        """One settings-file problem, said three ways: in yt-msd-crash.log always, on the status bar
+        when there is a status bar to write on, and in a box the first time only.
+
+        Called from load_config() - which runs before any of this window's widgets exist, so the
+        status bar is asked for by name and the box is queued rather than raised - and from
+        save_config(), which a program that cannot read its own settings reaches hundreds of times in
+        a session. Once per run is the right number of times to tell somebody their settings are not
+        being written; a box on every close would only train them to dismiss it. `repeat` is for the
+        problems whose reason differs each time and where the second is worth as much as the first - a
+        write that will not go through - and leaves the rest to the once-per-headline rule below.
+        """
+        seen = getattr(self, '_config_io_headlines', None)
+        if seen is None:
+            seen = self._config_io_headlines = set()
+        say_now = repeat or headline not in seen
+        seen.add(headline)
+        if not say_now:
+            return
+        try:
+            write_crash_log(headline, detail)
+        except Exception:
+            pass
+        if hasattr(self, 'status_label'):
             try:
-                with open(self.config_path, 'w') as f: json.dump(c, f, indent=4)
-            except: pass
+                self._on_status_update(
+                    ("Your settings file could not be read, and was repaired from the last good copy."
+                     if repaired else
+                     "yt-msd is not writing its settings file - see yt-msd-crash.log."),
+                    False, "#d9822b")
+            except Exception:
+                pass
+        if getattr(self, '_config_io_notice_shown', False):
+            return
+        self._config_io_notice_shown = True
+        try:
+            QTimer.singleShot(1500, lambda: self._show_config_io_notice(headline, detail, repaired))
+        except Exception:
+            pass
+
+    def _show_config_io_notice(self, headline, detail, repaired):
+        """The same thing said where it cannot be missed, and never on the way out.
+
+        A dialog raised during shutdown is the fault this program's own close path exists to avoid, so
+        `_shutdown_done` is asked first. What the box adds over the log is the name of the file to go
+        back to, which is the one thing a person standing in front of a window full of defaults needs.
+        """
+        if getattr(self, '_shutdown_done', False):
+            return
+        backup = config_io.backup_path(self.config_path or "gui_config.json")
+        backup_name = os.path.basename(backup)
+        if repaired:
+            body = ("%s\n\n%s\n\nThe settings this window started with came from the last copy of the "
+                    "file that read all the way through, still kept beside it as %s. Nothing else about "
+                    "that file was touched." % (headline, detail, backup_name))
+        else:
+            body = headline + "\n\n" + detail
+            if os.path.exists(backup):
+                body += ("\n\nThe last copy of it that did read all the way through is beside it as %s, "
+                         "along with any gui_config.<name>-<date>.json snapshots: put one of those over "
+                         "the top of gui_config.json with yt-msd closed, or pick one with the import "
+                         "button in Settings." % backup_name)
+            else:
+                # The first start after a file goes bad, on a build that only started keeping copies the
+                # moment it was installed: saying so is better than naming a file that is not there.
+                body += ("\n\nNothing was keeping a copy of it when it went bad, so there is no earlier "
+                         "version of these settings to find on this machine - unless one of the "
+                         "gui_config.<name>-<date>.json snapshots beside the program holds one.")
+            body += ("\n\nyt-msd is running with default settings and has stopped writing that file, so "
+                     "whatever is in it is still there to be read rather than replaced. If nothing in it "
+                     "is worth saving, Reset to defaults in Settings starts yt-msd over and lets it "
+                     "write again. Saving stays off until a settings file reads successfully, because a "
+                     "copy that has not read somebody's settings must not be the thing that replaces "
+                     "them.")
+        try:
+            QMessageBox.warning(self, "yt-msd settings", body)
+        except Exception:
+            pass
 
     def _apply_host_window_geometry(self):
         # Opened from MusicBee: come back at the size and place it was closed at,
@@ -2697,10 +2855,15 @@ class MainApp(BootstrapMixin,
             # Read the config under the shared lock: MainApp.save_config and
             # SyncConfigManager.save both write this file.
             with _CONFIG_WRITE_LOCK:
-                current_config = {}
-                if os.path.exists(self.config_path):
-                    with open(self.config_path, 'r', encoding='utf-8') as config_file:
-                        current_config = json.load(config_file)
+                # Read through config_io rather than open()/json.load() so that a settings file which is
+                # there but will not parse comes to the handler below as the reason it failed. The old
+                # reading of it let a half-written file through as an empty one would have, and a package
+                # built from an empty config says to whoever imports it that this machine has no folders,
+                # no playlists and no chains - which is a different machine than the one that exported it.
+                ok, current_config, why_not = config_io.read_config(self.config_path)
+                if not ok:
+                    raise ValueError("the settings file %s could not be read (%s)"
+                                     % (self.config_path, why_not or "reason unknown"))
 
             sync_payload: dict = {}
             if include_chains:
@@ -3074,10 +3237,15 @@ class MainApp(BootstrapMixin,
         a config.
         """
         with _CONFIG_WRITE_LOCK:
-            if not os.path.exists(self.config_path):
-                return {}
-            with open(self.config_path, 'r', encoding='utf-8') as handle:
-                return json.load(handle)
+            ok, data, why_not = config_io.read_config(self.config_path)
+            if not ok:
+                # The docstring has always promised this, and reading the file through config_io is what
+                # makes it true rather than accidental: a machine that is asked for its settings answers
+                # with the reason. Answering {} reads to the machine that asked as a first run with
+                # nothing in it, which is a confusing thing to be told about a machine whose settings are
+                # merely unreadable right now.
+                raise ValueError("%s could not be read (%s)" % (self.config_path, why_not or "unknown"))
+            return data
 
     def _current_config_snapshot(self) -> dict:
         """What this machine's settings are at this moment, in the shape a settings file holds them.
@@ -3114,11 +3282,13 @@ class MainApp(BootstrapMixin,
         """
         try:
             with _CONFIG_WRITE_LOCK:
-                temp_path = f"{self.config_path}.importing"
-                with open(temp_path, 'w', encoding='utf-8') as handle:
-                    json.dump(payload, handle, indent=4)
-                os.replace(temp_path, self.config_path)
-            return True
+                # What this replaces is kept first. An import is a deliberate act, but "that is not the
+                # file I meant" is a thing a person knows five seconds after clicking Yes, and the reset
+                # to defaults keeps a copy of the same kind for the same reason.
+                config_io.snapshot_config(self.config_path, "before-import")
+                # config_io.write_config rolls the file being replaced onto gui_config.json.bak on its
+                # way past, so a mistaken import has a second way back as well as the dated snapshot.
+                return config_io.write_config(self.config_path, payload)
         except Exception:
             return False
 

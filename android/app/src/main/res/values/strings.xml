@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Open Source Software under the Apache License, Version 2.0 - part of the yt-msd phone client.
+
+  The app's one page of string resources, and they are here because the phone reads them at install, out of
+  the archive, before any of this app's code has run once: the launcher's long press shows these names
+  without asking the app. Every other word the app says is written inline where it is said, the way the rest
+  of this app is written.
+
+  The labels of a shortcut are the phone's own attributes and take only a resource - a name written into
+  `res/xml/shortcuts.xml` is a resource-linking error, which is the whole reason this file exists.
+-->
+<resources>
+    <!-- The phone's own files, all of them, on shuffle. -->
+    <string name="shortcut_play_shuffled">Play shuffled</string>
+    <string name="shortcut_play_shuffled_long">Play my files, shuffled</string>
+
+    <!-- The bar's middle button, from outside the bar. -->
+    <string name="shortcut_play">Play</string>
+    <string name="shortcut_play_long">Start what the bar is on</string>
+
+    <!-- The bar's Next. -->
+    <string name="shortcut_next">Next</string>
+    <string name="shortcut_next_long">The track after this one</string>
+
+    <!-- The question, answered out loud. -->
+    <string name="shortcut_now_playing">What\'s playing</string>
+    <string name="shortcut_now_playing_long">What\'s playing, and what\'s next</string>
+</resources>

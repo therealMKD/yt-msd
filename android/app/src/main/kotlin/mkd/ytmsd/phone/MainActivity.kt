@@ -39,6 +39,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -277,6 +278,16 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     internal lateinit var dataLine: TextView
 
     /**
+     * The Settings page's list of the links this app answers when something outside it asks.
+     *
+     * Not a setting - nothing on it is pressed - but the words a person needs to make a launcher shortcut or
+     * an assistant ask at all. They are the app's own shapes out of [VoiceAsks], so the page cannot tell a
+     * story the parser has stopped telling, and they are selectable so a shape can be copied out of the app
+     * instead of typed out of somebody's source.
+     */
+    internal lateinit var voiceLine: TextView
+
+    /**
      * The Settings page's "Play when a car connects" switch.
      *
      * The one setting on this page whose off side is the default, because it is the one setting that lets the
@@ -483,6 +494,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         readFlows()
         applyRestoredPage()
         installBackPress()
+        // A window the phone built because something outside it asked for a thing in words is asked *after*
+        // it is standing: every ask works on the tabs, the rows and the session, and those only exist once
+        // the flows have been read and the page put back. A warm start is asked in [onNewIntent] instead.
+        answerTheAsk(intent)
     }
 
     override fun onResume() {
@@ -1720,6 +1735,26 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             setTextColor(DesktopPalette.SECONDARY)
         }
         column.addView(dataLine)
+
+        // What this app answers when something outside it asks: a launcher shortcut, a press in another app,
+        // the phone's own assistant. It is written down here because a person cannot ask a thing they cannot
+        // name, and because the shapes are the app's - the app does not read a person's mind, it reads a link.
+        // It is not a setting and nothing here is pressed, so it sits with the phone's other numbers rather
+        // than with the switches; and it is selectable, because the shape of a link is the kind of thing a
+        // person copies into a shortcut app rather than reads off a screen while typing it elsewhere.
+        column.addView(TextView(this).apply {
+            text = "Asked from outside this app - a launcher shortcut, the phone's assistant - by a link:"
+            textSize = 12f
+            setTextColor(DesktopPalette.SECONDARY)
+        })
+        voiceLine = TextView(this).apply {
+            text = VoiceAsks.shapes()
+            textSize = 11f
+            setTextColor(DesktopPalette.SECONDARY)
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+        }
+        column.addView(voiceLine)
 
         // The build number rides at the bottom-right of the window, out of the way of every setting. It is
         // the version of the window a person is reading - the number that tells two windows built minutes
@@ -3308,8 +3343,243 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** The window's own back press, so a relaunch after a system kill opens where it opened. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        showPlayerPage()
+        // The intent the window was opened with is kept, as the phone expects of a window that is reused
+        // rather than rebuilt: a window that came from a link and is asked again answers the new ask.
+        setIntent(intent)
+        val ask = VoiceLinks.parse(intent.dataString)
+        if (ask != null) {
+            // The bar, the line and the list an ask works on are the player page's, so the ask is answered
+            // with the person looking at them rather than at the Settings page they had left the window on.
+            showPlayerPage()
+            answerTheAsk(ask)
+            return
+        }
+        // What else the phone is able to hand a standing window: its own notification's tap - a tap on the
+        // sound, so the sound's page, as it has always been - and the launcher's icon, which is a person
+        // coming back to wherever they had been. Only the first of the two is asked to move the window:
+        // the phone's own tap carries no action and the launcher's carries `MAIN`, and a window that threw a
+        // person off the page they were standing on because they tapped its icon is a window that lost their
+        // place for an ask nobody made (see the manifest on the page a rebuilt window opens back on).
+        if (intent.action != Intent.ACTION_MAIN) showPlayerPage()
     }
+
+    // -- a thing asked of this window from outside it -----------------------------------------
+
+    /** The ask [intent] carries, which is nothing at all for an ordinary launch of this window. */
+    private fun answerTheAsk(intent: Intent?) = answerTheAsk(VoiceLinks.parse(intent?.dataString))
+
+    /**
+     * The ask [ask], answered.
+     *
+     * A link is the only thing that can ask this window for anything from outside itself: a shortcut on a
+     * launcher, a widget, a press in another app, and later whatever the phone's own assistant is wired to.
+     * It is read here and nowhere else - the cold start, when the window was built for the ask, and the warm
+     * one, when the window was already standing - and it is read by [VoiceLinks], the only reader of the
+     * shape, so a shortcut and a future assistant function cannot drift apart from the window that answers
+     * them.
+     *
+     * What an ask may do is what a thumb may do. Every branch ends in a press this window already has: the
+     * tab, the row, the shuffle square, the bar's Next, the search tab's own Search. A voice path with its
+     * own rules for the same playing is a second player nobody can see, and the person finds out which of
+     * the two lied by listening to it.
+     */
+    private fun answerTheAsk(ask: VoiceRequest?) {
+        when (ask) {
+            null -> return
+
+            is VoiceRequest.Transport -> when (ask.action) {
+                // The bar's presses, from outside the bar. `PLAY` onto a session that is already playing is
+                // left alone on purpose: the middle button's rule is to pause a playing track, and a person
+                // who says "play" over a track that is playing did not ask for it to stop. The other three
+                // already speak for themselves - the file that starts names itself on the line, and the app
+                // has always said who stopped the playing.
+                VoiceTransport.PLAY -> if (!player.exo.isPlaying) pressPlayPause()
+                VoiceTransport.PAUSE -> if (player.exo.isPlaying) {
+                    player.pause()
+                    say(VoiceWords.pausedWords)
+                }
+                VoiceTransport.NEXT -> pressNext()
+                VoiceTransport.PREVIOUS -> pressPrevious()
+                VoiceTransport.STOP -> PhonePlayback.sessionStopped()
+            }
+
+            is VoiceRequest.Shuffle -> if (queue.shuffled != ask.on) pressShuffle()
+            else say(VoiceWords.shuffleWords(queue.shuffled, model.shuffleAcrossTabs.value))
+
+            VoiceRequest.NowPlaying -> say(whatIsPlayingWords())
+
+            is VoiceRequest.Search -> askYouTube(ask.words)
+
+            is VoiceRequest.ShowCollection -> showWhatIsNamed(ask.key)
+
+            is VoiceRequest.PlayWords -> {
+                setShuffleThePersonAskedFor(ask.shuffle)
+                playWhatIsNamed(ask.words, ask.shuffle)
+            }
+
+            is VoiceRequest.PlayCollection -> {
+                val named = collectionNamed(ask.name)
+                if (named == null) say(VoiceWords.nothingNamedWords(ask.name))
+                else {
+                    setShuffleThePersonAskedFor(ask.shuffle)
+                    playTheCollection(named, ask.shuffle)
+                }
+            }
+        }
+    }
+
+    /**
+     * The recordings this phone can be asked for, in the names a person can say out loud.
+     *
+     * Built from the pool the shuffle already walks - every chain tab's files, in the strip's order, the
+     * search tab's rows left out - so a voice can only ever be offered files the app is itself willing to
+     * play. The pool is asked once and filtered here: the ask is one sentence, and the rows of a
+     * thousand-file chain should not be walked once per tab.
+     */
+    private fun voiceCollections(): List<VoiceCollection> {
+        val pool = model.shuffleRowsAcrossTabs()
+        return VoiceCollections.forTabs(model.tabs.value) { key ->
+            pool.filter { it.chainKey == key }.map { it.track }
+        }
+    }
+
+    /** The thing [words] names, played - or the phone's own YouTube search, which is what a miss is for. */
+    private fun playWhatIsNamed(words: String, shuffle: Boolean?) {
+        when (val chosen = VoiceResolver.choose(words, voiceCollections())) {
+            is VoiceChoice.Recording -> {
+                say(VoiceWords.playingWords(ChainSync.plainName(chosen.ref.name), chosen.collection.label))
+                standOnAndPlay(chosen.ref)
+            }
+
+            is VoiceChoice.Named -> playTheCollection(chosen.collection, shuffle)
+
+            VoiceChoice.Nothing -> {
+                // A guess is the wrong answer. The phone has a YouTube search, and its rows are the person's
+                // pick of them rather than this window's - so the words go there, and the sentence says both
+                // what the phone does not have and what it is doing about it, in the one line the person gets.
+                say(VoiceWords.nothingWords(words))
+                askYouTube(words, sayIt = false)
+            }
+        }
+    }
+
+    /**
+     * A named set, from its first row.
+     *
+     * The shuffle does not pick the first file: the person asked for a shuffle, the session is on one, and
+     * the file after this one is the shuffle's draw. That is a decision and not an oversight - a shuffle
+     * draws out of the list the session walks, and this window can stand the session on a named set's rows
+     * only by being on the tab that shows them, so "play that artist, shuffled" is that artist's first file
+     * and then a draw from the tab, until the Settings tick lets a draw cross the tabs at all.
+     */
+    private fun playTheCollection(collection: VoiceCollection, shuffle: Boolean?) {
+        val first = collection.refs.firstOrNull()
+        if (first == null) {
+            say(VoiceWords.emptyWords(collection.label))
+            return
+        }
+        say(VoiceWords.namedWords(collection.label, shuffle == true))
+        standOnAndPlay(first)
+    }
+
+    /**
+     * The collection [name] names: its label, or the key a link carried - `artist:ada` for an artist,
+     * `everything` for the whole phone.
+     */
+    private fun collectionNamed(name: String): VoiceCollection? {
+        val collections = voiceCollections()
+        val said = VoiceResolver.normalize(name)
+        return collections.firstOrNull { it.key == name || VoiceResolver.normalize(it.label) == said }
+            ?: (VoiceResolver.choose(name, collections) as? VoiceChoice.Named)?.collection
+            ?: VoiceCollections.everything(collections)?.takeIf {
+                name.equals(it.key, ignoreCase = true) || said == VoiceResolver.normalize(it.label)
+            }
+    }
+
+    /**
+     * Stand the window on [ref]'s tab, then on its row, and play it.
+     *
+     * The tab first and the row second, because the list is one chain's files: a recording of a PC whose tab
+     * is not showing has to be looked for on its own tab, and the session's list reseeded to the rows it is
+     * now walking before the standing on it is worked out. That is the order the bar's own jump across tabs
+     * already follows (see [playSessionAt]), for the same reason - a bar stood on a row number of a list it
+     * is not showing is a bar whose Next is a file of another PC.
+     *
+     * The row is looked up and not made from the words that named it: a row knows which file on this phone it
+     * is ([Track.local], which is not always the name the host gave the file), and a made-up row does not.
+     */
+    private fun standOnAndPlay(ref: VoiceRef): Boolean {
+        if (ref.chainKey != model.selectedTabKey.value && model.tabs.value.any { it.key == ref.chainKey }) {
+            model.selectTab(ref.chainKey)
+            trackRows = model.tracks.value
+        }
+        reseedSession()
+        paintCheckedRow()
+        val row = trackRows.firstOrNull { it.name == ref.name }
+            ?: shufflePool.firstOrNull { it.chainKey == ref.chainKey && it.track.name == ref.name }?.track
+        if (row == null) {
+            // The list moved under the ask - a sync, the search field hiding a row - between the words and
+            // the play. The double press on a row is the press that takes a file, and a voice has no press.
+            say(VoiceWords.notOnPhoneWords)
+            return false
+        }
+        val file = model.fileFor(row, ref.chainKey)
+        if (!file.isFile) {
+            say(VoiceWords.notOnPhoneWords)
+            return false
+        }
+        startTrackFile(row, file)
+        return true
+    }
+
+    /** The shuffle the person asked for, or the one they left the session with when they did not say. */
+    private fun setShuffleThePersonAskedFor(shuffle: Boolean?) {
+        if (shuffle != null && shuffle != queue.shuffled) pressShuffle()
+    }
+
+    /**
+     * The search tab, with the words in its field and YouTube asked - and no row pressed.
+     *
+     * [sayIt] is off when the caller has already said the whole of what happens next. The line shows one
+     * sentence at a time, so a sentence written over the first is a sentence nobody hears - which matters
+     * more for an ask that arrived as words than for a thumb that can watch the results arrive.
+     */
+    private fun askYouTube(words: String, sayIt: Boolean = true) {
+        val said = words.trim()
+        if (said.isEmpty()) return
+        model.tabs.value.firstOrNull { it.isSearch }?.let { model.selectTab(it.key) }
+        ytSearchField.setText(said)
+        putKeyboardAway()
+        if (sayIt) say(VoiceWords.searchingWords(said))
+        model.searchYouTube(said)
+    }
+
+    /** The tab [name] names, stood on and shown, and no ask of the player at all. */
+    private fun showWhatIsNamed(name: String) {
+        val tabs = model.tabs.value
+        val said = VoiceResolver.normalize(name)
+        val tab = tabs.firstOrNull { it.key == name }
+            ?: tabs.firstOrNull { !it.isSearch && VoiceResolver.normalize(it.label) == said }
+        if (tab == null) {
+            // A named set of files across the tabs has no tab of its own - the strip is the chains, and only
+            // the chains (see [PlayerTabs]). The ask is answered with the truth and not with a wrong tab.
+            say(VoiceWords.noTabWords(name))
+            return
+        }
+        model.selectTab(tab.key)
+        showPlayerPage()
+        say(VoiceWords.shownWords(tab.label))
+    }
+
+    /** What this phone is playing, in the now-playing sheet's own two sentences. */
+    private fun whatIsPlayingWords(): String = VoiceWords.nowPlayingWords(
+        playingTrack?.let { it.tags.label(it.name) } ?: PlaybackWords.nowPlayingNothing.substringAfter(": "),
+        when {
+            queue.shuffled -> PlaybackWords.upNextShuffle.substringAfter(": ")
+            else -> nextQueuedFile()?.name?.let { ChainSync.plainName(it) }
+                ?: PlaybackWords.upNextNothing.substringAfter(": ")
+        },
+    )
 
     // -- what the rotation checks read -----------------------------------------------------
 
@@ -3341,6 +3611,16 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
     /** The Settings page's shuffle across tabs tick, as the window shows it. */
     internal fun shuffleAcrossTabsForChecks(): Boolean = model.shuffleAcrossTabs.value
+
+    /**
+     * An ask handed to this window exactly the way a link hands it - the same door the phone's launcher
+     * shortcut, another app's press and the phone's own assistant all come through - so a check can ask
+     * without needing a shortcut app to ask with it.
+     */
+    internal fun answerAskForChecks(link: String) = answerTheAsk(VoiceLinks.parse(link))
+
+    /** Whether the session this window is driving is shuffled, which is the play bar's square and nothing else. */
+    internal fun shuffleOnForChecks(): Boolean = queue.shuffled
 
     /** The Settings page's "Show playback notification" switch, as the window shows it. */
     internal fun playbackNotificationForChecks(): Boolean = model.playbackNotification.value
