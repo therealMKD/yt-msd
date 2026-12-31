@@ -1911,12 +1911,13 @@ class SyncViewModel : ViewModel() {
     /**
      * Bind a chain's timed syncs to a Wi-Fi network.
      *
-     * [ssid] is typed by the person, with the name this phone can read prefilled in the page's box when
-     * the phone will say it. An app that reads a network name without a location permission reads a
-     * placeholder, and a music player that asks for the phone's location is an app a person says no to -
-     * so the binding is typed, and [SyncGate] treats a phone that cannot read its network as a gate it
-     * cannot pass, saying so on the card. The desktop binds the same way (`wifi_ssid` on its chain
-     * record) and gates the same way (`_chain_can_sync_now`), and gates nothing on a press.
+     * [ssid] is the name the phone read for the network it was standing on at the moment of the press - the
+     * card's Wi-Fi press offers that one and no other, so the phone is never asked to prove a name a person
+     * typed from memory ([WifiBind] holds the ask, and offers nothing at all when the phone has not said a
+     * name). An empty [ssid] is no network at all, which is what a bound chain's `Unbind Wi-Fi` press writes,
+     * and puts the chain back on syncing anywhere. [SyncGate] treats a phone that cannot read its own network
+     * as a gate it cannot pass, saying so. The desktop binds the same way (`wifi_ssid` on its chain record) and
+     * gates the same way (`_chain_can_sync_now`), and gates nothing on a press.
      */
     fun bindWifi(chain: PhoneChain, ssid: String) {
         val store = store ?: return
@@ -2133,12 +2134,13 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
-     * The network this phone is on, in the words a chain's binding is typed from.
+     * The network this phone is on, which is the only network a card's Wi-Fi press offers to bind a chain to.
      *
-     * Empty is the honest answer on the Android versions that will not tell an app without a location
-     * permission what network it is on, and the Wi-Fi box says so: a binding typed by a person who knows
-     * their network's name is a binding that works on every version, which is the desktop's
-     * `get_current_wifi_ssid` situation with a phone's permissions added.
+     * Empty is the honest answer while the phone has not let this app see its Wi-Fi, or while the phone's own
+     * location is switched off - and the press says that in [WifiBind]'s words rather than putting up a box for
+     * the name to be typed into, because a name typed from memory is a name the phone then fails to prove on
+     * every timed sync it tries. The desktop is the same ask with an easier life: it reads its own network
+     * (`get_current_wifi_ssid`) and a PC says it.
      */
     fun currentSsid(): String = sync?.currentSsid() ?: ""
 

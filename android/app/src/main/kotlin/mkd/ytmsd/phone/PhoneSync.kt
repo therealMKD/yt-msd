@@ -136,13 +136,16 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
     }
 
     /**
-     * The network this phone is on, as a chain's Wi-Fi binding can be compared with it.
+     * The network this phone is on, which is what a chain's Wi-Fi binding is compared with and asked for.
      *
-     * A phone reports its network's name only to an app holding a location permission, and this app
-     * asks for none - a music player that asks for the phone's location is an app a person says no to -
-     * so on many Android versions this reads back the placeholder a phone gives when it has not been
-     * told. [SyncGate] reads that as "cannot prove the binding", which stops a timed sync and says why.
-     * A press of a card's Force Sync ignores the gate, as the desktop's card does.
+     * A phone reports its network's name only to an app it has let see its Wi-Fi. This app asks for that leave
+     * on the press of a card's Wi-Fi press and never on its own opening (see `WifiBind` and
+     * `MainActivity.wifiLeave`), and a phone whose own location is switched off says nothing even after it has
+     * been given - so this is empty more often than a person expects, and it is read afresh on every press,
+     * because the phone's Settings can change the answer under a window standing on the Sync page. Empty is
+     * read by [SyncGate] as "cannot prove the binding", which stops a timed sync and says why, and it is why a
+     * card offers a binding only for a name the phone has actually said. A press of a card's Force Sync ignores
+     * the gate, as the desktop's card does.
      */
     fun currentSsid(): String {
         val name = try {

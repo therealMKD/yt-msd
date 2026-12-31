@@ -333,6 +333,32 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
     /** Has this window asked the phone for its leave to show a notification? Asked once per window. */
     private var askedNotificationLeave = false
+
+    /**
+     * The phone's leave to read the name of the network it is standing on, asked for on the press that wants a
+     * chain bound to that network.
+     *
+     * The app asks for this and for no other location thing: the name of the network a phone is on is a fact
+     * about the network, and a phone will not hand it to an app it has not let see its Wi-Fi. It is asked on
+     * the press and nowhere else, the way the notification's leave and the car's leave are, and the chain the
+     * person pressed is held across the phone's answer - so the question is put to the chain they pressed, and
+     * not to whichever one they happen to press after the box goes away.
+     */
+    private val wifiLeave =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val key = chainAwaitingWifiLeave
+            chainAwaitingWifiLeave = null
+            if (!granted) wifiLeaveRefused = true
+            val chain = key?.let { wanted -> model.chains.value.firstOrNull { it.key == wanted } }
+            if (granted) chain?.let { pressWifi(it) } else chain?.let { sayWifi(WifiBind.refused(it.cardName())) }
+        }
+
+    /** The chain a card's Wi-Fi press was made on, held across the phone's answer about its Wi-Fi. */
+    private var chainAwaitingWifiLeave: String? = null
+
+    /** Has this window been told no about the phone's Wi-Fi? Once it has, the box is not put up again. */
+    private var wifiLeaveRefused = false
+
     private var pickedPort = Protocol.SYNC_PORT_START
 
     /** The shape the Add Chain page is about to write onto the chain it is making. */
@@ -1245,9 +1271,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
      *
      * The lines are the desktop's client card's lines - host, code, the host's own name for the chain,
      * the shape the phone keeps, mirror, the last sync, the pause, the binding - and the presses are the
-     * desktop's presses, in the names this app uses for them: Force Sync is the desktop's "Sync Now",
-     * Pause Sync opens the desktop's pause durations, Bind Wi-Fi opens the desktop's SSID box, and
-     * Delete is the desktop's red ✕.
+     * desktop's presses, in the names this app uses for them: Force Sync is the desktop's "Sync Now", Pause
+     * Sync opens the desktop's pause durations, Bind Wi-Fi puts the chain on the network this phone is
+     * standing on right now in one yes or one no (see [WifiBind], and the `Rebind Wi-Fi` and `Unbind Wi-Fi`
+     * a chain that is already bound carries instead), and Delete is the desktop's red ✕.
      */
     private fun cardView(chain: PhoneChain): View {
         val card = LinearLayout(this).apply {
@@ -1291,9 +1318,25 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         ) {
             if (chain.isPausedAt(System.currentTimeMillis())) model.resumeSync(chain) else promptPause(chain)
         })
-        actions.addView(fileButton(chain.wifiSsid.ifEmpty { "Bind Wi-Fi" }, small = true) { promptWifi(chain) })
-        // Three presses in one row, laid edge to edge: the row gives them the app's 6 dp between them so the
-        // row does not read as one wide press.
+        // A chain's network is the one this phone is standing on at the moment of the press, so the press that
+        // binds it has no box to type a name into: [WifiBind.pressFor] says whether this press is a first yes,
+        // a yes about putting the chain on this network instead of the one it is on, or a sentence about a
+        // phone that will not say its network's name. A bound chain carries the take-off press beside it - a
+        // chain is bound to one network, so this row is a thumb's width wider only on a chain that is bound,
+        // and the row already lies inside a HorizontalScrollView.
+        actions.addView(
+            fileButton(
+                if (chain.wifiSsid.isEmpty()) WifiBind.BIND_LABEL else WifiBind.REBIND_LABEL,
+                small = true,
+            ) { pressWifi(chain) },
+        )
+        if (chain.wifiSsid.isNotEmpty()) {
+            actions.addView(
+                fileButton(WifiBind.UNBIND_LABEL, small = true) { model.bindWifi(chain, "") },
+            )
+        }
+        // The presses are laid edge to edge: the row gives them the app's 6 dp between them so the row does
+        // not read as one wide press.
         Rounded.spaced(actions)
         card.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1350,27 +1393,81 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     }
 
     /**
-     * The Wi-Fi binding box.
+     * A card's Wi-Fi press: put this chain on the network this phone is standing on, in one yes or one no.
      *
-     * The name this phone can read is offered as the default - the desktop's card's "Bind to current
-     * network" - and is typed by the person when the phone will not say it, which is the desktop's "Enter
-     * Wi-Fi SSID manually". An empty box clears the binding, as the desktop's "Unbind Wi-Fi" does.
+     * There is no box to type a network's name into, and there never should have been. The network a chain
+     * wants binding to is the one the phone is on at the moment of the press; the phone is asked its name; and
+     * a name a person types is a name the phone then spends its timed syncs failing to prove, because the
+     * binding is checked against what the phone reads, not against what somebody remembered. So the press
+     * reads the name off the phone here and then puts one question in front of the person, and [WifiBind]
+     * holds the question - which one it is, and whether there is a question at all, a chain already on this
+     * network having nothing to change.
+     *
+     * The name is bound as it was read for the question, and not read again when the yes arrives: a person who
+     * roamed onto another network while the box stood in front of them is a person whose yes was about the
+     * network the box named.
      */
-    private fun promptWifi(chain: PhoneChain) {
-        val box = EditText(this).apply {
-            hint = "Wi-Fi network name"
-            inputType = InputType.TYPE_CLASS_TEXT
-            setText(chain.wifiSsid.ifEmpty { model.currentSsid() })
-            setSingleLine()
+    private fun pressWifi(chain: PhoneChain) {
+        val name = chain.cardName()
+        val network = model.currentSsid()
+        when (
+            val press = WifiBind.pressFor(
+                chainName = name,
+                bound = chain.wifiSsid,
+                network = network,
+                hasLeave = wifiLeavePermitted(),
+            )
+        ) {
+            is WifiBind.Ask -> AlertDialog.Builder(this)
+                .setTitle(press.title)
+                .setMessage(press.question)
+                .setPositiveButton(press.yes) { _, _ -> model.bindWifi(chain, network) }
+                .setNegativeButton("No", null)
+                .show()
+            is WifiBind.Said -> sayWifi(press)
+            WifiBind.NeedsLeave -> askWifiLeave(chain, name)
         }
+    }
+
+    /**
+     * The phone's leave to name the network it is on, asked for on the press that cannot go on without it.
+     *
+     * Asked again for as long as the phone has not answered no, because every time it is asked the person is
+     * asking by pressing; answered with words and not a second box once the phone has been told no, because a
+     * box a person has refused is a box to stop putting in front of them (see [askNotificationLeave]).
+     */
+    private fun askWifiLeave(chain: PhoneChain, name: String) {
+        if (wifiLeaveRefused) {
+            sayWifi(WifiBind.refused(name))
+            return
+        }
+        chainAwaitingWifiLeave = chain.key
+        wifiLeave.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    /**
+     * Whether this phone has already let this app read its Wi-Fi.
+     *
+     * Read afresh on every press, the way the car's line reads its own leave: a person can change what they
+     * let this app see from the phone's Settings while this window is standing on the Sync page, and a card
+     * that remembered the answer from the last press would keep asking for a leave it has been given.
+     */
+    private fun wifiLeavePermitted(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** A Wi-Fi press with no yes in it, said. */
+    private fun sayWifi(said: WifiBind.Said) {
         AlertDialog.Builder(this)
-            .setTitle("Sync chain " + chain.name.ifEmpty { chain.code } + " on this Wi-Fi network only")
-            .setView(box)
-            .setPositiveButton("Bind") { _, _ -> model.bindWifi(chain, box.text.toString()) }
-            .setNeutralButton("Unbind") { _, _ -> model.bindWifi(chain, "") }
-            .setNegativeButton("Cancel", null)
+            .setTitle(said.title)
+            .setMessage(said.message)
+            .setPositiveButton("OK", null)
             .show()
     }
+
+    /** What the app calls a chain in a sentence: its name, or the code it is opened by when it has no name. */
+    private fun PhoneChain.cardName(): String = name.ifEmpty { code }
+
 
     /**
      * Letting a chain go, with the files said out loud in the question.

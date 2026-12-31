@@ -2,15 +2,31 @@
 <!-- Open Source Software under the Apache License, Version 2.0 - part of the yt-msd phone client. -->
 <!--
   A phone that talks to a PC on the local network needs the network and nothing else: no storage permission
-  beyond its own app folder (files land in the app's private files dir), no camera, no contacts, no location.
-  The app draws over a socket, it does not send data off the machine - the host it talks to is chosen by a
-  scan of the network it is standing in, or typed in by a person.
+  beyond its own app folder (files land in the app's private files dir), no camera, no contacts, and no way of
+  finding the phone. The one permission Android files under "location" that this app asks for is asked for on
+  the press that wants it and for one sentence - the name of the network the phone is standing on, which a
+  phone will not tell an app it has not let see its Wi-Fi, and which gates a chain's timed syncs (see
+  `WifiBind.kt`). No location is kept, no location is read, and no scan is asked for. The app draws over a
+  socket, it does not send data off the machine - the host it talks to is chosen by a scan of the network it is
+  standing in, or typed in by a person.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!--
+      The leave a chain's Wi-Fi press asks for, and nothing else. A chain can be bound to one network's name,
+      and the phone's timer will not start a sync unless the network it is standing on is that network - so the
+      phone has to be able to say the name, and from Android 6 a phone says it only to an app it has let see its
+      Wi-Fi. This app asks for that and for nothing that finds the phone: it keeps no location, reads no
+      location, asks for no Wi-Fi scan, and the box is put up on the press that wants the binding and never on
+      the app's opening - the way the notification's leave and the car's leave are asked (see
+      MainActivity.wifiLeave and `WifiBind.kt`). A person who says no keeps a chain that syncs on every network,
+      which is what every chain does until it is bound.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!--
       The three the phone asks for in return for letting an app make a sound with its window off the screen:

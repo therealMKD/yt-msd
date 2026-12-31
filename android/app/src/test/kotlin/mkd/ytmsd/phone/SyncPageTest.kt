@@ -175,6 +175,49 @@ class SyncPageTest {
     }
 
     @Test
+    fun `a chain's Wi-Fi presses are one ask and a take-off press, and the take-off press is only on a bound chain`() {
+        val activity = opened()
+        settle()
+        activity.addChainForTest("Front Room", "192.168.1.20", "1234")
+        activity.syncButton.performClick()
+        settle()
+        val chain = activity.model.chains.value.first()
+        // Unbound, a chain carries the ask and nothing else. There is no box on the page to type a network's
+        // name into - the network a chain is bound to is the one the phone is standing on when the press is
+        // made, and the phone is the one asked to say it (see `WifiBind`).
+        assertTrue("an unbound chain's card does not carry the bind press: " + captions(activity.syncPage),
+            WifiBind.BIND_LABEL in captions(activity.syncPage))
+        assertFalse("an unbound chain's card carries the take-off press already",
+            WifiBind.UNBIND_LABEL in captions(activity.syncPage))
+
+        // Bound - which is the ask having been said yes to, and the view model writing the name the phone read
+        // onto the record. A card is built from the record and so redraws itself: the same press is now the
+        // replace question, and the press that takes the network off has shown up beside it.
+        activity.model.bindWifi(chain, "Kitchen")
+        assertTrue("a bound chain's card does not carry the take-off press: " + captions(activity.syncPage),
+            waits(4000) {
+                val now = captions(activity.syncPage)
+                WifiBind.UNBIND_LABEL in now && WifiBind.REBIND_LABEL in now
+            })
+        assertTrue("the card does not say the network it is bound to: " +
+            activity.syncPage.tree().filterIsInstance<TextView>().map { it.text.toString() },
+            activity.syncPage.tree().filterIsInstance<TextView>()
+                .any { it.text.toString().contains("Wi-Fi: Kitchen") })
+
+        // The take-off press, pressed: the network comes off the chain, and the card is the unbound card again.
+        button(activity.syncPage, WifiBind.UNBIND_LABEL).performClick()
+        assertTrue("the take-off press left the chain bound", waits(4000) {
+            activity.model.chains.value.first { it.key == chain.key }.wifiSsid.isEmpty()
+        })
+        assertTrue("the card did not go back to the one press an unbound chain carries: " +
+            captions(activity.syncPage),
+            waits(4000) {
+                val now = captions(activity.syncPage)
+                WifiBind.BIND_LABEL in now && WifiBind.UNBIND_LABEL !in now && WifiBind.REBIND_LABEL !in now
+            })
+    }
+
+    @Test
     fun `Add Chain carries a name, a code, a Scan, an address, the shape it will keep, and Connect, and no port box`() {
         val activity = opened()
         settle()
