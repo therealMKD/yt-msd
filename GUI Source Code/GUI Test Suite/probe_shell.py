@@ -1052,8 +1052,9 @@ from yt_msd.cli_help import (renamer_switch_names, renamer_words, starts_the_ren
 _ART_WORDS = ("-art", "--art", "-ART", "--Art", "-redoart", "--redo-art", "--REDO_ART",
               "-Redo_Art", "-redo-art", "--redoart")
 _RENAMER_SWITCHES = ("--sub", "-sub", "--norm=off", "-norm=ask", "--fetch-art=off",
-                     "--art-source=apple", "--silence-pad=3", "--silence-trim=off",
-                     "--norm-threads=4", "--auto", "--custom-norm-cmd=loudnorm=I=-16",
+                     "--art-source=apple", "--art-names=off", "--silence-pad=3",
+                     "--silence-trim=off", "--norm-threads=4", "--auto",
+                     "--custom-norm-cmd=loudnorm=I=-16",
                      "--from-musicbee", "-Silence-Pad=2.5")
 _COPY_WORDS = ("--help", "-h", "-help", "--HELP", "--console", "--trace", "--trace=all", "-v",
                "-gui", "--gui", "", None, "D:\\Music", "C:\\Music\\help me maybe",
@@ -1167,6 +1168,25 @@ check("SH-D42 and that answer is a default rather than an override: the switch i
       [needle for needle in ("parser.add_argument('--art-source', default=None",
                              "art_source = normalize_art_source(args.art_source or _saved_art_source())")
        if needle not in _renamer_src])
+
+# The third of the three album-art settings, and the same three-part journey: a box in this window, a
+# word on the command line the window writes for the copy it starts, and one variable in that copy that
+# both places the art pass runs read. Checked in the source rather than on a screen because the failure
+# here is a checkbox that visibly does nothing - which is the exact complaint a person brings back, and
+# the one a check can settle without anyone pressing anything.
+_art_names_forwards = [line.strip() for _offset, line in _forward_body
+                       if "--art-names=" in line and not line.strip().startswith("#")]
+check("SH-D43 and the album-name box is handed down the same way the other two are: the window writes --art-names on the child's command line once and always, the renamer's own parser answers that spelling, and the one variable it is read into is the one both album-art passes are given",
+      len(_art_names_forwards) == 1 and "album_art_names" in _art_names_forwards[0]
+      and '"on"' in _art_names_forwards[0] and '"off"' in _art_names_forwards[0]
+      and "parser.add_argument('--art-names', choices=['on', 'off'], default='on'" in _renamer_src
+      and "album_names = (args.art_names == 'on')" in _renamer_src
+      and _renamer_src.count("album_names=album_names") == 2
+      and "--art-names=on|off" in _cli_text,
+      (_art_names_forwards,
+       [needle for needle in ("parser.add_argument('--art-names', choices=['on', 'off'], default='on'",
+                              "album_names = (args.art_names == 'on')")
+        if needle not in _renamer_src]))
 
 
 def shares_a_holder(*names):

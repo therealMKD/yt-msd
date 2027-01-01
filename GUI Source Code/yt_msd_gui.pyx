@@ -2242,6 +2242,11 @@ class MainApp(BootstrapMixin,
                     # is a pass that asks nobody at all.
                     self.album_art_source = normalize_art_source(c.get('album_art_source',
                                                                         ART_SOURCE_AUTO))
+                    # The box beside the one above, and on for the same reason: what it writes only ever
+                    # goes into a file that names no album of its own, so the default is what this program
+                    # has always done, and the box is how a person who does not want a storefront's guess
+                    # at his album names says so once instead of once per folder.
+                    self.album_art_names = bool(c.get('album_art_names', True))
                     self.silence_pad_dur = c.get('silence_pad_dur', 2.0)
                     self.silence_trim = bool(c.get('silence_trim', True))
                     self.use_custom_norm_cmd = c.get('use_custom_norm_cmd', False)
@@ -2363,6 +2368,9 @@ class MainApp(BootstrapMixin,
             # The mode and not the label it was chosen from, so this line and `--art-source=` are the
             # same words, and so an imported settings package carries a mode the next copy can read.
             'album_art_source': getattr(self, 'album_art_source', ART_SOURCE_AUTO),
+            # The album-name box, and the same rule as the two above it: the value and not the label it
+            # was chosen from, so an exported settings package carries the choice to another machine.
+            'album_art_names': getattr(self, 'album_art_names', True),
             'silence_pad_dur': self.silence_pad_dur,
             'silence_trim': self.silence_trim,
             'use_custom_norm_cmd': self.use_custom_norm_cmd,
@@ -3180,6 +3188,15 @@ class MainApp(BootstrapMixin,
             # the settings window is closed below and rebuilt from these attributes when it is opened
             # again - which is also why the two boxes above are refreshed by attribute rather than by key.
             self.album_art_source = normalize_art_source(cfg.get('album_art_source'))
+        if 'album_art_names' in cfg:
+            self.album_art_names = bool(cfg.get('album_art_names'))
+            if hasattr(self, 'album_names_cb'):
+                # The same blockSignals hold as the box above it, for the same reason: writing the box
+                # fires its handler, and its handler saves - which would write the package that was just
+                # imported straight back out of the file it came from.
+                self.album_names_cb.blockSignals(True)
+                self.album_names_cb.setChecked(self.album_art_names)
+                self.album_names_cb.blockSignals(False)
         if 'silence_pad_dur' in cfg:
             try:
                 self.silence_pad_dur = float(cfg.get('silence_pad_dur'))
@@ -3491,6 +3508,13 @@ class MainApp(BootstrapMixin,
             if _source_at >= 0:
                 self.album_art_source_combo.setCurrentIndex(_source_at)
             self.album_art_source_combo.blockSignals(False)
+        if hasattr(self, 'album_names_cb'):
+            # And the album-name box under both of them, put back from the attribute for the same reason
+            # as its two neighbours: a box showing one thing while the settings say another is the bug
+            # that makes an import, or a reset, look like it did not happen.
+            self.album_names_cb.blockSignals(True)
+            self.album_names_cb.setChecked(bool(getattr(self, 'album_art_names', True)))
+            self.album_names_cb.blockSignals(False)
         if (hasattr(self, 'main_splitter') and hasattr(self, 'content_splitter')
                 and len(self.splitter_sizes) == 3):
             self.main_splitter.setSizes([self.splitter_sizes[0],
@@ -5425,6 +5449,11 @@ class MainApp(BootstrapMixin,
         # which is the only way the two copies of the program can be trusted to agree about where a
         # person's covers came from.
         args.append(f'--art-source={normalize_art_source(getattr(self, "album_art_source", ART_SOURCE_AUTO))}')
+        # ...and whether the name that arrives with a cover is allowed into a file that names no album of
+        # its own. Sent always, for the third time for the same reason: this button starts a second copy of
+        # the program that has no settings file to ask, and `--art-names=off` typed at a terminal has to
+        # mean the one thing the box means.
+        args.append(f'--art-names={"on" if getattr(self, "album_art_names", True) else "off"}')
         # ...and the switches the startup-tags box holds, which are the only flags this window has no
         # control for. The renamer is a second copy of this program and reads none of gui_config.json, so
         # a tag that only ever reaches the window is a tag he typed for nothing: `-sub` and `-redoart` in

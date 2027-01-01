@@ -77,7 +77,14 @@ The second thing this module puts into a file is an album name, and it puts it i
 a file this pass has just written a cover into, that names no album of its own, from a storefront answer
 that had named one in the same bytes the cover arrived in. A file that already names an album is not
 touched - the name in it may be his own, and the name over here is a storefront's guess about which
-record a recording was released on, which is a good cover and a poor opinion about his library.
+record a recording was released on, which is a good cover and a poor opinion about his library. That
+last half is the reason there is a Settings box for it (`album_art_names`, and `--art-names=off` at a
+terminal): a storefront's guess is a sloppy album name about as often as it is a right one - `21 (Deluxe
+Edition)`, the soundtrack rather than the song, a single credited to the album it was promoted off. Off,
+this pass writes pictures and touches no tag at all. The name the storefront gave is still kept in the
+cover cache, because it arrived in the bytes this program already paid for - so a box ticked back on names
+the covers it writes out of an answer this machine already has, at no extra ask. (A file that already
+carries a cover is never opened, so whatever tag is in it stays exactly as it is.)
 """
 import hashlib
 import json
@@ -1622,7 +1629,7 @@ def names_for(path):
 
 def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURCE_AUTO,
                  fetch=None, sleep=time.sleep, clock=time.monotonic,
-                 redo=False, include_subfolders=False):
+                 redo=False, include_subfolders=False, album_names=True):
     """Every file in `folder` that has no picture, given one - and the counts that say what happened.
 
     `chain` is anything with `cover_for(query)` and an `outcome` (see `default_chain`; a probe stands a
@@ -1659,6 +1666,17 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
     says *redo* is saying the covers he has were chosen by a rule he no longer wants, which is the one
     decision the cache was never entitled to make for him. What the run learns is still written down, so
     the pass after a redo starts from what this one decided.
+
+    `album_names` is the Settings box about the album name, and `--art-names` at a terminal: whether the
+    name of the record a cover came off goes into a file that names no album of its own. Off, this pass
+    writes pictures and touches no tag. What the storefront named is still kept in the cover cache either
+    way, because it arrived in the bytes this program already paid for - so a box turned back on names the
+    covers it writes out of an answer this machine already has, rather than going to ask again.
+
+    Every file this pass leaves without a picture is said about, in red, with the reason: not found,
+    remembered as not found, nothing in its name to search, refused by a service at its limit, or no
+    answer off the web at all. A summary line that says `12 not found` over a folder of four hundred
+    files tells a person something is missing and tells him nothing he can go and look at.
     """
     folder = Path(folder)
     if say is None:
@@ -1680,6 +1698,11 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
         say("Subfolders: included - everything below this folder is in the pass")
     if redo:
         say("Redo: files that already have a cover are searched for and written again")
+    if not album_names:
+        # Said once, up front, in the same shape as the two lines above: it is one decision about the
+        # folder, it is the opposite of what this pass does by default, and a person who turned the box
+        # off wants to see that this run knew so.
+        say("Album names: not written - this pass writes pictures and leaves the tags alone")
 
     counts = dict((key, 0) for key in ART_COUNT_KEYS)
     try:
@@ -1697,6 +1720,14 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
             return str(path.relative_to(folder))
         except ValueError:
             return path.name
+
+    def bare(path, why):
+        """The line that says this file is going back the way it came: no picture, and the reason for it
+        in the same sentence. In red, and about the file rather than only counted in the summary, because
+        a pass that ends `12 not found` over four hundred files has said something is missing without
+        saying which ones - and the whole point of running the pass over a folder is to end up knowing
+        which files still need a person to find their own cover."""
+        say("  %s%s: %s%s" % (Colors.RED, shown(path), why, Colors.END))
 
     candidates = []
     for path in listed:
@@ -1720,7 +1751,17 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
         A file that already names an album keeps what it says. He may have typed that name himself, and
         the name this pass holds is a storefront's guess about which record a recording was released on -
         good at being a cover, and no better at being his intent than the filename was.
+
+        `album_names` is that same respect, written as a Settings box: the storefront's guess about which
+        record a song was released on is a sloppy album name about as often as it is a right one, so a
+        person can tell this pass to leave his tags alone and write pictures only.
         """
+        if not album_names:
+            # Off, nothing about the tag is even opened - and the name the storefront gave is still kept
+            # in the cover cache by the caller, because it arrived in bytes this program already paid
+            # for. That is what lets a box turned back on name a cover out of an answer this machine has
+            # already had, instead of going back to the storefront for it.
+            return ""
         if not album_words:
             return ""
         if read_album_tag(path):
@@ -1778,6 +1819,7 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
         query = ArtworkQuery(artist, title)
         if not query.is_askable:
             counts["no_title"] += 1
+            bare(path, "no cover - nothing in its name to search for")
             continue
         key = cover_key(artist, title, path.name)
         dedupe = key or (query.artist.lower(), query.title.lower())
@@ -1791,12 +1833,16 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
                 put(path, known, "the same ask", answers.get(dedupe, ""), replaced)
             elif outcome == OUTCOME_NONE:
                 counts["not_found"] += 1
+                bare(path, "no cover - the same recording was asked, and there is none")
             elif outcome == OUTCOME_NOT_ASKABLE:
                 counts["no_title"] += 1
+                bare(path, "no cover - nothing in its name to search for")
             elif outcome == OUTCOME_RATE_LIMITED:
                 counts["rate_limited"] += 1
+                bare(path, "no cover - a music service is at its limit")
             else:
                 counts["failed"] += 1
+                bare(path, "no cover - the last ask about it came back broken")
             continue
         # A recording this machine asked about before: the cover comes off the disk, and a recording it
         # settled as coverless is not asked about at all. A redo run reads the index for neither answer,
@@ -1806,6 +1852,7 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
             # This machine asked once already and was told no. Asking a service again what the last run
             # was told is the whole reason an index exists.
             counts["not_found"] += 1
+            bare(path, "no cover - asked on an earlier run, and there is none")
             continue
         if remembered == OUTCOME_FOUND:
             kept = cache.image(key)
@@ -1826,6 +1873,7 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
             # behind it, and the next run starts again from the first file that is still bare - which is the
             # same shape as the person standing there deciding so himself, and is said in the same words.
             counts["rate_limited"] += 1
+            bare(path, "no cover - a music service is at its limit")
             say("  %s%s%s" % (Colors.YELLOW, wall, Colors.END))
             say("  %sThis run stops here. Nothing was written down about %s or the files behind it, so the "
                 "next run asks about them again.%s" % (Colors.YELLOW, shown(path), Colors.END))
@@ -1869,10 +1917,14 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
         elif outcome == OUTCOME_NOT_ASKABLE:
             asked[dedupe] = (OUTCOME_NOT_ASKABLE, None)
             counts["no_title"] += 1
+            bare(path, "no cover - nothing in its name to search for")
         elif outcome == OUTCOME_ERROR:
             asked[dedupe] = (OUTCOME_ERROR, None)
             counts["failed"] += 1
-            say("  %s%s: no answer from the web%s" % (Colors.YELLOW, shown(path), Colors.END))
+            # Red, and not the softer colour it used to be: this file went back without a picture like
+            # every other miss, and a colour that forgives the network for not answering is a colour
+            # that hides the miss in a folder that was never going to answer again.
+            bare(path, "no cover - no answer from the web")
         elif limited:
             # A storefront refused to answer at all, and this is a chain that gives a file up rather than
             # rest for it: a `ChainOfSources` with its `rest_seconds` at the shipped value has already
@@ -1882,6 +1934,7 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
             # afternoon is not the end of the folder, and it is not the end of the file either.
             asked[dedupe] = (OUTCOME_RATE_LIMITED, None)
             counts["rate_limited"] += 1
+            bare(path, "no cover - a music service is at its limit")
             if counts["rate_limited"] == 1:
                 # Said once and not once per file, because a folder of files nobody will answer for is one
                 # sentence and not four hundred - and its wording is the promise the chain then keeps, which
@@ -1900,6 +1953,7 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
                 cache.remember_none(key, query)
             asked[dedupe] = (OUTCOME_NONE, None)
             counts["not_found"] += 1
+            bare(path, "no cover - no music store has a picture of it")
     return counts
 
 

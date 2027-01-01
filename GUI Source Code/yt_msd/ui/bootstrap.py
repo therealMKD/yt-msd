@@ -151,6 +151,11 @@ class BootstrapMixin:
         # one storefront's catalogue. It reaches the renamer as `--art-source` rather than through this
         # file for the same reason the box above does - the renamer is a second copy, in its own process.
         self.album_art_source = ART_SOURCE_AUTO
+        # The album-name box, and on for the same pair of reasons as the box above it: a setting the
+        # constructor never made is a setting load_config() writes back out as a default, and the default
+        # here is what this program has done with a cover since the day it started fetching them - put the
+        # record's name in the file that has no name of its own. It reaches the renamer as `--art-names`.
+        self.album_art_names = True
         self.silence_pad_dur = 2.0
         self.silence_trim = True
         self.use_custom_norm_cmd = False

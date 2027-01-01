@@ -567,6 +567,44 @@ check("WN-A38 and the entry point carries the choice the whole way: read back th
       and "self.album_art_source_combo.findData(" in _w_text,
       (_w_text.count("album_art_source"), _w_text.count("normalize_art_source(")))
 
+# The box about the album name, which is the third of the three the album-art block holds and the only one
+# of them that writes a tag. A cover arrives with the name of the record it came off, and that name is a
+# storefront's guess about a release - deluxe editions, soundtracks, singles labelled with the album they
+# were promoted off - so a person can tell this program to leave his tags alone. Checked the way the two
+# neighbours are: where the box sits, what it opens showing, where a tick lands, and whether the flag that
+# carries it to the renamer copy is really written there.
+_art_off = mod.SettingsDialog(AppStandIn(album_art_names=False))
+_names_app = AppStandIn()
+_names_w = mod.SettingsDialog(_names_app)
+check("WN-A50 the album-name box is there, between the box that decides whether to look at all and the choice of where to look, named for what it writes; it opens as the app has it - ticked for an app that never had one - and its own words name the flag that carries it to a terminal",
+      hasattr(_art_w, "album_names_cb")
+      and _art_widgets.index(_art_w.album_art_cb) < _art_widgets.index(_art_w.album_names_cb)
+      < _art_widgets.index(_art_w.album_art_source_combo)
+      and "album name" in _art_w.album_names_cb.text().lower()
+      and _art_w.album_names_cb.isChecked() is True
+      and _art_off.album_names_cb.isChecked() is False
+      and _names_w.album_names_cb.isChecked() is True
+      and "--art-names" in _names_w.album_names_cb.toolTip(),
+      [_art_widgets.index(_art_w.album_art_cb),
+       _art_widgets.index(_art_w.album_names_cb) if hasattr(_art_w, "album_names_cb") else -1,
+       _art_widgets.index(_art_w.album_art_source_combo), _art_w.album_names_cb.text()])
+_names_app.calls.clear()
+_names_w.album_names_cb.setChecked(False)
+check("WN-A50b and unticking it writes the bool - and not the words beside it - straight onto the app, asking the app to remember it once, and the entry point carries that box the whole way: a default on the way in, the key on the way out, the box re-shown with its signals held for a settings package and for a reset, and the flag named on the renamer's command line beside the storefront it belongs to",
+      _names_app.album_art_names is False and _names_app.called("save_config") == 1
+      and "self.album_art_names = bool(c.get('album_art_names', True))" in _w_text
+      and "'album_art_names': getattr(self, 'album_art_names', True)," in _w_text
+      and "if 'album_art_names' in cfg:" in _w_text
+      and "self.album_names_cb.setChecked(self.album_art_names)" in _w_text
+      and _reset_text.count("self.album_names_cb.blockSignals(") == 2
+      and "self.album_art_names = True" in _reset_text
+      and _reset_text.index("self.album_art_names = True")
+      < _reset_text.index("self.album_names_cb.setChecked(self.album_art_names)")
+      and "args.append(f'--art-names=" in _w_text
+      and _w_text.index("args.append(f'--art-source=") < _w_text.index("args.append(f'--art-names="),
+      (_names_app.album_art_names, _names_app.calls,
+       _reset_text.count("self.album_names_cb.blockSignals(")))
+
 # What the covers cost, and the button that takes them back. The folder is pointed at a fixture for the
 # length of these checks: a suite that cleared this machine's real cover cache would be a suite nobody
 # runs twice. The rest of this section does build settings windows against the real folder, which is

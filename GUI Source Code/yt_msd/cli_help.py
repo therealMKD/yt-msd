@@ -115,6 +115,16 @@ def _flag_rows():
          "                       limit, an error or a block page off Apple is waited out the same\n"
          "                       way - not answered with Deezer's picture of a song Apple may well\n"
          "                       have."),
+        ("--art-names=on|off",
+         "write, or leave alone, the album name that arrives with a cover.\n"
+         "                       On (the default) writes the name of the record a cover came off\n"
+         "                       into a file that names no album of its own; a file that already\n"
+         "                       names an album is never told what its album is called. Off writes\n"
+         "                       pictures and touches no tag at all, which is what a collection\n"
+         "                       whose storefront names come out sloppy asks for. The name the\n"
+         "                       storefront gave is kept in the cover cache either way, so a box\n"
+         "                       turned back on names a cover out of an answer this machine\n"
+         "                       already has. This is the Settings box on the command line."),
         ("--redo-art",
          "look every cover up again and write it again, over the one a file\n"
          "                       already has. Left out, the pass never opens a file that already\n"

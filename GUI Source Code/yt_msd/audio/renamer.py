@@ -481,6 +481,15 @@ def run_integrated_renamer_cli():
                              "there is no settings file to read. apple, deezer and apple-first each wait "
                              "out a rate limit in front of the file instead of falling back to the "
                              "other storefront")
+    # ...and the second of the two boxes about covers, for the same reason and in the same on/off shape:
+    # the renamer is a second copy of this program and reads nothing out of gui_config.json, so a setting
+    # the window does not say here is a setting this copy does not have. `on` is what this program has
+    # always done - a file that has just been given a cover, and names no album of its own, is given the
+    # name of the record that cover came off. `off` is for the collection where those storefront names
+    # come back sloppy: the pass then writes pictures and touches no tag at all.
+    parser.add_argument('--art-names', choices=['on', 'off'], default='on',
+                        help="Write (on, the default) or leave alone (off) the album name that arrives "
+                             "with a cover, in a file that names no album of its own")
     # `-redoart` on a command line, and `--redo-art` where argparse reads it: argparse wants a hyphen
     # inside a long name, and the window's startup tags and the phone's spelling have no such rule. The
     # one that changes is that the pass stops asking only the files without a picture, which is the whole
@@ -527,6 +536,10 @@ def run_integrated_renamer_cli():
     # files" cannot be different in the rename pass from the answer in the loudness pass.
     include_subfolders = bool(args.sub)
     redo_art = bool(args.redo_art)
+    # The album-name box. Read once, here, rather than at the two places the art pass is started below,
+    # so that `--art` on its own and a normal run whose covers come last cannot answer the question about
+    # a person's own tags differently from one another.
+    album_names = (args.art_names == 'on')
     if redo_art and not args.art and not fetch_art:
         # Asked for the redo of a pass that is not going to run. Said out loud, because the alternative
         # is a run that ends exactly like the run he meant and never mentions the flag he typed.
@@ -558,6 +571,7 @@ def run_integrated_renamer_cli():
         print(f"{Colors.BOLD}Album Art Pass{Colors.END}  {Colors.DIM}(pictures only - no renames, no tags, no loudness){Colors.END}\n")
         try:
             art_counts = run_art_pass(folder, source_mode=art_source, redo=redo_art,
+                                      album_names=album_names,
                                       include_subfolders=include_subfolders)
         except KeyboardInterrupt:
             print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
@@ -617,6 +631,7 @@ def run_integrated_renamer_cli():
     if fetch_art:
         try:
             art_counts = run_art_pass(folder, source_mode=art_source, redo=redo_art,
+                                      album_names=album_names,
                                       include_subfolders=include_subfolders)
         except KeyboardInterrupt:
             print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")

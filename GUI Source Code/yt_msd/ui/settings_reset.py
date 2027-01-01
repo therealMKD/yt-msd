@@ -59,6 +59,10 @@ class SettingsResetMixin:
         # the flag list gives, so a reset that left "Deezer only" behind would keep refusing a whole
         # storefront through a reset that asked for both of them back.
         self.album_art_source = ART_SOURCE_AUTO
+        # And the album-name box: on is the default the constructor gives, so a reset that left the names
+        # off would go on leaving a tag out of his files through the very reset that asked for the program
+        # back the way it came.
+        self.album_art_names = True
         self.silence_pad_dur = 2.0
         self.silence_trim = True
         self.use_custom_norm_cmd = False
@@ -164,6 +168,13 @@ class SettingsResetMixin:
             if _at >= 0:
                 self.album_art_source_combo.setCurrentIndex(_at)
             self.album_art_source_combo.blockSignals(False)
+        if hasattr(self, 'album_names_cb'):
+            # The album-name box too, back to on with the attribute it was just reset to - a box left
+            # showing a choice the settings no longer hold is a box that teaches a person that the reset
+            # did not work.
+            self.album_names_cb.blockSignals(True)
+            self.album_names_cb.setChecked(self.album_art_names)
+            self.album_names_cb.blockSignals(False)
         self.splitter_sizes = [300, 800, 300]
         
         # Apply changes

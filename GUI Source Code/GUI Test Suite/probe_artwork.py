@@ -263,6 +263,7 @@ from yt_msd.audio.artwork import (ART_COUNT_KEYS, ArtworkCache, ArtworkHit, Artw
                                   OUTCOME_NONE, OUTCOME_RATE_LIMITED, AppleSource, DeezerSource,
                                   art_summary_line, cover_key, default_chain, is_cache_entry,
                                   prepare_image, run_art_pass, same_recording)
+from yt_msd.util.console import Colors                        # noqa: E402  (the red a miss is said in)
 
 FOUND = JPEG_ONE        # a real 64x64 JPEG, under ART_MAX_PIXELS, so it is written exactly as served
 
@@ -405,8 +406,16 @@ check("AR-28 a service at its limit skips that one file, and the folder is walke
       and rate_counts["rate_limited"] == 1 and rate_counts["not_found"] == 3
       and rate_counts["added"] == 0,
       "calls=%r counts=%r" % (rate_chain.calls, rate_counts))
-check("AR-28b and the line it says about that is said once, and not once per file left in the folder",
-      sum(1 for line in rate_lines if "at its limit" in line) == 1, repr(rate_lines))
+check("AR-28b and the folder is told once about the limit - the one sentence that says what happens next - "
+      "while all four files that came back bare are named in red, the one refused by a service apart from "
+      "the three the storefronts really answered",
+      sum(1 for line in rate_lines if "this file is left as it is" in line) == 1
+      and sum(1 for line in rate_lines if "no cover -" in line) == 4
+      and sum(1 for line in rate_lines
+              if "no cover - a music service is at its limit" in line) == 1
+      and sum(1 for line in rate_lines
+              if "no cover - no music store has a picture of it" in line) == 3,
+      repr(rate_lines))
 check("AR-29 nothing is written down about the recording a limit shortened, and everything is about the "
       "three that were really answered",
       rate_cache.state(cover_key("Artist 0", "Take 0")) is None
@@ -797,8 +806,10 @@ check("AR-57 Deezer at its limit costs the tracks it covers and not the folder, 
          asks_of(flaky_web, "itunes.apple.com"),
          [flaky_cache.state(cover_key("Flaky Set", "Track %d" % track)) for track in range(3)]))
 check("AR-58 and the folder is told once about it, in the words the chain then goes on to keep - which are "
-      "that chain's interval and not the shipped one, because it is the chain that has to keep the promise",
-      len([line for line in flaky_spoken if "at its limit" in line]) == 1
+      "that chain's interval and not the shipped one, because it is the chain that has to keep the promise - "
+      "while every one of the four files it left bare is named in red",
+      len([line for line in flaky_spoken if "this file is left as it is" in line]) == 1
+      and len([line for line in flaky_spoken if "no cover -" in line]) == 4
       and "set aside and asked again in %d tracks" % flaky_chain.retry_tracks in "".join(flaky_spoken)
       and "%d tracks" % constants_mod.ART_SOURCE_RETRY_TRACKS not in "".join(flaky_spoken),
       repr(flaky_spoken))
@@ -1132,6 +1143,44 @@ check("AR-96 a block that outlasts every go at one file ends the run rather than
       % (wall_counts, asks_of(wall_web, "itunes.apple.com/search"), wall_web.slept, wall_spoken[-3:]))
 
 # --------------------------------------------------------------------------------------
+# Every miss is named. The counts and the summary line have always added up this pass's misses honestly,
+# and both of them do it in one number - which is the right amount of noise for a folder and no help at
+# all to the person who now has to find out which of his four hundred files are still bare. So a file that
+# leaves the pass without a picture says so itself, in red, with the reason: nothing found, remembered as
+# nothing found from an earlier run, nothing in its name to search, a service at its limit, or no answer
+# off the web at all. The next run names them again - it asks nothing, and says why it asked nothing.
+# --------------------------------------------------------------------------------------
+misses_folder = FIX / "misses"
+misses_folder.mkdir(parents=True, exist_ok=True)
+for track in range(3):
+    tagged("misses/m%d.mp3" % track, ".mp3", "Miss Set", "Track %d" % track)
+misses_web = FakeWeb([APPLE_NONE_ROW, DEEZER_NONE_ROW])
+misses_cache = ArtworkCache(folder=FIX / "cache-misses")
+misses_spoken = []
+misses_one = run_art_pass(misses_folder, cache=misses_cache, say=misses_spoken.append,
+                          fetch=misses_web.fetch, sleep=misses_web.sleep, clock=misses_web.clock)
+again_spoken = []
+misses_two = run_art_pass(misses_folder, cache=misses_cache, say=again_spoken.append,
+                          fetch=misses_web.fetch, sleep=misses_web.sleep, clock=misses_web.clock)
+check("AR-97 every file the pass leaves without a picture says so itself, in red and by name - the three it asked about, and the three the next run remembers asking about without asking anybody again",
+      misses_one["not_found"] == 3 and misses_one["added"] == 0
+      and misses_two["not_found"] == 3 and misses_two["added"] == 0
+      and asks_of(misses_web, "itunes.apple.com/search") == 3
+      and asks_of(misses_web, "api.deezer.com/search") == 3
+      and all(any("m%d.mp3: no cover - no music store has a picture of it" % track in line
+                  for line in misses_spoken) for track in range(3))
+      and sum(1 for line in misses_spoken if "no cover -" in line) == 3
+      and all(Colors.RED in line and Colors.END in line for line in misses_spoken
+              if "no cover -" in line)
+      and all(any("m%d.mp3: no cover - asked on an earlier run" % track in line
+                  for line in again_spoken) for track in range(3))
+      and sum(1 for line in again_spoken if "no cover -" in line) == 3
+      and art_summary_line(misses_one) == "Album art: 3 not found",
+      "counts=%r second=%r apple=%d deezer=%d spoken=%r again=%r"
+      % (misses_one, misses_two, asks_of(misses_web, "itunes.apple.com/search"),
+         asks_of(misses_web, "api.deezer.com/search"), misses_spoken, again_spoken))
+
+# --------------------------------------------------------------------------------------
 # What the cache costs, and taking it back: the two halves of the row Settings shows. The
 # number has to come off the folder rather than out of `index.json`, because that window is
 # opened at any moment and not at the end of a pass - and taking the covers back has to leave
@@ -1259,6 +1308,44 @@ check("AR-77 and the name cost nothing: one search and one picture, which is eve
 check("AR-77b the summary counts the names as names rather than quietly folding them into the covers it wrote alongside them",
       art_summary_line(albums_counts) == "Album art: 2 added, 1 given an album name",
       art_summary_line(albums_counts))
+
+# ------------------------------------------------------------------------ the box that leaves the names out
+# A storefront names the record a cover came off in the same bytes it hands the cover address over in, and
+# that name is a guess about a release rather than a fact about this person's library: deluxe editions,
+# soundtracks, and singles tagged with the album they were promoted off. So the name is a Settings box
+# (`album_art_names`, and `--art-names` at a terminal) and not a rule. Off, the pass writes pictures, opens
+# no tag, and says so before it starts - while the name itself stays in the cache, because it cost nothing
+# to keep and the box can come back on.
+nonames_folder = FIX / "nonames"
+nonames_folder.mkdir(parents=True, exist_ok=True)
+blank_file = tagged("nonames/blank.mp3", ".mp3", "Adele", "Rolling in the Deep")
+owns_file = tagged("nonames/owns.mp3", ".mp3", "Adele", "Rolling in the Deep")
+write_album_tag(owns_file, "25")      # a name of his own, before this pass ever ran
+nonames_web = FakeWeb([("itunes.apple.com/search",
+                        CoverAnswer(200, json.dumps(APPLE_ALBUM_BODY).encode("utf-8"))),
+                       ("600x600bb.jpg", CoverAnswer(200, JPEG_ONE))])
+nonames_cache = ArtworkCache(folder=FIX / "cache-nonames")
+nonames_lines = []
+nonames_counts = run_art_pass(nonames_folder, cache=nonames_cache, say=nonames_lines.append,
+                              album_names=False, fetch=nonames_web.fetch, sleep=nonames_web.sleep,
+                              clock=nonames_web.clock)
+check("AR-98 the box off gives both files their cover and opens neither of their tags: the file with no album of its own stays without one, the file that names one keeps it, the summary counts no names, and the run says out loud that it is writing pictures only",
+      read_art(blank_file) is not None and read_art(owns_file).data == JPEG_ONE
+      and read_album_tag(blank_file) == "" and read_album_tag(owns_file) == "25"
+      and nonames_counts["added"] == 2 and nonames_counts["albums"] == 0
+      and art_summary_line(nonames_counts) == "Album art: 2 added"
+      and any("Album names: not written" in line for line in nonames_lines)
+      and not any('album "' in line or "album not written" in line for line in nonames_lines)
+      and read_art(blank_file).data == JPEG_ONE
+      and asks_of(nonames_web, "itunes.apple.com/search") == 1
+      and asks_of(nonames_web, "mzstatic.com") == 1,
+      (read_album_tag(blank_file), read_album_tag(owns_file), nonames_counts, nonames_lines))
+check("AR-98b and the name the storefront gave is kept anyway: nothing about this run was spent asking twice, and a box turned back on has the record's name waiting in the cache rather than lost",
+      nonames_cache.album(cover_key("Adele", "Rolling in the Deep")) == "21"
+      and nonames_cache.state(cover_key("Adele", "Rolling in the Deep")) == OUTCOME_FOUND
+      and asks_of(nonames_web, "api.deezer.com") == 0,
+      (nonames_cache.album(cover_key("Adele", "Rolling in the Deep")),
+       nonames_cache.state(cover_key("Adele", "Rolling in the Deep"))))
 
 
 class AlbumChain(FakeChain):

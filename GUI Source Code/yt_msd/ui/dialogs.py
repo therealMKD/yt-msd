@@ -309,6 +309,26 @@ class SettingsDialog(QDialog):
                                       "never touches a file that already carries a picture",
                                       font=QFont("Segoe UI", 8)))
 
+        # The name that arrives with the cover, and the choice about whether it goes into his files. It is
+        # a storefront's answer about which record a recording was released on - which is why it has always
+        # gone only into a file that names no album of its own, and why it is a box rather than a rule: a
+        # deluxe-edition title, a soundtrack credited to everybody who sang on it, and a single labelled
+        # with the album it was promoted off are each a good cover and a sloppy album name. Off, the pass
+        # writes pictures and touches no tag.
+        self.album_names_cb = QCheckBox("Write the album name that comes with a cover")
+        self.album_names_cb.setToolTip(
+            "A cover arrives with the name of the record it came off.\n"
+            "On: that name is written into a file that names no album of its own. A file\n"
+            "that already names an album is never touched - that name may be yours.\n"
+            "Off: the album-art pass writes pictures and changes no tags at all.\n"
+            "The name is kept in the cover cache either way, so turning this back on needs\n"
+            "no new ask of Apple or Deezer to name a cover this pass writes.\n"
+            "On the command line this is --art-names, which is what the Run MP3 Renamer\n"
+            "button writes, so a terminal can say the same thing without this window.")
+        self.album_names_cb.setChecked(getattr(parent, 'album_art_names', True))
+        self.album_names_cb.toggled.connect(self._toggle_album_names)
+        right_layout.addWidget(self.album_names_cb)
+
         # Which of those two stores to knock on, and how far the second one is allowed to go. `Auto` is
         # the order the box's own tooltip describes; the two single-storefront answers are for the
         # collection whose covers are known to live in one catalogue and never in the other - a
@@ -655,6 +675,13 @@ class SettingsDialog(QDialog):
         the settings are saved at once, so a window closed without touching anything else is a window
         that kept what it was shown."""
         self.main_app.fetch_album_art = state
+        self.main_app.save_config()
+
+    def _toggle_album_names(self, state):
+        """The album-name box's write-back, the same shape as the box above it: the value lands on MainApp
+        and the settings are saved at once, so the choice is in gui_config.json - and on the renamer's
+        command line the next time that button is pressed - before this window is even closed."""
+        self.main_app.album_art_names = state
         self.main_app.save_config()
 
     def _choose_album_art_source(self, _index):
