@@ -470,6 +470,34 @@ check("WN-A32 the tags round-trip through the settings file untouched: they are 
       and _w_text.index("'relaunch_tags': getattr(self") < _w_text.index("def relaunch_with_tags"),
       _w_text.count("split_startup_tags("))
 
+# The same box, read for what it promises rather than what it stores. The words written into it used to
+# be answered by one thing only - a relaunch - and the sentence on the box said so. Now a second copy
+# asks them of the window: the renamer the MP3 Renamer button starts, which is a separate process, reads
+# no settings file, and is the only place `-sub` and `-redoart` can be asked for from a window at all. A
+# tooltip that still said the typing sits unused until the relaunch button is pressed would be a
+# confident lie, and this is the check that says so.
+_tags_tip_at = _dialog_text.index("relaunch_tags_edit.setToolTip(")
+_tags_tip = _dialog_text[_tags_tip_at:_dialog_text.index("relaunch_tags_edit.textChanged")]
+check("WN-A32b and the box says out loud what its words are used for now: the switches in it are handed to the copy the MP3 Renamer button starts, and the box no longer promises that a person's typing does nothing until a relaunch",
+      "MP3 Renamer" in _tags_tip and "-sub" in _tags_tip and "-redoart" in _tags_tip
+      and "do nothing at all" not in _dialog_text,
+      _tags_tip[:200])
+
+# The two halves of the truth the box carries now. A switch of the renamer's is the renamer's wherever
+# it is written - a shortcut, a terminal, this box - and the button that starts one gets out of the way
+# while the console works the folder, rather than watching, hosting and playing files out of it from
+# the other side of the same folder.
+check("WN-A48 and the box says the whole of it now: -art after yt-msd.exe opens the renamer console on its own, and the MP3 Renamer button closes this copy until that console is done",
+      "-art D:" in _tags_tip and "renamer console" in _tags_tip
+      and "closes this copy" in _tags_tip,
+      _tags_tip[-320:])
+check("WN-A49 and it says the relaunch part too, which is the part that used to be a lie: a -help in the box prints the list and yt-msd comes back after it, and a word that opens the renamer console is treated the same way - because Relaunch Now closes this copy, and a program that stayed shut after handing somebody a flag list is a program that disappeared on them",
+      "brings yt-msd back" in _dialog_text
+      and "Relaunch Now keeps that same promise" in _dialog_text
+      and "yt-msd is back" in _dialog_text
+      and "prints it and closes" not in _dialog_text,
+      _dialog_text[_dialog_text.index("Write -help in the box"):][:170])
+
 # Which storefront a cover is looked up from. The box above this one says whether to look at all; this
 # says where, and the difference is only visible on the run: `Apple only` never asks Deezer at all, and a
 # limit on the single storefront being asked has nobody to be handed to, so the renamer waits in front of
@@ -487,6 +515,14 @@ check("WN-A33 the album-art source dropdown offers the shipped modes, in the shi
       _art_options == list(constants_mod.ART_SOURCE_CHOICES)
       and [mode for mode, _label in _art_options] == list(constants_mod.ART_SOURCE_MODES),
       _art_options)
+_art_hint = _art_w.album_art_source_combo.toolTip()
+check("WN-A33b and the box's own words say what the fourth row promises: Deezer is asked about a song Apple has been asked about and does not have, and a limit on Apple is waited out in front of the file",
+      len(_art_options) == 4
+      and _art_options[1][0] == constants_mod.ART_SOURCE_APPLE_FIRST
+      and "Apple first:" in _art_hint
+      and "Deezer only about a song Apple has been asked about" in _art_hint
+      and "Apple only / Deezer only:" in _art_hint,
+      _art_hint[:220])
 check("WN-A34 and it sits under the box it qualifies, named: a choice about where to look belongs under the choice about whether to look",
       hasattr(_art_w, "album_art_cb") and "Album art source:" in _art_labels
       and _art_widgets.index(_art_w.album_art_cb) < _art_widgets.index(_art_w.album_art_source_combo),

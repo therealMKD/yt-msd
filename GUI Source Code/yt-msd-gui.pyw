@@ -8,6 +8,7 @@
 # had outgrown a screenful went into the mixin modules it now inherits. Nothing written in this
 # file runs longer than 150 lines; splitlib.py analyze() is what keeps that number at zero.
 
+import atexit
 import os
 import sys
 import json
@@ -52,15 +53,23 @@ from yt_msd.constants import (
     UPDATE_REPO,
 )
 # The two names this program takes from its own constants that are questions and not values:
-# whether one command-line word means "the renamer on its own, not the player", whether it
-# means "print the flags and stop", and what to do with an album-art source a settings file spelled
-# some way this build has never heard of. See RENAMER_ONLY_FLAGS and HELP_FLAGS for the flags, and
-# is_renamer_only_arg / is_help_arg for every shape one of them arrives in.
-from yt_msd.constants import is_help_arg, is_renamer_only_arg, normalize_art_source
+# whether one command-line word means "print the flags and stop", and what to do with an album-art
+# source a settings file spelled some way this build has never heard of. See HELP_FLAGS and
+# is_help_arg for that first one. Which words mean "the renamer, not the player" is not asked from here
+# any more: the list of them is the flag list's own, so it is asked of cli_help below.
+from yt_msd.constants import is_help_arg, normalize_art_source
 # The flag list itself - the words, and the two functions that print them. Asked for here, ahead of
 # everything else, because the entry block answers `--help` before it decides what kind of program
 # this copy is, and the launcher calls cli_help_text() for the same words from the compiled module.
-from yt_msd.cli_help import cli_help_text, print_cli_help, split_startup_tags
+# `starts_the_renamer` / `renamer_words` are the same list read as a decision: which command lines
+# belong to the console rather than to this window, and what the console is handed when they do.
+# `renamer_switches_from_startup_tags` is the list read the other way round again: which of the tags
+# this window holds belong to the renamer copy it starts. `ends_without_a_window` and
+# `wants_the_window_back` are the same list read as a promise: a copy that opens no window of its own
+# is exactly the copy that has to bring one back, and `--gui` is the word that says it was asked to.
+from yt_msd.cli_help import (cli_help_text, ends_without_a_window, print_cli_help,
+                             renamer_switches_from_startup_tags, renamer_words, split_startup_tags,
+                             starts_the_renamer, wants_the_window_back, without_the_window_word)
 from yt_msd.deps import (
     Observer,
     _VLC_MODULE_AVAILABLE,
@@ -84,6 +93,12 @@ from yt_msd.paths import (
 # am". The one place below that asks is `relaunch_with_tags`, which asks which file this copy was
 # started as so that the next copy can be started as the same file.
 from yt_msd import paths as _paths_mod
+# The one thing this file asks of yt_msd.subproc, and the reason it is asked at module level rather
+# than where it is used: the packaged exe's launcher reaches both this and the two questions above
+# through this module, because that is the only half of the copy that can be imported before the
+# program is read. A launcher that cannot keep the promise is a program that closed its own window and
+# never returned it, which is the one failure this word exists to prevent.
+from yt_msd.subproc import reopen_program_window
 from yt_msd.util.timefmt import (
     _format_audio_duration,
 )
@@ -401,7 +416,6 @@ class MainApp(BootstrapMixin,
     queue_update_signal = Signal()
     queue_status_changed_signal = Signal(int)
     dl_progress_signal = Signal(str)
-    renamer_finished_signal = Signal()
     host_activity_signal = Signal(str, str, str)
     _probe_results_signal = Signal(dict)  # cached drive/chain state from the drive probe thread
     local_list_refresh_signal = Signal()  # ask for a non-blocking local folder rescan
@@ -445,10 +459,6 @@ class MainApp(BootstrapMixin,
             QTimer.singleShot(4000, _clear_prog)
         if hasattr(self, 'sync_manager_dialog') and self.sync_manager_dialog and self.sync_manager_dialog.isVisible():
             self.sync_manager_dialog._on_host_activity_received(sync_code, client_ip, activity)
-
-    def _on_renamer_finished(self):
-        self._on_status_update("MP3 Renamer finished execution.", False, "#1abd33")
-        self.refresh_local_list()
 
     def _update_local_rescan_timer(self):
         mins = getattr(self, 'local_rescan_interval', 60)
@@ -5331,10 +5341,14 @@ class MainApp(BootstrapMixin,
         self.cancel_btn.setVisible(False)
         self.cancel_btn.setText("Cancel")
         self.cancel_btn.setEnabled(True)
-        if hasattr(self, 'run_renamer_cb') and self.run_renamer_cb.isChecked():
-            self.run_mp3_renamer()
+        # The custom script is started first, because the renamer handoff below is the last thing this
+        # copy does: `run_mp3_renamer` hands the folder to the renamer's console and closes this window,
+        # and a batch ending that skipped a person's script because the window had already gone would be
+        # a setting quietly ignored.
         if getattr(self, 'run_custom_script', False):
             self._run_custom_post_download_script()
+        if hasattr(self, 'run_renamer_cb') and self.run_renamer_cb.isChecked():
+            self.run_mp3_renamer()
 
     def on_run_renamer_toggled(self, checked):
         self.run_renamer = checked
@@ -5345,19 +5359,28 @@ class MainApp(BootstrapMixin,
         self.save_config()
 
     def run_mp3_renamer(self):
-        """Launches the integrated MP3 renamer interactive CLI in a new console window."""
+        """Hands the folder to the renamer's own console window, and closes this copy of yt-msd.
+
+        The renamer is an interactive console program: it prints a banner and colours and asks
+        questions with input(). Packaged, the exe is windowed and has no console of its own, so the
+        renamer runs as a second copy of this same exe with --renamer: the launcher inside the exe sees
+        that flag, allocates a console window for the copy and runs the CLI in it. Run from source, it
+        is this file re-run under python.exe with --renamer: never pythonw.exe, which has no console to
+        print into.
+
+        This copy then goes out the same door the tray menu's Exit goes out of, and the copy it started
+        is asked - `--gui` - to bring the window back when its console closes. Two copies of one program
+        over one folder is what has to be prevented: the renamer re-tags and re-encodes files in the
+        download folder while this window watches that same folder, hosts it to phones and holds tracks
+        open out of it. A renamer console on a screen with no yt-msd behind it is the price, and a short
+        one - the window returns the moment the console is closed, settings and watchers included,
+        because the copy that opens it is a new one and reads them from the file the old one saved.
+        """
         folder = self.path_combo.currentText()
         if not folder or not os.path.exists(folder):
             self._on_status_update("Renamer: Download folder path does not exist.", False, "red")
             return
 
-        # The renamer is an interactive console program: it prints a banner and
-        # colours and asks questions with input(). Packaged, the exe is windowed
-        # and has no console of its own, so the renamer runs as a second copy of
-        # this same exe with --renamer: the launcher inside the exe sees that
-        # flag, allocates a console window for the copy and runs the CLI in it.
-        # Run from source, it is this file re-run under python.exe with
-        # --renamer: never pythonw.exe, which has no console to print into.
         if getattr(sys, 'frozen', False):
             args = [sys.executable, "--renamer", folder]
         else:
@@ -5380,8 +5403,23 @@ class MainApp(BootstrapMixin,
         # which is the only way the two copies of the program can be trusted to agree about where a
         # person's covers came from.
         args.append(f'--art-source={normalize_art_source(getattr(self, "album_art_source", ART_SOURCE_AUTO))}')
+        # ...and the switches the startup-tags box holds, which are the only flags this window has no
+        # control for. The renamer is a second copy of this program and reads none of gui_config.json, so
+        # a tag that only ever reaches the window is a tag he typed for nothing: `-sub` and `-redoart` in
+        # that box mean the rename, the tag snapshot, the loudness pass and the album-art pass of THIS run,
+        # and this line is the only thing that says so to the copy doing them. The words that decide which
+        # job a copy has, or where its printing goes, stay behind (see renamer_switches_from_startup_tags),
+        # and what is forwarded lands after the settings above - argparse keeps the last of a repeated
+        # flag, so a word a person typed on purpose is the one that wins over the checkbox it repeats.
+        args.extend(renamer_switches_from_startup_tags(getattr(self, "relaunch_tags", "")))
         if self.use_custom_norm_cmd and self.custom_norm_cmd.strip():
             args.append(f'--custom-norm-cmd={self.custom_norm_cmd.strip()}')
+        # The word that says where this command line came from, which no other start of the renamer
+        # ever says: a console started from a terminal or a shortcut has no window waiting behind it,
+        # and a window arriving after a run nobody started from the window would be a window nobody
+        # asked for. The renamer carries the word to its own end and starts a fresh window there - see
+        # cli_help.wants_the_window_back and subproc.reopen_program_window.
+        args.append("--gui")
         if trace.enabled():
             # The renamer runs as a second copy of this program, so the account of the ffmpeg it
             # builds has to be asked for by that copy too - and it belongs in the renamer's own
@@ -5391,16 +5429,16 @@ class MainApp(BootstrapMixin,
 
         try:
             creationflags = 0x00000010 if sys.platform == "win32" else 0
-            proc = subprocess.Popen(args, creationflags=creationflags)
-            self._on_status_update("Launched MP3 Renamer in a new console window.", False, "#1abd33")
-
-            def _wait_renamer():
-                proc.wait()
-                self.renamer_finished_signal.emit()
-
-            threading.Thread(target=_wait_renamer, daemon=True).start()
+            subprocess.Popen(args, creationflags=creationflags)
         except Exception as e:
             self._on_status_update(f"Failed to launch MP3 Renamer: {str(e)}", False, "red")
+            return
+        # Out the door the tray menu's Exit goes out of, before that console has opened its first
+        # file: the settings are written, and the watchers, hosts, workers and players stopped, so the
+        # copy that is rewriting the folder is the only copy standing on it. Nothing is waited for -
+        # nothing is left to wait with. The child has its own console window, outlives this one, and
+        # brings the window back when it is done.
+        self.close()
 
     def _console_python(self):
         """Return a console-capable python executable (python.exe) so scripts can print/interact."""
@@ -5443,6 +5481,11 @@ class MainApp(BootstrapMixin,
         anything else asks, which is the setting as it was last saved. Either way every word goes
         through `split_startup_tags` first, so the shape a person typed (`-art`) is understood as
         what they meant and handed on as the word the next copy actually answers (`--art`).
+
+        Whatever those words turn out to be, this copy still ends and the person still has a program
+        afterwards: words that print the flag list, or that open the renamer console, end with no
+        window of their own, so the relaunched copy is sent `--gui` to put one back when they are done
+        (see cli_help.ends_without_a_window).
         """
         text = getattr(self, 'relaunch_tags', '') if tags is None else str(tags or "")
         words = split_startup_tags(text)
@@ -5456,11 +5499,20 @@ class MainApp(BootstrapMixin,
                 return False
             # A copy that prints - `--help`, or the renamer's questions asked of a console - has to
             # be started with the interpreter that has somewhere to print into, exactly as
-            # run_mp3_renamer insists on. Every other tag asks for the window, and the window wants
-            # the windowless interpreter.
-            prints = any(is_help_arg(word) or is_renamer_only_arg(word) for word in words)
+            # run_mp3_renamer insists on. That is the same question the entry block asks of a command
+            # line, asked here of the box's words: a tag that opens the console also prints into it.
+            # Every other tag asks for the window, and the window wants the windowless interpreter.
+            prints = ends_without_a_window(words)
             interp = self._console_python() if prints else self._windowed_python()
             argv = [interp, started_as] + words
+        # ...and the word that says a window is owed when that copy has done its printing or its
+        # renaming. Both of those shapes end with no yt-msd on the screen - the list is read and the
+        # console closes, and the window that pressed the button is already gone - so unless the next
+        # copy is told to put one back, a person is left with a closed program and no way to know the
+        # relaunch is finished. Words that open the window as usual are left without it: a window is
+        # not owed a window, and a window that started itself again on every close is a loop.
+        if ends_without_a_window(words):
+            argv.append("--gui")
         if not self._launch_relaunch_helper(argv):
             self._on_status_update("Could not start a new copy of yt-msd.", False, "red")
             return False
@@ -7895,19 +7947,34 @@ if __name__ == "__main__":
     # no terminal behind the print at all, and that is the one case the print itself keeps the window up
     # for, the same hold the launcher keeps on its half (see cli_help.print_cli_help).
     if len(sys.argv) > 1 and any(is_help_arg(a) for a in sys.argv[1:]):
+        # A copy that prints this list never opens a window, so `--gui` on its command line is still a
+        # window owed: Settings' "Relaunch Now" closes this copy in order to start that one, and a
+        # program that closed its window to show a flag list and then stayed shut is a program that
+        # disappeared. Kept here exactly as a renamer console keeps it, registered before the printing
+        # so a list that fails halfway still leaves the program standing.
+        if wants_the_window_back(sys.argv[1:]):
+            atexit.register(reopen_program_window)
         print_cli_help()
         sys.exit(0)
-    # The renamer on its own: --renamer, -r, and "renameronly" in any dash-shape it is typed in, and with
-    # any of them this branch is the whole of the run - no window, no single-instance name, no
-    # watchers, no tray icon. Packaged, the launcher has already given the copy a console to print
-    # into (see run_renamer in build_gui_exe.py); run from source, the terminal it was started from
-    # is that console. The folder it works on is the argument that follows the flag, and left out,
-    # the renamer's own prompt asks for it - a folder picker first, a typed path if that is declined.
-    if len(sys.argv) > 1 and any(is_renamer_only_arg(a) for a in sys.argv[1:]):
-        sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]
+    # The renamer on its own: --renamer, -r, "renameronly" in any dash-shape it is typed in - and every
+    # switch of the renamer's own, --art, --sub, --norm, says the same thing without naming the job, so
+    # the question is asked of the flag list rather than of three words written down twice. With any of
+    # them this branch is the whole of the run - no window, no single-instance name, no watchers, no
+    # tray icon. Packaged, the launcher has already given the copy a console to print into (see
+    # run_renamer in build_gui_exe.py); run from source, the terminal it was started from is that
+    # console. The folder it works on is the argument that follows the flag, and left out, the
+    # renamer's own prompt asks for it - a folder picker first, a typed path if that is declined.
+    if len(sys.argv) > 1 and starts_the_renamer(sys.argv[1:]):
+        # The words that only name the job go; `--art` is added back when a bare `-art` or `-redoart`
+        # was the only thing on the line, which is what makes `yt-msd-gui.exe -art D:\Music` forty
+        # covers and no questions rather than a whole run the person did not ask for.
+        sys.argv = [sys.argv[0]] + renamer_words(sys.argv[1:])
         install_crash_reporting()
         run_integrated_renamer_cli()
     else:
+        # `--gui` is said about the end of a console run, so a window has nothing to do with it - and
+        # it is Qt that gets these words next, which would be handed a flag that is not its own.
+        sys.argv = without_the_window_word(sys.argv)
         QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
         app = QApplication(sys.argv)
         install_crash_reporting()

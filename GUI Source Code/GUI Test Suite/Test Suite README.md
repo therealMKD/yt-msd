@@ -141,12 +141,12 @@ on the class itself.
 | `harness_seam.py` | Not a check - the instrument the checks patch through. `seam.patch(name, value)` reads the corpus with ast, finds every module that holds `name` at module level (the entry point's re-export included), and writes to all of them; `seam.restore(name)` gives each module back the value it held for itself. It exists because writing into the entry point stops meaning anything once a name has moved: the patch lands on a copy no caller reads, the check stays green, and it tests nothing. `seam.partial_module(real, **overrides)` is the other half - a stand-in that replaces only the names named and leaves every other attribute genuine, which matters when the name being patched is `subprocess` and the audio helpers import it too. |
 | `probe_sync.py` | The sync-chain harness, sections `SY-A`-`SY-R`, written before wave 4 so the move had something to preserve: `SY-A` the TAG.yaml marker a chain leaves on a drive and what reads back out of it (style, owner, alternate names, the `XXXX` placeholder that is not a chain), `SY-B` the two forms `last_synced` takes - epoch in the chain dict, wall-clock string in the marker - and the clock grace between them, `SY-C` the drive scan that finds tagged folders one level down, `SY-D` the id a runtime removable chain gets, `SY-E` chain persistence in the same `gui_config.json` `MainApp` writes (pauses, Wi-Fi binding and the stray-key fold, the legacy file migration), `SY-F` the primitives a link is built out of (length-prefixed messages, the hash both ends agree on, the temporary file that never survives a bad hash, per-drive locks, throttled progress), `SY-G` what `SyncHostServer` answers a client, `SY-H` what `SyncClientWorker` downloads, deletes and leaves alone, `SY-I` the removable worker's copy decisions, `SY-J` the failsafe that refuses to roll a newer drive back to an older copy and the question it asks before it does, `SY-K` the hosted folder watcher's debounce, `SY-M` the number of files a client chain may delete before it has to ask and the `PING` that keeps its host patient while it decides, `SY-N` which chains a host is willing to name to somebody who has not authenticated - the beacon, the UDP probe answer, the `HELLO` answer, and what `HostScanner` makes of each answer including the one an older build gives, `SY-O` what a host calls its own chain and where the client keeps that name - a host hosting two chains naming both, the name in the answer that lets a client in, the name saved in the client's chain record, the name learned by a sync that reaches its host and by the search that finds a host whose address moved - and `SY-L` the seam again; `SY-P` Restore Host - the answer a sync can be given besides Keep and Delete: the code alphabet with the look-alikes taken out and the shape a typed code is read in (`SY-P1`-`SY-P2`), the host's offer registry - one open offer per chain, a newer request replacing the older, a wrong code closing rather than leaving an offer open to be guessed at, an unused offer expiring on its own, and a card refresh cancelling only the code its own window holds (`SY-P3`-`SY-P7`), the path rule no restored file may climb out of (`SY-P8`), the exchange at the host end - the answer that says the host is waiting without putting the code on the wire, the code held only in the host's own callback, the `PING` that keeps a host patient while a code is read off another screen, a code closed on the host's screen reported to the machine that was waiting for it, the shortlist a host builds from what its own folder still needs, a folder mid-rebuild refusing an index, a file and a second rebuild each with a reason that says why, and refusals that neither write anything nor close the connection (`SY-P9`-`SY-P20`), the client half asking, waiting, listing and sending only the files the host comes back and asks for (`SY-P21`-`SY-P22`), a mistype or a code nobody read ending the restore on the client's own side and leaving both folders as they were (`SY-P23`-`SY-P24`), the answer a window hands back being read as one of the three names this program has for an answer, and the wording both questions carry through unchanged (`SY-P25`-`SY-P26`), a refused restore told apart from a host that could not be reached at all (`SY-P27`), and `SY-P28`-`SY-P32` running Keep, Delete and Restore Host through a whole worker run over two fixture folders, each with the host asked the same question in the same words, `SY-Q` Push To Host - the client half that offers its own new files to the host before the sync that follows would delete them out of its own folder, the code the host shows and the refusal that still leaves the folders matching - and `SY-R` the message a host puts on the network a moment after it comes up: its own message type, the port a client would fetch from and the address it came from, the codes it is allowed to name and the private ones it is not, and the beacon that reads one - including a beacon built before that message existed, which reads it, ignores it, and goes on delivering the chain updates it has always delivered. Sockets are loopback only and LAN discovery is patched out, so no check can put a packet on the network; everything it writes goes into `copy/sync_fixture/` and is deleted again at the end. |
 | `probe_windows.py` | The windows harness, sections `WN-A`-`WN-P`: the settings window and where each of its controls writes, the folder the copy was started from and the words the next copy is started with, the three windows that build a chain, the sync manager that lists and pauses and removes them, the playlist picker, the tray progress bubble, the three update windows, the rename-from-metadata window and the names it writes onto files, and `WN-G` - the two promises the program makes to Windows: the startup entry it registers names the file the program was started as rather than the module that asked for it, a `yt-dlp.exe` placed beside the program is looked for beside the program rather than inside `yt_msd/`, and no module under the package reads its own `__file__` for a location; `WN-I` the question a sync asks the user before it deletes more than its chain allows, and since Restore Host the three windows that answer puts on screen and the main-window handlers that drive them - the gate that parks a worker until a window has answered, and which window a question is asked of (`WN-I9b`-`WN-I15`), the window that asks a person for a code and the one that shows it on the host's own screen with its countdown and its refusal to cancel itself twice (`WN-I16`-`WN-I27`), and the handlers that keep an offer alive while the sync manager is open, settle the four host events into one outcome, and keep a folder change arriving mid-rebuild off the notice (`WN-I28`-`WN-I35b`); `WN-J` the window that searches the network for a host - what a found host fills in, the port it remembers, the thread it will not let outlive the window - and the once-only notice a Host is given about chains that were already visible before the visible/private choice existed; `WN-L` the size *Connect To Remote Chain* gives itself - measured off the widgets rather than off a screenshot, because the window used to be `setFixedSize(520, 640)` and its own rows did not fit in it once a search had put a host list inside - and the name a host gives its own chain arriving on the client: two chains on one host being two rows, the row picked filling the name the local folder is made from, a name typed at the box outranking it, and the host's name kept beside it in the record and on the card; and `WN-K` the main window's own start, run by lifting the restore half of `setup_ui` out of `yt_msd/ui/layout.py` and running it over a stub holding only the attributes it asks for - a saved search with the session option off, which is how every new install starts and which used to end in an `UnboundLocalError` before the window was drawn, with the saved-session and saved-playlist starts checked alongside it, and the rename pass asked not to clean a name its prompt never settled on, `WN-M` the box a copy puts on screen the first time it starts as a version it has not reported before - which version counts as news and which is silence, the record that keeps it a once-only box written into the same `gui_config.json` before the window is ever answered and read back by the next start, including a settings file written by a build that kept no such record, and the release page the box links to, named the way every release in this repository is named - along with what a host says to the clients of its chains when it comes up: which chains it names, that a private chain is named in nothing, that a machine with no host server running says nothing either, what Force Sync All adds to the network beside the message it has always sent, and what a client that follows one of the chains named starts - the ordinary auto-sync pass, the same call its own timer makes. `winreg` is replaced with a recorder for the length of those checks, so the real HKCU startup entry is neither read nor changed; `WN-P` the phone-copy cache - the small copies a host converts for phones are thrown away on the way into a session before the host takes a connection, on the way out through the window's whole shutdown, and swept while the window is open on a worker thread at an interval inside the idle window it measures, driven on the window's own handlers with a stand-in holding only the folder its host was told to use. Fixture folders only, under `copy/windows_fixture/`. |
-| `probe_shell.py` | The shell harness, sections `SH-A`-`SH-E`: the local name that keeps a second copy from starting and what the first copy does when asked, which folders a crash log may live in, what an entry says, how the log is kept from growing without bound, the throttle that logs a repeating fault instead of dialoguing it, the guards that keep a dialog from being raised where no window can raise it, the three roads an unhandled error takes - the interpreter hook, the thread hook and the unraisable hook - and everything handed back afterwards. Its `QLocalServer` / `QLocalSocket` pair is the program's own mechanism driven for real on a named local pipe, and the crash log these checks write goes to `copy/shell_fixture/`, never to the log a user reads. `SH-D16`-`SH-D18` read the lines of the window's own shutdown for where the phone-copy cache clear sits - after the LAN services that served those copies out, on the thread closing the window rather than on a daemon thread the interpreter exit would kill, and with the sweep's timer in the list of timers that are stopped. `SH-D25`-`SH-D29c` are the words a person types into the settings box for the next copy to start with: which ways of typing a flag are the same flag and which are two different ones, that a word this build has never heard of is handed on as written rather than dropped, and that a quoted folder path is one word rather than two. |
+| `probe_shell.py` | The shell harness, sections `SH-A`-`SH-E`: the local name that keeps a second copy from starting and what the first copy does when asked, which folders a crash log may live in, what an entry says, how the log is kept from growing without bound, the throttle that logs a repeating fault instead of dialoguing it, the guards that keep a dialog from being raised where no window can raise it, the three roads an unhandled error takes - the interpreter hook, the thread hook and the unraisable hook - and everything handed back afterwards. Its `QLocalServer` / `QLocalSocket` pair is the program's own mechanism driven for real on a named local pipe, and the crash log these checks write goes to `copy/shell_fixture/`, never to the log a user reads. `SH-D16`-`SH-D18` read the lines of the window's own shutdown for where the phone-copy cache clear sits - after the LAN services that served those copies out, on the thread closing the window rather than on a daemon thread the interpreter exit would kill, and with the sweep's timer in the list of timers that are stopped. `SH-D25`-`SH-D29c` are the words a person types into the settings box for the next copy to start with: which ways of typing a flag are the same flag and which are two different ones, that a word this build has never heard of is handed on as written rather than dropped, and that a quoted folder path is one word rather than two. `SH-D41`-`SH-D42` are the album-art source of a renamer copy that no window started: it reads the setting from the file beside the program, the way it already reads the folder the picker should open, and a `--art-source` typed on the line still answers ahead of it. |
 | `probe_export.py` | The export harness, sections `EX-A`-`EX-H`: the vocabulary a package is known by, the three cases `build_exported_config` answers, `export.yaml` written by hand and read back by the program, the name a folder takes inside the archive, the walk that copies a music folder into it, a package built by these functions and read back by them, the window that asks for a package, and the seam again. Everything it writes lands under `copy/export_fixture/` and is deleted at the end. |
 | `probe_trace.py` | The trace harness, checks `TR1`-`TR45`: that `--trace`, `-v` and `--trace=all` are read and then dropped before Qt or the renamer's own argparse can mistake one for something else; that off means not one character printed and nothing buffered for later; that turning the gate on changes nothing about the call being watched - same returned path, same progress-callback count, same exception raised; and that what is printed is the whole command, including which program was resolved to run it. `TR11`-`TR13` are why the trace never prints a resolved stream URL: the formats offered, the host they come from and the size are printed, the signed query never is, and the player still gets the URL whole. `TR16` and `TR17` hold the feature's one performance promise - sixty progress lines from yt-dlp come out as one line of chatter while every line that names something (a destination, a conversion, an error) passes through. `TR21`-`TR25` are the renamer's half of it: the ffmpeg command as actually built, the silence-trim filter intact through the wrapping, the codec chosen for the suffix, and the per-file ffprobe question kept out of level 1 because a library folder of a few thousand songs is a few thousand lines answering nobody's question. `TR28b`-`TR28d` are winget installing yt-dlp - the command, the last thing winget said, and a machine with no winget saying so. `TR29`-`TR31` cover where the lines can go - dropped rather than raised when there is no console, kept when the console cannot take the box-drawing characters, and eight background threads producing eight whole commands rather than one interleaved mess. Fake yt-dlp, ffmpeg, ffprobe and winget are written into `copy/trace_fixtures/` and stood in through the same seams the program uses to find the real ones, so no request leaves the machine, no real audio is touched and nothing is installed. `TR39`-`TR40` are the stream ladder on the account: that a link which refuses the one header the player is given is printed as the player that minted it having failed, naming the player asked next, and that a ladder with nothing left to ask ends with a line saying so. `TR38` reads `build_gui_exe.py` itself: the launcher folds the renamer flag's dashes the same way the program does, because the launcher is what decides whether a packaged start gets a console at all, and it decides before anything of the program has been read. |
 | `probe_local_pane.py` | Written for wave 5g, which moved the five `LOCAL_RENDER_*` constants into `yt_msd.ui.render` - nothing in this suite touched the local folder pane before it. `LP1`-`LP12` drive `_local_screenful_rows` and `_fill_local_chunk` against a pane stand-in that holds a viewport height and a minimum height it was told, and check each constant by moving it through the seam and watching the next chunk change size: the screenful floor, the budget a chunk is measured against, the ceiling over it, the floor under it, and the height the pane is handed while only its first chunk exists. No folder is scanned, nothing is written, no window is shown. |
 | `probe_tuning_seam.py` | The 14 checks on the one seam the split has introduced that had no coverage of any kind before it: `yt_msd.audio.tuning.TUNING`, the object that replaced the four module globals the settings dialog used to write. It proves a write made from the entry point is visible to the module that reads it, that `from_settings()` decides the way the three call sites used to, and that a settings value survives into a subprocess. |
-| `probe_artwork.py` | The album-art harness, `AR-1`-`AR-58`. Half of it is the promise a re-encoding pass makes about a picture it did not ask for: an m4a with a cover normalizes instead of failing the run, an mp3 leaves with the JPEG bytes it arrived with rather than the muxer's PNG of them, the rename pass's own tagger leaves a cover where it is, and a cover that cannot be put back is said out loud while the file is still counted as normalized. The other half is where a cover comes from, with every service stood behind a table of answers so that no check can fail because a storefront is having a problem: the gate (`same_recording`) taking and turning away the phone's own logged answers, `ART_SOURCES` being Apple then Deezer and nothing behind them, the asks of one service paced and arriving named, a 429 read as a limit and not as "no cover", a storefront at its limit set aside for ten tracks and polled again on the eleventh, back in the chain the moment it answers and one wasted ask per interval while it does not, while the folder is walked to the end of it, a lookup nothing answered at all counted as no answer rather than as no cover, the key a cover is kept under, what the cache may remember and what it must never remember, the picture policy (never up, a photograph stays a JPEG), and the pass's one summary line. Fixture audio through this machine's ffmpeg, `copy/artwork_fixtures/` only, and never the network. |
+| `probe_artwork.py` | The album-art harness, `AR-1`-`AR-58`. Half of it is the promise a re-encoding pass makes about a picture it did not ask for: an m4a with a cover normalizes instead of failing the run, an mp3 leaves with the JPEG bytes it arrived with rather than the muxer's PNG of them, the rename pass's own tagger leaves a cover where it is, and a cover that cannot be put back is said out loud while the file is still counted as normalized. The other half is where a cover comes from, with every service stood behind a table of answers so that no check can fail because a storefront is having a problem: the gate (`same_recording`) taking and turning away the phone's own logged answers, `ART_SOURCES` being Apple then Deezer and nothing behind them, the asks of one service paced and arriving named, a 429 read as a limit and not as "no cover", a storefront at its limit set aside for ten tracks and polled again on the eleventh, back in the chain the moment it answers and one wasted ask per interval while it does not, a limit waited out in a ladder of quiet that grows into the minute Apple's own throttle was measured to need and a stated `Retry-After` obeyed rather than guessed at, while the folder is walked to the end of it, a lookup nothing answered at all counted as no answer rather than as no cover, the key a cover is kept under, what the cache may remember and what it must never remember, the picture policy (never up, a photograph stays a JPEG), and the pass's one summary line. Fixture audio through this machine's ffmpeg, `copy/artwork_fixtures/` only, and never the network. |
 | `probe_phone_wire.py` | The phone harness, checks `PW1`-`PW70`: the Qt-free wire layer (`yt_msd/sync/wire.py`) driven against a real `SyncHostServer` over a real loopback socket, exactly as a client that is not this program drives it - that the wire layer and the protocol module import no Qt and load none, that every command and status `protocol.py` names is a word `host.py` really says, the `HELLO` discovery a phone runs and what a private chain may be told to a machine that has its code, the whole offline-playback session (`AUTH` with the protocol version, `GET_INDEX`, two `PULL_FILE`s verified by the announced hash, a re-pull, `GET_CONFIG`, `PING`), the refusals at the door read as refusals, a keepalive that hands the socket back clean, the whole Restore Host exchange - requested, taken away mid-read, code mistyped, given up, rebuilt with nothing deleted - and a Push with a code and a Push from a trusted address, with the host keeping its own copy of a name it holds. It is the only suite here that does not import the entry point, because a phone speaks to the package. Loopback sockets on port 0 and `copy/phone_wire_fixture/` only. `PW51`-`PW57` is how long a small copy lives - the half-hour idle window, a sweep that takes an idle entry and the `.part` a killed conversion left behind while leaving a conversion made minutes ago of a recording dated months ago, the touch a cache hit writes so a phone working through a library keeps the entry under it, and the name test that keeps a sweep of derived audio from taking a file the cache never wrote. `PW66`-`PW70` is the queue a phone's own copy used to wait behind - a conversion holds no cache lock, so two recordings convert at the same moment; a second asker of one recording waits on the conversion that is running instead of writing a second copy of it into the same `.part`; a clear and a sweep leave alone the entry and the `.part` a conversion owns, so the app's start and shutdown clears cannot pull a file out from under ffmpeg; a prefetch runs on `PREFETCH_LANES` and asks ffmpeg for no more than `FFMPEG_THREADS_CAP`, however big the thread count in Settings is; and one prefetch warms a folder per cache folder and profile, and stands down when the connection that started it goes. It needs no conversion and no ffmpeg: an entry is a file with the name `cache_path_for` writes. |
 | `fixtures/protocol/phone_session.json` | The recorded session `probe_phone_wire.py` compares against: 18 frames - every frame the client sent and every frame the host answered, in order, with the digest of the bytes that followed each `SENDING`. Written by `python probe_phone_wire.py --record`. **The contract a phone client is written against**: changing it is a protocol change, and it is reviewed like one. It is tracked by a negation in `.gitignore`, because the repo ignores `*.json` and this file is not scratch. |
 | `check_glyphs.py` | The icon-caption check that used to be several throwaway scripts in the OS temp folder. It asks Qt whether every private-use codepoint the source paints has a glyph on this machine, and then measures what the real buttons paint - a shape, or the hollow fallback box. |
@@ -1222,6 +1222,48 @@ which is what keeps this from being where a stream goes to be quietly never fixe
 - **`Playing` at position 0 is a state the retry may act from.** It was excluded, which meant the media that sits at
   the top of a track making no sound - the report behind *"it says it is playing but nothing happens"* - was never
   handed back at all. `_watch_the_media_that_never_opened` takes the position now, and hands back from `Playing` only
+
+## A storefront's "no" and a storefront's silence are two different answers (31 Dec 2026)
+
+`probe_artwork.py` went 88 to **97** and `probe_windows.py` 398 to **399**; the gate is **1827 checks** - 703 +
+257 + 70 + 399 + 105 + 70 + 53 + 16 + 22 + 14 + 97 + 21 - and `run_suite.py`'s expected counts moved with them.
+
+The report behind it was a folder of Deezer covers where the setting said Apple, and the words were *"it is still
+switching over to deezer instead of waiting out the block"*. The chain provably could not have done that - a chain
+built for `apple` has no Deezer in it, which `AR-59` has been holding still since 28 Dec - so the run that fetched
+those covers was a run whose command line never said `apple` at all, which is what a terminal run of this program
+is: the renamer is a second copy and reads no `gui_config.json`, so `--art-source` is the only way a terminal can
+say it. What came out of the report is the half that was genuinely wrong, and a fourth setting for the collection
+that wants Apple and nothing but Apple's second opinion.
+
+- **`apple-first` is the fourth row of "Album art source"** - `ART_SOURCE_APPLE_FIRST`, stored as `apple-first`,
+  offered between `Auto` and `Apple only`, and accepted from a terminal in whatever shape a hand types it
+  (`Apple First`, `applefirst`, `apple-first`), because a setting that silently falls back to `auto` on a spelling
+  miss is a setting that fetches covers from the storefront a person just excluded. It opens both doors and asks
+  Deezer one kind of question only: the recording Apple was asked about, answered, and said it has nothing for.
+  That is `ChainOfSources.miss_only`, built by `held_back_for()`, and a held-back storefront says so in the report
+  as `deezer=held` rather than being quiet about it. `AR-82` is the mode list and the spellings, `AR-83` the shape
+  of the chain (both doors, waiting anyway, `miss_only` cleared from a chain that has no door to hold back).
+- **A limit is not a "no", under any setting.** Under `apple-first` a refusal on Apple is waited out in front of the
+  file exactly as it is under `apple` - `default_chain` hands `waits_for_limit=True` in, instead of letting
+  `len(sources) == 1` decide it - and the second door stays shut through every re-ask. `AR-84` is the waiting, and
+  `AR-85` is the shipped ceiling spent on a **403** - the code Apple's own CDN throttles with, and a code that used
+  to read as a storefront with nothing to say. `retry_words` grew the half-sentence that says the storefront behind
+  is held back rather than asked in its place, because the folder is told once and that line is the promise.
+- **`ART_ANSWER_CODES` is where the two answers come apart.** A 200 that carries JSON and a 404 are sentences about
+  the recording; a 500, a 502, and a block page served at 200 are sentences about the service. `_SearchSource` used
+  to answer all of them with `OUTCOME_NONE`, and the pass wrote that into the cache as *this recording has no cover*
+  - asked once ever, on this machine and on every machine that folder syncs to. Now those lookups end as
+  `OUTCOME_ERROR`: the console says "no answer from the web", the file is left exactly as it was, nothing is
+  remembered, and the next run asks again. `AR-86` holds a block page at the chain (and shows Deezer still not
+  being asked), `AR-87` shows `auto` walking on to Deezer for the same page - the whole difference between the two
+  settings, told in one number - and `AR-88` walks a folder twice past a 500 to show the asking is not forgotten.
+- **What is still a real "no" is still remembered.** Apple looked, Apple does not have it, Deezer looked, Deezer
+  does not have it: two asks, one `none`, written down and never asked again - `AR-89`, beside `AR-45` and `AR-31`,
+  which are the same rules for `auto`. `AR-90` is the pass saying the new setting's own words before it asks either
+  storefront, out of a spelling a person would type; `WN-A33b` is the fourth dropdown row, its stored value and the
+  tooltip that says what it promises.
+
   while the position it reports is zero. The same holds at the timeout: a silent `Playing` is convicted like any other
   media that never opened (`AP7`), because the exemption is a position the media handed out and nothing else - and a
   media that has carried time is left to the stall rules however the player reports it (`AP7b`, `AP13c`).
@@ -1390,6 +1432,154 @@ be, about a third of the time, for any player - what the listener should lose is
 same-link hand-back, and only then a second `visionos` ask; a trace that walks to `web_embedded` on a first
 click is the ladder being asked about a row that the quick player refused twice, which is a row that was already
 being fetched in nine seconds before this change.
+
+## A copy with no window behind it takes its album-art source from the settings too (31 Dec 2026)
+
+`probe_shell.py` went 105 to **107**; the gate is **1829 checks** - 703 + 257 + 70 + 399 + 107 + 70 + 53 + 16 + 22 +
+14 + 97 + 21 - and `run_suite.py`'s expected counts moved with them.
+
+The report behind it is the same report as the section above, one layer down: *"still starts fetching from deezer"*,
+with the dropdown now saying `Apple first`. The chain is provably right - a live `apple-first` lookup of a recording
+Apple holds asked `itunes.apple.com` and nothing else, `deezer=held` in the report, and Deezer was asked only for a
+song Apple had been asked about and answered "I have nothing for that" - and the setting was saved:
+`"album_art_source": "apple-first"` was sitting in the file. What it never reached was the copy doing the fetching.
+The window forwards its switches on the child's command line in `run_mp3_renamer`, and the one path with no window to
+do the forwarding was the path this folder took every day: the startup-tags box holds `-redoart -sub`, so every
+relaunch starts `yt-msd-gui.exe -redoart -sub`, `starts_the_renamer` answers yes, and
+`run_integrated_renamer_cli` parses a line on which nothing names a storefront - so `--art-source`'s own default
+answered, and its own default was `auto`: Apple, then Deezer, nobody waited for, and `-sub` walking the whole library.
+
+- **`_saved_art_source()` is the renamer's second read of the file beside the program.** The first was already there:
+  `_saved_renamer_folder` opens `gui_config.json` so the folder picker opens where the last run left off, for the
+  reason written in its own docstring - "the renamer also runs on its own, with the window never built at all". A copy
+  that builds no window has no settings in memory to ask about, and the setting that decides whose picture goes into
+  a person's files was the one left behind. `SH-D41` drives it: the key read, `''` answered for no file, no key, a
+  blank, an unreadable file and a file that holds a list, and `normalize_art_source` folding `''` to `auto` - so a
+  machine with no settings file behind it behaves exactly as it did before - and a stored value in a shape a hand
+  would type (`Apple First`) to the mode it means.
+- **A default, and not an override.** `--art-source` parses to `None` when nothing put it on the line, because
+  argparse cannot tell a flag that was not given from a flag given as `auto` any other way, and the run resolves
+  `normalize_art_source(args.art_source or _saved_art_source())` - once, here, into the one variable both art passes
+  read. A flag typed at a prompt is still the answer the copy obeys; the window still names the switch on every
+  command line it writes, so a renamer it starts never reads the file at all; and the flag list now says what leaving
+  it out means. `SH-D42` holds those four.
+- **The sentence two sections above, that the renamer reads no `gui_config.json`, was already untrue** - it read
+  `renamer_path`. It is truer than it was: the copy reads exactly two fields, and both of them are things a copy with
+  no window cannot be handed.
+
+Nothing in this batch draws, so the manual checklist did not grow. The check is the desktop app: hold `-redoart -sub`
+in the startup-tags box, relaunch with those words, and the console's first album-art line should be `Album art: Apple
+first, Deezer only for what Apple cannot find` rather than `Apple, then Deezer` - with a throttled Apple answered by
+the waiting lines and no `deezer=` ask anywhere until a song Apple has actually said it does not have.
+
+
+## A limit is waited out in a shape that was measured, and said in seconds (31 Dec 2026)
+
+`probe_artwork.py` went 97 to **101**; the gate is **1833 checks** - 703 + 257 + 70 + 399 + 107 + 70 + 53 + 16 + 22 +
+14 + 101 + 21 - and `run_suite.py`'s expected counts moved with them.
+
+The report was the waiting itself: *"in files it has to wait for, it repeats `apple=still_rate_limited` for every 20
+seconds it had to wait"*, and *"most of the time that leads to 40 or 60 second waits for a single track"*. Those are
+two halves of one rule, and the second half was not a bug - it was a wrong idea of what a wait is. The idea was
+tested rather than argued with: 114 asks of Apple's own search address, at the pace the pass itself keeps, in
+`.test_harness/apple_throttle_probe.py` - a measurement kept because the number in it is the reason a constant
+is what it is, and because it can be run again if Apple ever changes its mind.
+
+- **A flood gets partly through.** 60 asks, 25 answers, refusing from the first of them.
+- **Knocking every 5 seconds never gets through.** 20 refusals deep, one answer slipping through every half minute
+  or so, and still refusing **150 seconds** later. That is the 40-60 s per file the report describes, and it is what
+  the old 20 s poll was doing - twenty seconds is a knock, not a wait.
+- **A minute of silence gets all of it.** The same 12 asks straight after that were 9 of 12; after **60 seconds** of
+  saying nothing they were **12 of 12**, and stayed 12 of 12 after 120 s and after 240 s. So the window Apple needs
+  is about a minute, and the pass now sits out at least that.
+
+- **`ART_LIMIT_COOL_OFF_SECONDS` (60 s) is that measured minute**, and the waits grow into it. `ART_LIMIT_POLL_SECONDS`
+  (20 s) is only the first wait; `ART_LIMIT_GROWTH` (3) makes every later one longer, and the cool-off is its floor -
+  so a storefront that named nothing is waited out at **20 s, then 60 s, then 180 s**, and `ART_LIMIT_WAIT_SECONDS`
+  (300 s) still spends the file after that. `ChainOfSources.cool_off` holds where a storefront got to, and it is
+  emptied the moment the storefront answers anything, because a limit that has passed does not need its patience
+  remembered. `AR-62`, `AR-63` and `AR-84` pin the first two waits of that ladder, `AR-64` and `AR-85` the whole
+  shipped ladder spent against one file and then costing one file and not the folder, and `AR-66` the words the pass
+  promises from the same numbers.
+- **A refusal that names its own wait is obeyed.** Apple answers a fast folder two ways: a 429 carrying
+  `Retry-After: 2..6`, and a 403 off its CDN carrying nothing. `CoverAnswer` now carries a fourth thing,
+  `retry_after`, read by the new `_retry_after_of()` in `_answer_of()` - seconds only, a date and a nonsense value
+  being no answer - and a chain that is waiting a limit out sits out what was asked for, floored at
+  `ART_LIMIT_MIN_SECONDS` (5 s, because a wait of one second is another knock) and capped at the file's own ceiling,
+  before growing into the measured minute. `AR-91` is a named 6 s obeyed and then grown to the minute, `AR-92` the
+  floor and the ceiling, and `AR-93` every shape of `Retry-After` that is not a wait.
+- **The repeated token is gone, and the seconds are on the file's line.** A wait in front of a file used to add
+  `apple=still_rate_limited` to the report for every 20 s it cost, so a file that took a minute and a half said the
+  same four words four times and never said a number. Re-asks that came out of this file's own waiting now add
+  nothing, and `put()` says the whole wait once, in the same parentheses as the size:
+  `cover from apple=found (88.0 KB, waited 80 s)`. `apple=still_rate_limited` survives where it always meant
+  something different - a set-aside storefront polled ten tracks later and refused again - because that really is a
+  second sentence. `AR-94` is the pass saying it once with the number in it, and the two `keeping quiet` lines the
+  chain says along the way now carry their seconds too.
+- **What did not change**, and should not be a surprise: the set-aside path still counts tracks and not time, so
+  under `auto` a throttled Deezer is polled ten tracks later - a few seconds of folder-walking, which is this same
+  mistake in smaller clothes. Changing it to a time interval changes what every polling check in this file pins, and
+  it is a separate call.
+
+Nothing in this batch draws, so the manual checklist did not grow. The check is the desktop app on a throttled
+folder: two yellow lines - `apple is at its limit - keeping quiet 20 s and asking it again (280 s of waiting left on
+this file)`, then `apple is still at its limit - keeping quiet 60 s ...` - and then the file's own line,
+`(…, waited 80 s)`, with no `still_rate_limited` anywhere on it.
+
+
+## A timeout is a rest and a second go at the same file, not a file skipped (31 Dec 2026)
+
+`probe_artwork.py` went 101 to **103**; the gate is **1835 checks** - 703 + 257 + 70 + 399 + 107 + 70 + 53 + 16 + 22 +
+14 + 103 + 21 - and `run_suite.py`'s expected counts moved with them.
+
+The report was one sentence: *"I don't want a timeout to mean a file gets skipped. Once a file times out, wait a full
+five minutes, and retry that file, so everything gets a cover."* It was aimed at the ceiling, and the ceiling had been
+doing exactly what it was built to do - spend `ART_LIMIT_WAIT_SECONDS` (300 s) of waiting, find the storefront still
+refusing, count the file `rate_limited` and leave it bare. A file left bare by a refusal is a file the next run has to
+be walked over again, and the next run can find that same bad minute waiting for it, so the ceiling was never a floor on
+the folder's time. It was a promise that the folder would be walked twice.
+
+- **The ceiling is one round now, and a round that comes to nothing is followed by a rest.** `ChainOfSources.cover_for`
+  is the loop, and what used to be the whole of it is `_cover_once`. When a round ends with the recording uncovered and
+  a storefront still refusing, the chain says so - `apple: still at its limit after 260 s of waiting - keeping quiet
+  300 s and asking this file again (attempt 2)` - sleeps `ART_LIMIT_REST_SECONDS` (300 s), and asks the same recording
+  again from the top of the chain. `retired`, `waiting` and `cool_off` are cleared for that second go, which is the
+  point rather than a detail: the ladder exists to reach a five-minute gap, so a chain that has just kept one has earned
+  the cheap first ask back, and a set-aside counter that counted *other people's files* has nothing to say about a file
+  that is being waited for. `AR-95` pins the reset, and the `attempts` / `total_waited` that come out of it.
+- **The file's own line carries the whole cost, not the last round's.** `total_waited` adds every wait and every rest
+  and `attempts` counts the rounds, so `put()` says `cover from apple=found (61.1 KB, waited 1120 s in 3 tries)`. A
+  chain that does no waiting of its own carries neither number, and the line says nothing about either.
+- **Resting is for the chains that were already standing still.** Under `auto` the refused storefront is set aside, the
+  standing one keeps answering for the folder, and the set-aside door is polled every `ART_SOURCE_RETRY_TRACKS` tracks -
+  the rule it has always had, and every polling check in this file still pins it. `cover_for` reads `waits_for_limit`
+  before it rests: a chain that spent no wait on this file has no timeout to recover from, and a folder that stopped
+  five minutes at a time on the one recording Deezer has never heard of is a folder that never finished. `retry_words`
+  is read off the same branch, so the settings still promise each their own sentence and `AR-66` pins both of them.
+- **`ART_LIMIT_MAX_ROUNDS` (4) is where forever stops, and what it stops is the run and not the file.** A refusal that
+  has outlasted four whole goes at one recording - 1940 s of ladders and rests - is not a throttle any more, and a
+  storefront that will not say anything about this recording will not say anything about the three hundred behind it
+  either. `StorefrontAtItsLimitError` ends the pass: the walled file is counted at a limit, nothing is written about it
+  or about anything behind it, and the console says `This run stops here. Nothing was written down about w0.mp3 or the
+  files behind it, so the next run asks about them again.` `AR-96` walks that through the pass against a fake web that
+  refuses forever, which makes it the check that keeps the rule above from being a hang. Ctrl-C stays the sooner answer,
+  and lands in the renamer's own handler.
+- **Three checks moved, and the fixtures are the reason.** `AR-64` now walks a two-file folder through three rounds on
+  one file and two on the other - `Album art: 2 added`, `[20, 60, 180, 300]` slept three times over, `waited 1120 s in
+  3 tries` on the first file's line; `AR-85` does the same to a **403** and proves Deezer is still not asked once in
+  either round; and `AR-92`, the ceiling check, had to be handed `rest_seconds=0.0` - the seam that turns the resting
+  off, and the reason that number is a constructor argument and not just a constant - so it can look at one round
+  without sitting through a second. The waiting fixtures now answer with `apple_row(artist, title)`, because the shared
+  `APPLE_BODY_ROW` names Adele and a file tagged `Alone Set` is not Adele: the gate is right to refuse that answer, and
+  a fixture that waits a storefront out has to be asked about a record the storefront can be made to have.
+
+Nothing in this batch draws, so the manual checklist did not grow. The check is the desktop app on a throttled folder:
+the two `keeping quiet` waits, then `…: still at its limit after 260 s of waiting - keeping quiet 300 s and asking this
+file again (attempt 2)`, then the file's own line carrying `(…, waited 560 s in 2 tries)` - and no file counted at a
+limit in the summary, unless the run stopped, which says so in its own two lines.
+
+
+
 
 
 

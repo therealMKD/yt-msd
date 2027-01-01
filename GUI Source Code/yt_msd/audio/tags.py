@@ -6,7 +6,7 @@ from yt_msd.util.console import Colors
 
 from mutagen.easyid3 import EasyID3
 
-from mutagen.id3 import ID3, COMM, ID3NoHeaderError
+from mutagen.id3 import ID3, COMM, ID3NoHeaderError, TALB
 
 from mutagen.easymp4 import EasyMP4
 
@@ -63,6 +63,68 @@ def write_metadata_tags(filepath, artist, title):
     except Exception as e:
         print(f"{Colors.RED}Error writing tags to {filepath.name}: {e}{Colors.END}")
     return False
+
+
+def read_album_tag(filepath):
+    """The album this file names, or `""` when it names none.
+
+    Asked by the album-art pass before it writes the album name it fetched, because an album a person
+    typed in himself is his answer to a question this program is only guessing at, and a guess does not
+    win. Read the same easy way as the artist and title are read, so both answers come from the same tag
+    system behind the container.
+    """
+    suffix = filepath.suffix.lower()
+    try:
+        if suffix == ".mp3":
+            try:
+                value = EasyID3(filepath).get("album", [None])[0]
+            except ID3NoHeaderError:
+                return ""
+        elif suffix == ".m4a":
+            value = EasyMP4(filepath).get("album", [None])[0]
+        else:
+            return ""
+    except Exception:
+        return ""
+    return str(value).strip() if value else ""
+
+
+def write_album_tag(filepath, album):
+    """Put an album name into this file, replacing the one it had. `(True, None)` or `(False, reason)`.
+
+    Only ever called for a file this pass has just written a cover into and that had no album of its own,
+    which is the whole reason the two writes are kept apart: the caller decides whether a name is wanted,
+    this function only puts the one it was given.
+
+    An mp3's tag is saved back **at the version it already had**, exactly as `_write_id3_picture` does,
+    and this is why the frame is written through `ID3`/`TALB` rather than through `EasyID3`: `EasyID3`
+    saves at v2.4 whatever arrived, so a pass that meant to add one string would move the whole tag
+    between two versions every other program in the field reads differently. An m4a has no version to
+    keep, so it goes through the easy interface that artist and title already go through.
+    """
+    suffix = filepath.suffix.lower()
+    words = str(album or "").strip()
+    if not words:
+        return False, "no album name to write"
+    try:
+        if suffix == ".mp3":
+            try:
+                tags = ID3(str(filepath))
+                version = tags.version[1]
+            except ID3NoHeaderError:
+                tags = ID3()
+                version = 3
+            tags.add(TALB(encoding=3, text=words))
+            tags.save(str(filepath), v2_version=version)
+            return True, None
+        if suffix == ".m4a":
+            tags = EasyMP4(filepath)
+            tags["album"] = words
+            tags.save()
+            return True, None
+        return False, "%s has nowhere to put an album name" % suffix
+    except Exception as error:
+        return False, "%s: %s" % (type(error).__name__, error)
 
 
 def _add_placeholder_tag(filepath):

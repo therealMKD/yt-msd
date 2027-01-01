@@ -6,6 +6,7 @@ import subprocess
 from concurrent.futures.thread import ThreadPoolExecutor
 from concurrent.futures import as_completed
 from yt_msd.audio.artwork import read_art, write_art
+from yt_msd.audio.folders import audio_files
 from yt_msd.audio.probe import _ffmpeg_binary, _get_audio_duration, check_ffmpeg_available, measure_loudness
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import BITRATE, SILENCE_DURATION, SILENCE_KEEP, SILENCE_THRESHOLD, TARGET_LUFS, TRUE_PEAK, TUNING
@@ -181,7 +182,15 @@ def normalize_file(index, total, filepath, custom_norm_cmd=None):
 
 
 
-def run_loudness_normalization(folder_path, skip_files=None):
+def run_loudness_normalization(folder_path, skip_files=None, include_subfolders=False):
+    """Re-encode every file the pass is pointed at to the loudness in Settings, and return (done, failed).
+
+    `include_subfolders` is the renamer's `-sub`. It matters most here, because this is the one pass in
+    the program that cannot be undone: a wrong rename is a rename back, and a re-encode is a re-encode.
+    Off, the pass sees the folder he pointed at and nothing below it; on, it sees everything below it and
+    says so before it starts, since "every folder under Music" is a sentence worth reading once before
+    eight hundred files lose a generation of their audio.
+    """
     print(f"\n{Colors.CYAN}{Colors.BOLD}========================================{Colors.END}")
     print(f"{Colors.CYAN}{Colors.BOLD}=== TWO-PASS VOLUME ADJUSTMENT PASS ===={Colors.END}")
     print(f"{Colors.CYAN}{Colors.BOLD}========================================{Colors.END}\n")
@@ -192,8 +201,12 @@ def run_loudness_normalization(folder_path, skip_files=None):
         print(f"{Colors.DIM}    Skipping volume adjustment pass.{Colors.END}\n")
         return 0, 0
         
-    extensions = TAGGABLE_EXTENSIONS
-    files = sorted([f for f in folder_path.iterdir() if f.is_file() and f.suffix.lower() in extensions])
+    # The same walk every other pass in this program does, so `-sub` means one thing across all of them
+    # rather than one thing per pass. A folder that cannot be read raises rather than answering with an
+    # empty list: "nothing to adjust" is the wrong thing to say about a folder that is not there.
+    files = audio_files(folder_path, include_subfolders, TAGGABLE_EXTENSIONS)
+    if include_subfolders and files:
+        print(f"{Colors.DIM}Subfolders included: {len(files)} file(s) found below {folder_path}.{Colors.END}")
 
     # Filter out files that were already tagged before the renaming pass started
     if skip_files:

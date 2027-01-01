@@ -80,22 +80,32 @@ NEXT_GLYPH = "\uF8AD"
 #                    typing a flag it half-remembers is not choosing between one dash and two, and
 #                    the mistake it produces looks nothing like a typo: the copy opens the player
 #                    instead, finds a copy already open, and exits as if it had done something.
+#   -renamer         the same thing said about `--renamer` itself, which is how a hand that types
+#                    one dash in front of every other word types it here too.
 # The folder to work on is the argument after the flag. Left out, the renamer's own prompt asks for
 # it - a folder picker first, and a path typed in if that picker is declined.
+#
+# This tuple is the whole of the answer only for words that NAME the job. The renamer's own switches
+# - `--sub`, `--norm`, `--art` - name the same job without being spelled here, and are answered by
+# cli_help.starts_the_renamer, which is the question both dispatchers really ask.
 RENAMER_ONLY_FLAGS = ("--renamer", "-r", "-renameronly", "--renameronly")
 
 
 def is_renamer_only_arg(arg):
-    """Whether one command-line word asks for the renamer on its own, however it is spelled.
+    """Whether one command-line word names the renamer job on its own, however it is spelled.
 
     `--renamer` and `-r` are matched exactly: that pair is what the GUI puts on a second copy of
     itself when a batch ends (see run_mp3_renamer), written by code rather than typed by a hand. The
-    spelled-out word is folded - leading dashes, inner hyphens, underscores and case all off - so
-    it works whichever way it arrives. See RENAMER_ONLY_FLAGS for what a match is worth.
+    spelled-out words are folded - leading dashes, inner hyphens, underscores and case all off - so
+    it works whichever way it arrives. `-renamer` is folded with them rather than matched beside
+    them, because a hand that types one dash types it into every word and the mistake it makes is
+    the loud one: the copy opens the player, finds a window already open, hands the word to it and
+    quits as if it had done the job. See RENAMER_ONLY_FLAGS for what a match is worth.
     """
     if arg in ("--renamer", "-r"):
         return True
-    return str(arg or "").lower().lstrip("-").replace("-", "").replace("_", "") == "renameronly"
+    return str(arg or "").lower().lstrip("-").replace("-", "").replace("_", "") in ("renamer",
+                                                                                     "renameronly")
 
 
 # The words that mean "tell me what the flags are and stop". They are answered by the launcher and
@@ -117,6 +127,22 @@ def is_help_arg(arg):
     list printed instead of the job asked for.
     """
     return str(arg or "").lower().lstrip("-").replace("_", "") in ("help", "h")
+
+
+# The word that says "this console job came from the window, and the window is owed a new copy".
+# `run_mp3_renamer` puts it on the child's command line and closes this copy: a renamer re-tags and
+# re-encodes files in the download folder, and a window still open beside it is a second copy of the
+# same program with one folder between them - watching it, hosting it, playing files out of it. The
+# renamer reads the word as it finishes and starts a fresh window (see subproc.reopen_program_window),
+# so the program the person closed comes back when the console goes. Typed into a terminal by itself
+# it asks for nothing, and the copy opens the window - which is what a person who typed it expected.
+#   --gui   the word, folded like every other one here: `-gui` and `-GUI` are the same word.
+REOPEN_GUI_FLAGS = ("--gui",)
+
+
+def is_reopen_gui_arg(arg):
+    """Whether one command-line word asks for the window back when the console job has finished."""
+    return str(arg or "").lower().lstrip("-").replace("_", "") == "gui"
 
 
 # "Stop after current", cycled one state per click: off -> once -> always -> off.
@@ -207,37 +233,69 @@ ART_SOURCES = ("apple", "deezer")
 # the artwork its own storefront shows a person browsing, Deezer serves a 500 px cover of its own
 # crop, and a person who has decided which one he wants on his files should get that one and only
 # that one - not the other one for the tracks the first has nothing to say about.
+#
+# `apple-first` is the middle of the two, and it is the one that reads a storefront's answer instead
+# of its silence. Like `apple` it asks Apple alone and waits Apple out when Apple says it is at its
+# limit; unlike `apple` it then asks Deezer - about one kind of recording and exactly one. That kind
+# is the recording Apple was asked about, answered, and said it has nothing for. A refusal is not a
+# "no": a storefront at its limit, a storefront that answered with a block page, and a storefront
+# still sitting out its interval have none of them said anything about this recording, so Deezer is
+# not asked in their place. `auto` reads any empty hand as permission to knock on the second door;
+# this setting reads only a real "I have looked and I do not have it" that way.
 ART_SOURCE_AUTO = "auto"
+ART_SOURCE_APPLE_FIRST = "apple-first"
 ART_SOURCE_APPLE = "apple"
 ART_SOURCE_DEEZER = "deezer"
-ART_SOURCE_MODES = (ART_SOURCE_AUTO, ART_SOURCE_APPLE, ART_SOURCE_DEEZER)
+ART_SOURCE_MODES = (ART_SOURCE_AUTO, ART_SOURCE_APPLE_FIRST, ART_SOURCE_APPLE, ART_SOURCE_DEEZER)
 
-# The dropdown's three rows, in the order a person reads them: the value stored in gui_config.json
+# The dropdown's four rows, in the order a person reads them: the value stored in gui_config.json
 # and carried to the renamer on the command line first, then the words. `art_source_words()` below is
-# the same three settings in the shorter shape the renamer's console line uses, so the box and the
+# the same settings in the shorter shape the renamer's console line uses, so the box and the
 # console cannot tell a person two different stories about one setting.
 ART_SOURCE_CHOICES = (
     (ART_SOURCE_AUTO, "Auto  (Apple, then Deezer)"),
+    (ART_SOURCE_APPLE_FIRST, "Apple first  (Deezer only for what Apple can't find)"),
     (ART_SOURCE_APPLE, "Apple only"),
     (ART_SOURCE_DEEZER, "Deezer only"),
 )
 ART_SOURCE_PHRASES = {ART_SOURCE_AUTO: "Apple, then Deezer",
+                      ART_SOURCE_APPLE_FIRST: "Apple first, Deezer only for what Apple cannot find",
                       ART_SOURCE_APPLE: "Apple only",
                       ART_SOURCE_DEEZER: "Deezer only"}
+
+# The same settings spelled the ways a hand at a terminal spells them. The dropdown writes the value;
+# somebody typing `--art-source` copies a word out of the label he just read - `appleonly`,
+# `apple-first`, `Apple First` - and every one of those is the choice he was looking at, not a run
+# that quietly fell back to `auto` and fetched covers from a storefront he had just excluded. So the
+# fold below strips the letters a terminal puts between words (spaces, dashes, underscores) and the
+# table answers the rest. Nothing here is a mode of its own: every value on the right of this table
+# is already one of `ART_SOURCE_MODES`.
+_ART_SOURCE_SPELLINGS = {
+    "auto": ART_SOURCE_AUTO,
+    "apple": ART_SOURCE_APPLE,
+    "appleonly": ART_SOURCE_APPLE,
+    "applefirst": ART_SOURCE_APPLE_FIRST,
+    "applefirstonly": ART_SOURCE_APPLE_FIRST,
+    "deezer": ART_SOURCE_DEEZER,
+    "deezeronly": ART_SOURCE_DEEZER,
+}
 
 
 def normalize_art_source(value):
     """One of `ART_SOURCE_MODES` out of whatever a settings file, an imported package or a command
     line held. Anything this copy does not know - a blank, a word from a newer yt-msd, a number - is
     answered with `auto`, which is the chain this program has always run: a provider nobody chose must
-    never become a folder that silently fetches nothing."""
-    folded = str(value if value is not None else "").strip().lower()
-    return folded if folded in ART_SOURCE_MODES else ART_SOURCE_AUTO
+    never become a folder that silently fetches nothing. Spelling is folded out first, so the label's
+    own words are accepted; meaning is not folded at all, because a word that means a different
+    storefront is not a near miss and must not be guessed at."""
+    folded = "".join(char for char in str(value if value is not None else "").strip().lower()
+                     if char.isalnum())
+    return _ART_SOURCE_SPELLINGS.get(folded, ART_SOURCE_AUTO)
 
 
 def art_source_words(value):
     """The provider setting in the words this program shows a person - the dropdown's own words are
-    `ART_SOURCE_CHOICES`, and this is the same three settings said once, for a console line."""
+    `ART_SOURCE_CHOICES`, and this is the same settings said once, for a console line."""
     return ART_SOURCE_PHRASES[normalize_art_source(value)]
 
 
@@ -281,29 +339,79 @@ ART_PACING_SECONDS = 0.4
 # and the cache never hears about a recording whose answer is still only half in.
 ART_SOURCE_RETRY_TRACKS = 10
 
-# The other half of what a limit costs, for the two Settings choices that name one storefront. When
-# there is a second storefront behind the one that refused, setting it aside is cheap: the folder keeps
-# getting covers from the other one while it sits out `ART_SOURCE_RETRY_TRACKS` tracks. When there is
-# no second storefront there is nobody to hand the track to - the answer is either a cover from that
-# storefront or no cover at all, so setting it aside costs the folder. Instead the pass waits, asks the
-# same recording again, and keeps the folder moving the moment the limit lifts.
+# The other half of what a limit costs. When there is a second storefront behind the one that refused,
+# setting it aside is cheap: the folder keeps getting covers from the other one while it sits out
+# `ART_SOURCE_RETRY_TRACKS` tracks. When there is no second storefront there is nobody to hand the track
+# to - the answer is either a cover from that storefront or no cover at all, so setting it aside costs
+# the folder. Instead the pass keeps quiet, asks the same recording again, and keeps the folder moving the
+# moment the limit lifts. The rest at the end of this block is kept whatever the setting says.
 #
-# `ART_LIMIT_POLL_SECONDS` is how long one of those waits is, and `ART_LIMIT_WAIT_SECONDS` how long the
-# pass will go on waiting about one recording before it says so out loud and falls back to the set-aside
-# rule above - which is what stops an hour-long limit in front of a 400-file folder becoming a five-hour
-# folder: after the ceiling the rest of the files move past the storefront at one ask per
-# `ART_SOURCE_RETRY_TRACKS`, and the next run starts the waiting again from the first file still bare.
-# Every wait is said on the console as it happens, because a renamer that prints nothing for four
-# minutes is a renamer a person turns off.
+# What "keep quiet" means is the whole of this, and it was measured rather than guessed. Probing Apple's
+# search on the 31st of December 2026 - 60 asks, then knocking every 5 s through the block that followed,
+# then flooding it again after waiting it out - found that a block knocked on every few seconds does not
+# lift: after two and a half minutes of one knock every five seconds it was still answering 403, one
+# request in twenty-odd seconds slipping through, which is the forty- and sixty-second wait in front of a
+# single file that this rule used to produce. The same asks, after sixty seconds of saying nothing at all,
+# went through twelve out of twelve. A throttled storefront is not being asked too many questions, it is
+# being asked too soon after the last one, and the only wait that gets the folder moving is long enough to
+# be a different conversation. So the waits grow, and the second one is the measured window.
+#
+# `ART_LIMIT_POLL_SECONDS` is the wait when the refusal did not name one; a refusal that does name one is
+# obeyed, within `ART_LIMIT_MIN_SECONDS` and `ART_LIMIT_COOL_OFF_SECONDS`. Every wait after the first is
+# `ART_LIMIT_GROWTH` times the one before it and never less than `ART_LIMIT_COOL_OFF_SECONDS`, so a
+# storefront that named nothing is waited out at 20 s, then a minute, then three - and a store that asked
+# for six seconds is waited out at six, then a minute, then three: the same quiet, reached faster.
+# `ART_LIMIT_WAIT_SECONDS` is how long one round of that lasts about one recording.
+#
+# A round running out is not the end of the file - not in the three settings that wait, which are the three
+# where a timeout would otherwise cost that file its cover. `ART_LIMIT_REST_SECONDS` is the quiet kept next:
+# longer than any single wait in the ladder, and on the measurement above long enough to be a different
+# conversation with the service rather than one more knock in the same one. When it is over, the same file
+# is asked again from the top of the chain - every storefront back in it, the first rung of the ladder
+# again, the set-aside counters back to zero. As many times as it takes, because a file that went uncovered
+# on somebody's bad minute is a file the next run has to be run over for, and the next run can find that
+# same bad minute waiting for it.
+#
+# `ART_LIMIT_MAX_ROUNDS` is the one thing put a limit on, and it is there for the case where the limit is
+# not going to lift: a refusal that survives `ART_LIMIT_MAX_ROUNDS` whole goes at one file is not a throttle
+# any more, and a storefront that will not answer about this recording will not answer about the three
+# hundred behind it either. What ends there is the run, said out loud - not the file. The covers already
+# fetched are in the files, nothing was written down about the ones that were not, and the next run starts
+# again from the first file that is still bare. `0` is the setting that waits forever and leaves the
+# decision to the person standing in front of the console.
+#
+# `auto` keeps the rule it has always had: a refused storefront is set aside, the standing one keeps
+# answering for the folder, and the set-aside door is asked one question every `ART_SOURCE_RETRY_TRACKS`
+# tracks. It is the one setting where a refusal never costs a file its cover by itself - and a folder that
+# stopped five minutes at a time on the one recording Deezer has never heard of is a folder that never
+# finished. Every wait and every rest is said on the console as it happens, because a renamer that prints
+# nothing for four minutes is a renamer a person turns off.
+ART_LIMIT_MIN_SECONDS = 5.0
 ART_LIMIT_POLL_SECONDS = 20.0
+ART_LIMIT_COOL_OFF_SECONDS = 60.0
+ART_LIMIT_GROWTH = 3.0
 ART_LIMIT_WAIT_SECONDS = 300.0
+ART_LIMIT_REST_SECONDS = 300.0
+ART_LIMIT_MAX_ROUNDS = 4
 
 # How many ranked answers a search is asked for. The gate wants a few to choose between, and no more.
 ART_SEARCH_LIMIT = 5
 
-# "come back later", in the two codes that say it. An answer in either of them is remembered as
-# nothing at all - see the cache's rule about what is never written down.
-ART_RATE_LIMIT_CODES = (429, 503)
+# "come back later", in the codes that say it. Two of them are the codes everybody says it with; the
+# 403 is there because it is how Apple's own CDN answers a folder that has asked too fast - a refusal
+# to answer, and not one word about the recording that was asked about. An answer in any of them is
+# remembered as nothing at all - see the cache's rule about what is never written down.
+ART_RATE_LIMIT_CODES = (403, 429, 503)
+
+# The two codes that are a sentence about the *recording* rather than about the service answering: 200
+# - whose body still has to be the shape a search was asked for, which `_looks_like_answer_body` below
+# decides - and 404, which is a search address that says there is nothing behind it. Every other code
+# says something about the service and nothing about the recording: a 500, a 502, a login page
+# redirected onto, a 400 from an address this build got wrong. Those are never written into the cache
+# as "this recording has no cover", never counted as a storefront having finished its search, and -
+# under the `apple-first` setting - never taken as the "Apple does not have it" that lets the second
+# storefront be asked about a file the first one was only failing to answer.
+ART_ANSWER_CODES = (200, 404)
 
 # The longest a file's own name is allowed to be when it is the title a cover is looked up by. A name
 # longer than this is a filename, and a cover looked up by a filename that long finds nothing.

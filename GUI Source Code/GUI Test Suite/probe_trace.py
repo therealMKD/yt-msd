@@ -407,12 +407,45 @@ launcher_src = open(os.path.join(REPO, "build_gui_exe.py"), encoding="utf-8").re
 check("TR37 the launcher build_gui_exe.py writes gives a --trace run the console it needs",
       '"--console", "--trace", "-v"' in launcher_src
       and 'arg.startswith("--trace=")' in launcher_src, "")
-check("TR38 and the same launcher takes the renamer from every dash-shape of the word, asking the folded question the program itself asks of its arguments",
+check("TR38 and the same launcher takes the renamer from every dash-shape of the word, asking the program's own question of its arguments rather than keeping a second list of the renamer's switches",
       "def is_renamer_only_arg(arg):" in launcher_src
-      and "if any(is_renamer_only_arg(arg) for arg in sys.argv[1:]):" in launcher_src
-      and "sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]" in launcher_src
+      and "def starts_the_console(argv):" in launcher_src
+      and "elif starts_the_console(sys.argv[1:]):" in launcher_src
+      and "{module}.starts_the_renamer(argv)" in launcher_src
+      and "{module}.renamer_words(sys.argv[1:])" in launcher_src
       and '"--renamer", "-r"' in launcher_src,
-      [_line.strip() for _line in launcher_src.splitlines() if "renamer_only" in _line][:4])
+      [_line.strip() for _line in launcher_src.splitlines() if "renamer" in _line][:4])
+
+# The handoff between the two halves, which is where a person meets them both at once: the window
+# presses a button, a console appears, and the only question left is who is left holding the program
+# when the console goes. Two copies of one program standing on one download folder - one re-tagging
+# and re-encoding it, one watching it and serving it to phones - is the thing that cannot be allowed
+# to be true at the same time, so the window goes out of the way and asks to be put back.
+check("TR41 the copy the window starts is told to bring the window back, and the window closes itself on the way out rather than waiting beside the run",
+      'args.append("--gui")' in launch and "self.close()" in launch
+      and "renamer_finished_signal" not in pyw
+      and not any("Thread" in _line and "renamer" in _line.lower() for _line in launch.splitlines()),
+      [_line.strip() for _line in launch.splitlines()
+       if "gui" in _line or "self.close()" in _line][-3:])
+check("TR42 and that promise is kept on every way out of the renamer - atexit, not the last line of the happy path - because a run that faulted or was interrupted is the one whose person most needs the window back",
+      "atexit.register(reopen_program_window)" in renamer_src
+      and renamer_src.index("atexit.register(reopen_program_window)")
+      < renamer_src.index("    _print_renamer_banner()")
+      and "wants_the_window_back(sys.argv[1:])" in renamer_src,
+      renamer_src[renamer_src.index("atexit.register") - 40:renamer_src.index("atexit.register")])
+_subproc_src = open(os.path.join(SRC_DIR, "yt_msd", "subproc.py"), encoding="utf-8").read()
+check("TR43 the window that is owed back is started by the interpreter with no console of its own, and is not waited for by the console that is closing",
+      "def reopen_program_window():" in _subproc_src and "def windowed_python():" in _subproc_src
+      and "pythonw.exe" in _subproc_src and "Popen(argv" in _subproc_src
+      and "program_file()" in _subproc_src,
+      [_line.strip() for _line in _subproc_src.splitlines() if "argv" in _line][:4])
+_batch_end = pyw.split("def _on_batch_complete(self):")[1].split("\n    def ")[0]
+check("TR44 and a batch that ends by handing the folder to the renamer runs the post-download script first, because that handoff is the last thing this copy does - a setting skipped by the order of two lines is a setting quietly ignored",
+      "self.run_mp3_renamer()" in _batch_end and "_run_custom_post_download_script()" in _batch_end
+      and _batch_end.index("_run_custom_post_download_script()")
+      < _batch_end.index("self.run_mp3_renamer()"),
+      [_line.strip() for _line in _batch_end.splitlines()
+       if "renamer" in _line or "script" in _line][:4])
 
 trace_src = open(os.path.join(SRC_DIR, "yt_msd", "util", "trace.py"), encoding="utf-8").read()
 check("TR38 the trace opens no file, holds nothing back and touches no Qt object",
@@ -437,6 +470,63 @@ check("TR39 a link the player cannot fetch is printed as the ask that brought it
 check("TR40 and a resolution with nothing left to ask says it stopped, with the reason it stopped on",
       "no playable audio stream URL found" in out and isinstance(walked, RuntimeError),
       repr(out)[-220:])
+
+# The signals are the last place the window is still one class written in two files: MainApp declares
+# them in its class body here and the connections live in the bootstrap mixin whose __init__ the window
+# inherits. Nothing in this suite ever runs that constructor - every probe drives methods on an instance
+# made with __new__, because a real one would open a window and start VLC - so a name kept on one side of
+# that seam and not the other is an AttributeError on the first line of __init__: a crash on launch, in
+# the one place no probe reaches. This is the check that would have caught the renamer handoff's signal
+# being deleted from the class body while bootstrap was still connecting it.
+_ui_dir = os.path.join(SRC_DIR, "yt_msd", "ui")
+_window_files = [("yt-msd-gui.pyw", pyw)] + [
+    (_name, open(os.path.join(_ui_dir, _name), encoding="utf-8").read())
+    for _name in sorted(os.listdir(_ui_dir)) if _name.endswith(".py")]
+_declared, _wired = set(), {}
+for _where, _text in _window_files:
+    for _line in _text.splitlines():
+        _code = _line.split("#")[0].strip()
+        if "= Signal(" in _code:
+            _declared.add(_code.split("=")[0].strip().split(".")[-1])
+        for _verb in (".connect(", ".emit("):
+            if _code.startswith("self.") and _verb in _code:
+                _head = _code.split(_verb)[0]
+                _name = _head[_head.rindex("self.") + len("self."):] if "self." in _head else ""
+                if _name.endswith("_signal"):
+                    _wired.setdefault(_name, _where)
+check("TR45 every signal the window wires to something is a signal the window declares, because the declaration and the connection sit in two files and the crash of one naming the other is the launch of the program itself",
+      not set(_wired) - _declared,
+      sorted("%s wired in %s" % (_s, _wired[_s]) for _s in set(_wired) - _declared))
+check("TR45b and the wiring question is asked of the files that hold the window, not just the one",
+      len(_window_files) >= 9 and "bootstrap.py" in dict(_window_files),
+      [name for name, _ in _window_files])
+
+# The relaunch is the other way a person closes the window on purpose: Settings' "Relaunch Now" hands a
+# word to the next copy and steps aside. Some words end that next copy with nothing in front of the
+# screen - a flag list printed, a renamer console closed - and a program that shut itself down to do one
+# of those and then stayed shut has taken itself away. So the promise the MP3 Renamer button makes is
+# made here too, and kept by whichever half of the program is the one that prints.
+_relaunch_src = pyw.split("def relaunch_with_tags(self, tags=None):")[1] \
+                   .split("def _launch_relaunch_helper")[0]
+check("TR46 a relaunch whose words end with no window in front of them carries `--gui` for the next copy, and carries it before the helper that starts that copy is written, because a promise made after the starting is a promise nothing carries",
+      'argv.append("--gui")' in _relaunch_src
+      and "ends_without_a_window(words)" in _relaunch_src
+      and _relaunch_src.index('argv.append("--gui")')
+      < _relaunch_src.index("if not self._launch_relaunch_helper(argv)"),
+      [_line.strip() for _line in _relaunch_src.splitlines() if "gui" in _line][:3])
+_help_exit = pyw[pyw.index('if len(sys.argv) > 1 and any(is_help_arg(a)'):
+                 pyw.index("        print_cli_help()")]
+check("TR47 and a copy that ends by printing the flag list keeps that promise in both halves of the program - the entry block, and the launcher a packaged exe answers from, which is the half that has a stream to print into at all - because the window that closed itself to show a list is owed the same program back",
+      "atexit.register(reopen_program_window)" in _help_exit
+      and "wants_the_window_back(sys.argv[1:])" in _help_exit
+      and pyw.count("atexit.register(reopen_program_window)") == 1
+      and "{module}.wants_the_window_back(sys.argv[1:])" in launcher_src
+      and "{module}.reopen_program_window()" in launcher_src
+      and launcher_src.index("{module}.reopen_program_window()")
+      < launcher_src.index("elif starts_the_console(sys.argv[1:])"),
+      [_line.strip() for _line in launcher_src.splitlines() if "reopen" in _line][:3])
+
+print()
 
 print()
 print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))

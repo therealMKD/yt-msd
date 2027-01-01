@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 from yt_msd.audio.artwork import art_summary_line, run_art_pass
+from yt_msd.audio.folders import audio_files
 from yt_msd.audio.normalize import run_loudness_normalization
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import TUNING, _available_threads
@@ -39,6 +40,33 @@ def _saved_renamer_folder():
         from yt_msd.paths import program_folder
         with open(os.path.join(program_folder(), "gui_config.json"), encoding="utf-8") as fh:
             return str(json.load(fh).get("renamer_path") or "")
+    except Exception:
+        return ""
+
+
+def _saved_art_source():
+    """The album-art source the window is set to, from the settings beside the program - '' if none.
+
+    The same reason `_saved_renamer_folder` reads that file: this copy runs on its own, with the window
+    never built at all - `-redoart` held in the startup-tags box, `-art` typed at a prompt, a shortcut with
+    `-sub` on it. A copy that never built a window has no settings in memory to ask, and the switches the
+    window does forward come only on the command line the window itself writes. So a cover lookup started
+    any other way was answered by this program's own default, `auto`, whatever a person had chosen in
+    Settings - which is how a folder set to Apple ends up with a Deezer picture in it and no explanation
+    anywhere on the screen. Read here, a start that says nothing about storefronts fetches from the
+    storefront Settings names, which is the only way the copies of this program can be trusted to agree
+    about where a folder's covers came from.
+
+    It is a default and not an override: `--art-source=deezer` on the line is still the answer this copy
+    gives, and the window names the switch on every command line it writes. `''` - no settings file, no
+    such key, a file this copy cannot read - means "not said", and `normalize_art_source` turns that into
+    `auto`, the answer this switch has always given for a flag that was left out.
+    """
+    try:
+        import json
+        from yt_msd.paths import program_folder
+        with open(os.path.join(program_folder(), "gui_config.json"), encoding="utf-8") as fh:
+            return str(json.load(fh).get("album_art_source") or "")
     except Exception:
         return ""
 
@@ -86,15 +114,34 @@ def _select_renamer_folder():
 
 
 
-def clean_and_tag_files(folder_path, start_auto=False):
-    extensions = TAGGABLE_EXTENSIONS
-    files = sorted([f for f in folder_path.iterdir() if f.is_file() and f.suffix.lower() in extensions])
+def clean_and_tag_files(folder_path, start_auto=False, include_subfolders=False):
+    """Rename and tag every file this run is pointed at, and return (renamed, tagged, skipped, already).
+
+    `include_subfolders` is the renamer's `-sub`, and the one thing it changes here beyond the file list
+    is where a renamed file ends up: a file found in a folder below the one he picked is renamed **in**
+    that folder, not gathered up into the top of the tree. The folders a person made are the shape of his
+    library, and a renamer that flattened one on the way past would take the shape with it.
+    """
+    files = audio_files(folder_path, include_subfolders, TAGGABLE_EXTENSIONS)
     
     if not files:
-        print(f"{Colors.YELLOW}No MP3 or M4A files found in this folder.{Colors.END}")
+        print(f"{Colors.YELLOW}No MP3 or M4A files found in this folder."
+              f"{'' if include_subfolders else ' (Subfolders are not included - use -sub for that.)'}"
+              f"{Colors.END}")
         return 0, 0, 0, 0
         
-    print(f"{Colors.GREEN}Found {len(files)} audio files for renaming.{Colors.END}\n")
+    print(f"{Colors.GREEN}Found {len(files)} audio files for renaming"
+          f"{', in this folder and every folder inside it' if include_subfolders else ''}.{Colors.END}\n")
+    
+    def shown(file):
+        """How a file is named on the screen: by itself, or by where it lives once the folders under this
+        one are in the run - `Take 3.mp3` in eight places is eight files nobody can tell apart."""
+        if not include_subfolders:
+            return file.name
+        try:
+            return str(file.relative_to(folder_path))
+        except ValueError:
+            return file.name
     
     renamed_count = 0
     tagged_count = 0
@@ -126,7 +173,7 @@ def clean_and_tag_files(folder_path, start_auto=False):
             
             # Skip renaming AND normalization if file already has both artist and title tags
             if not is_manual_skipped_pass and not is_forced_redo and has_valid_tags:
-                print(f"{Colors.DIM}[{idx}/{len(file_list)}] {Colors.GREEN}✔ Already tagged (artist+title present), skipping: {Colors.END}{file.name}")
+                print(f"{Colors.DIM}[{idx}/{len(file_list)}] {Colors.GREEN}✔ Already tagged (artist+title present), skipping: {Colors.END}{shown(file)}")
                 already_formatted_count += 1
                 idx += 1
                 continue
@@ -154,7 +201,7 @@ def clean_and_tag_files(folder_path, start_auto=False):
                 go_prev = False
                 while True:
                     print(f"{Colors.DIM}─" * 60)
-                    print(f"{Colors.BOLD}[{idx}/{len(file_list)}] File: {Colors.END}{file.name}")
+                    print(f"{Colors.BOLD}[{idx}/{len(file_list)}] File: {Colors.END}{shown(file)}")
                     print(f"  {Colors.YELLOW}Original  :{Colors.END} {stem}")
                     print(f"  {Colors.GREEN}Predicted :{Colors.END} {current_suggestion}")
                     
@@ -279,7 +326,9 @@ def clean_and_tag_files(folder_path, start_auto=False):
                 continue
                 
             new_filename = f"{final_name}{suffix}"
-            new_filepath = folder_path / new_filename
+            # The folder the file is in, not the folder the run was aimed at: a rename moves a name, and
+            # the name a person gave a folder is not part of what he asked to have moved.
+            new_filepath = file.parent / new_filename
             
             renamed = False
             active_filepath = file
@@ -374,6 +423,25 @@ def run_integrated_renamer_cli():
     # every ffmpeg and ffprobe command the normalization pass then builds.
     sys.argv = trace.parse_flags(sys.argv)
 
+    # The words a terminal handed this copy, folded to the words this program answers - the same folding
+    # the Settings box's tags get before a relaunch (see cli_help.split_startup_tags), applied here to the
+    # command line itself. A hand that types `-redoart` into the box is the same hand that types it at a
+    # prompt, and argparse reads that word as three unknown single-letter switches; because this parser
+    # ends with `parse_known_args`, it would say nothing whatever about it, and the forty covers this
+    # person came back for would not be redone. cli_help is imported here rather than at the top because
+    # it is this one job that wants the flag list's spelling, and nothing else in the audio package does.
+    from yt_msd.cli_help import fold_command_line, wants_the_window_back
+    sys.argv = fold_command_line(sys.argv)
+    if wants_the_window_back(sys.argv[1:]):
+        # The window that started this copy closed itself on the way out, so however this run ends the
+        # person is left with a console and no program. atexit rather than the last line of the happy
+        # path, because a run that faulted, or that was interrupted, is the one whose person most needs
+        # the window back - and it runs after the final "Press ENTER", not before it, since the summary
+        # is the last thing worth reading in the window that is going away.
+        import atexit
+        from yt_msd.subproc import reopen_program_window
+        atexit.register(reopen_program_window)
+
     import argparse
     parser = argparse.ArgumentParser(description="Integrated MP3 Renamer 5000", add_help=False)
     parser.add_argument('folder', nargs='?', default=None,
@@ -401,11 +469,31 @@ def run_integrated_renamer_cli():
                         help="Run (on, the default) or skip (off) the album-art pass at the end of a normal run")
     # Not `choices=`: like the setting it mirrors, an unrecognisable value is the default and not a run
     # that failed to start, and `normalize_art_source` is the one place that sentence is written. A value
-    # the phone's Settings could hold is a value this flag takes.
-    parser.add_argument('--art-source', default='auto', metavar='SOURCE',
-                        help="Where album art comes from: auto (Apple, then Deezer - the default), apple, "
-                             "or deezer. Either single storefront waits out a rate limit instead of "
-                             "falling back to the other one")
+    # the phone's Settings could hold is a value this flag takes. Left out, the answer is the choice held
+    # in the window's Settings and not this program's own `auto` - see `_saved_art_source` - which is why
+    # `default` is None rather than a mode: argparse cannot tell a flag that was not given from one given
+    # as `auto` any other way, and that difference is the whole of this flag for a copy started out of the
+    # startup-tags box, a shortcut or a terminal, where no window is standing behind it to be asked.
+    parser.add_argument('--art-source', default=None, metavar='SOURCE',
+                        help="Where album art comes from: auto (Apple, then Deezer), apple-first (Apple, "
+                             "and Deezer only for a song Apple has looked for and does not have), apple, "
+                             "or deezer. Left out, the choice the window's Settings holds - `auto` where "
+                             "there is no settings file to read. apple, deezer and apple-first each wait "
+                             "out a rate limit in front of the file instead of falling back to the "
+                             "other storefront")
+    # `-redoart` on a command line, and `--redo-art` where argparse reads it: argparse wants a hyphen
+    # inside a long name, and the window's startup tags and the phone's spelling have no such rule. The
+    # one that changes is that the pass stops asking only the files without a picture, which is the whole
+    # reason it is a flag of its own and not a value of `--art`: a person can ask for the redo on a normal
+    # run, where the art pass is already coming, without asking for the pictures to be the only work done.
+    parser.add_argument('--redo-art', action='store_true',
+                        help="Replace the picture in every file, not only the ones without one")
+    # One flag for the whole run rather than one per pass, because "this folder, and everything in it" is
+    # one sentence about what the folder is, and four flags would be four ways to run the rename over the
+    # subfolders and the loudness pass over only the top - which is exactly the mistake worth preventing,
+    # since the loudness pass is the part of the run that cannot be undone.
+    parser.add_argument('--sub', action='store_true',
+                        help="Work on the folders inside the folder too")
     args, _ = parser.parse_known_args()
 
     if args.silence_pad is not None:
@@ -429,7 +517,21 @@ def run_integrated_renamer_cli():
     fetch_art = (args.fetch_art == 'on')
     # Normalized here and not at the two places it is used, so that a flag typed as `--art-source Apple`
     # or left at a value from a Settings file this build does not know is one answer for the whole run.
-    art_source = normalize_art_source(args.art_source)
+    # Nothing on the line at all is answered the same way: the settings beside the program are asked, so a
+    # copy started from the startup-tags box, a shortcut or a terminal covers this folder from the
+    # storefront the window is set to rather than from this program's own default. Read once, here, because
+    # a setting read at both call sites could answer the question differently for two files in one folder.
+    art_source = normalize_art_source(args.art_source or _saved_art_source())
+    # `-sub` is one decision for the whole run, and `--redo-art` is one decision about the album-art pass.
+    # Both are settled here rather than at the four places they are read, so that the answer to "which
+    # files" cannot be different in the rename pass from the answer in the loudness pass.
+    include_subfolders = bool(args.sub)
+    redo_art = bool(args.redo_art)
+    if redo_art and not args.art and not fetch_art:
+        # Asked for the redo of a pass that is not going to run. Said out loud, because the alternative
+        # is a run that ends exactly like the run he meant and never mentions the flag he typed.
+        print(f"{Colors.YELLOW}--redo-art starts the album-art pass over, and --fetch-art=off skips that "
+              f"pass - so nothing will be redone.{Colors.END}\n")
 
     _print_renamer_banner()
 
@@ -438,6 +540,13 @@ def run_integrated_renamer_cli():
         print(f"{Colors.GREEN}[✓] Using folder: {folder}{Colors.END}\n")
     else:
         folder = _select_renamer_folder()
+
+    if include_subfolders:
+        # Said once here rather than once per pass, because it is one decision about the folder and every
+        # pass below is standing on it - and because the loudness pass re-encodes what it is pointed at,
+        # a person should see "and everything in it" before he sees the first file go past.
+        print(f"{Colors.BOLD}Subfolders:{Colors.END} every pass in this run also works on the folders "
+              f"inside {folder}\n")
 
     if args.art:
         # Album art, and nothing else. This is a branch of its own rather than a flag threaded through
@@ -448,7 +557,8 @@ def run_integrated_renamer_cli():
         # run for the same reason it is the only thing here: nothing after it may re-encode the picture.
         print(f"{Colors.BOLD}Album Art Pass{Colors.END}  {Colors.DIM}(pictures only - no renames, no tags, no loudness){Colors.END}\n")
         try:
-            art_counts = run_art_pass(folder, source_mode=art_source)
+            art_counts = run_art_pass(folder, source_mode=art_source, redo=redo_art,
+                                      include_subfolders=include_subfolders)
         except KeyboardInterrupt:
             print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
             sys.exit(0)
@@ -464,30 +574,34 @@ def run_integrated_renamer_cli():
             pass
         return
 
-    # Snapshot which files already have both artist+title tags BEFORE renaming writes new tags
-    _ext = TAGGABLE_EXTENSIONS
+    # Snapshot which files already have both artist+title tags BEFORE renaming writes new tags. The same
+    # walk the renaming is about to do, so that the set the normalization pass is handed matches the set
+    # the renaming pass touched - with `-sub` that means folders below this one, and without it it means
+    # this folder alone, which is the pair of answers every pass in this run has to agree on.
     _pre_tagged = frozenset(
-        f for f in folder.iterdir()
-        if f.is_file() and f.suffix.lower() in _ext
-        and all(read_metadata_tags(f))
+        f for f in audio_files(folder, include_subfolders, TAGGABLE_EXTENSIONS)
+        if all(read_metadata_tags(f))
     )
     if _pre_tagged:
         print(f"{Colors.DIM}Found {len(_pre_tagged)} already-tagged file(s) — will skip them in normalization/trim.{Colors.END}\n")
 
-    renamed_count, tagged_count, skipped_count, already_formatted_count = clean_and_tag_files(folder, start_auto=start_auto)
+    renamed_count, tagged_count, skipped_count, already_formatted_count = clean_and_tag_files(
+        folder, start_auto=start_auto, include_subfolders=include_subfolders)
 
     norm_completed, norm_failed = 0, 0
 
     try:
         if norm_mode == 'on':
-            norm_completed, norm_failed = run_loudness_normalization(folder, skip_files=_pre_tagged)
+            norm_completed, norm_failed = run_loudness_normalization(
+                folder, skip_files=_pre_tagged, include_subfolders=include_subfolders)
         elif norm_mode == 'off':
             print(f"\n{Colors.YELLOW}Skipping volume adjustment (disabled in settings).{Colors.END}\n")
         else:
             print(f"{Colors.BOLD}Normalization and Silence Trimming{Colors.END}")
             choice = input(f"Do you want to run normalization and silence trimming? ({Colors.GREEN}y{Colors.END}/{Colors.RED}n{Colors.END}): ").strip().lower()
             if choice in ('y', 'yes'):
-                norm_completed, norm_failed = run_loudness_normalization(folder, skip_files=_pre_tagged)
+                norm_completed, norm_failed = run_loudness_normalization(
+                    folder, skip_files=_pre_tagged, include_subfolders=include_subfolders)
             else:
                 print(f"\n{Colors.YELLOW}Skipping normalization and silence trim pass.{Colors.END}\n")
     except KeyboardInterrupt:
@@ -502,7 +616,8 @@ def run_integrated_renamer_cli():
     art_counts = None
     if fetch_art:
         try:
-            art_counts = run_art_pass(folder, source_mode=art_source)
+            art_counts = run_art_pass(folder, source_mode=art_source, redo=redo_art,
+                                      include_subfolders=include_subfolders)
         except KeyboardInterrupt:
             print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
             sys.exit(0)

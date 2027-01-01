@@ -27,7 +27,8 @@
 import sys
 
 from yt_msd.constants import (APP_VERSION, ART_CACHE_FOLDER, ART_HOME_FOLDER, HELP_FLAGS,
-                              RENAMER_ONLY_FLAGS, TAGGABLE_EXTENSIONS)
+                              REOPEN_GUI_FLAGS, RENAMER_ONLY_FLAGS, TAGGABLE_EXTENSIONS,
+                              is_help_arg, is_renamer_only_arg, is_reopen_gui_arg)
 
 
 # What the program is called on a command line, both ways it is started. The exe is what a person has
@@ -73,7 +74,11 @@ def _flag_rows():
         (renamer_flags,
          "the renamer in a console window, and no window of its own. The\n"
          "                       folder it works on follows the flag; left out, a folder picker\n"
-         "                       asks - raised in front - then a path typed at the console."),
+         "                       asks - raised in front - then a path typed at the console.\n"
+         "                       Every switch below belongs to that console, and starts it on\n"
+         "                       its own: -sub and --norm are the renamer's words, so a copy\n"
+         "                       started with one of them runs the renamer rather than opening\n"
+         "                       a window that has no use for the word."),
         ("folder",
          "the folder the renamer works on. Files it reads: " + audio_formats + "."),
         ("--norm=on|off|ask",
@@ -92,16 +97,45 @@ def _flag_rows():
         ("--art",
          "album art and nothing else: a picture for every file in the folder\n"
          "                       that has none. No renames, no tags, no loudness, no trim and\n"
-         "                       no questions. Takes no value, so the folder follows it."),
+         "                       no questions. Takes no value, so the folder follows it. Alone\n"
+         "                       on a line it opens that console by itself - `-art D:\\Music` is\n"
+         "                       the whole command."),
         ("--fetch-art=on|off",
          "run, or do not run, the album-art pass at the end of a normal run\n"
          "                       (on). This is the Settings box on the command line."),
-        ("--art-source=auto|apple|deezer",
-         "which storefront a cover is looked up from (auto). apple and\n"
-         "                       deezer ask that one storefront alone, so nothing is ever fetched\n"
-         "                       from the other, and a rate limit is waited out in front of the\n"
-         "                       file instead of being walked past - there is nobody to walk\n"
-         "                       past to. This is the Settings choice on the command line."),
+        ("--art-source=auto|apple-first|apple|deezer",
+         "which storefront a cover is looked up from. Left out, this is the\n"
+         "                       choice in the window's Settings - `auto` where there is no\n"
+         "                       settings file beside the program to read. apple and deezer ask that\n"
+         "                       one storefront alone, so nothing is ever fetched from the other,\n"
+         "                       and a rate limit is waited out in front of the file instead of\n"
+         "                       being walked past - there is nobody to walk past to. apple-first\n"
+         "                       asks Apple first and Deezer about one kind of song only: the one\n"
+         "                       Apple was asked about and answered 'I have nothing for that'. A\n"
+         "                       limit, an error or a block page off Apple is waited out the same\n"
+         "                       way - not answered with Deezer's picture of a song Apple may well\n"
+         "                       have."),
+        ("--redo-art",
+         "look every cover up again and write it again, over the one a file\n"
+         "                       already has. Left out, the pass never opens a file that already\n"
+         "                       carries a picture, which is the rule this pass is mostly there to\n"
+         "                       keep - so this is the one flag that asks to have forty files\n"
+         "                       rewritten. `-redoart` in a Settings box. Alone, it is the covers\n"
+         "                       and nothing else; beside --renamer, it redoes the covers at the\n"
+         "                       end of a full run instead."),
+        ("--sub",
+         "the folders inside the folder too. Every pass of the run follows it\n"
+         "                       - renaming, tagging, loudness and album art - and a file is\n"
+         "                       renamed inside the folder it already lives in. Off by default,\n"
+         "                       because a folder named Music that happens to hold the rest of the\n"
+         "                       computer is not the folder he meant. `-sub` in a Settings box.\n"
+         "                       Alone, it opens the renamer console too - the rename, the tags,\n"
+         "                       the loudness and the album art of every folder inside."),
+        ("--gui",
+         "start the window again when this renamer console closes. The\n"
+         "                       window puts it there itself when you press Run MP3 Renamer, and\n"
+         "                       closes its own copy on the way - one program works a folder at\n"
+         "                       a time. Nothing to type, and it is ignored by a window."),
         ("--from-musicbee",
          "the MusicBee plugin's own flag. Not for typing."),
     ]
@@ -205,6 +239,168 @@ def split_startup_tags(text):
     return [normalize_startup_tag(word) for word in _startup_words(text)]
 
 
+def fold_command_line(argv):
+    """Every word this copy was started with, folded to the words this program answers.
+
+    The Settings box folds what it is given before it starts anything (see `split_startup_tags`), and a
+    terminal should not be the one place that answer is missing: the hand that types `-redoart` into the
+    box is the hand that types it at a prompt, and there the same word reaches argparse, which reads it
+    as three unknown single-letter switches - and because the renamer parses with `parse_known_args`,
+    says nothing whatever about it. What comes back is the same command line with every word this program
+    knows spelled its own way. Paths, short switches and words from a newer version come back untouched,
+    which is what makes it safe to run on a whole command line rather than on a list of flags.
+    """
+    words = list(argv or [])
+    return words[:1] + [normalize_startup_tag(word) for word in words[1:]]
+
+
+# The flag-list names that are NOT the renamer's to answer, and so must never be the reason a copy
+# starts a console window. `--help` ends a copy wherever it appears, `--console` and `--trace` (`-v`
+# is a short switch and is never folded here) say where a copy's printing goes, and `--gui` says what
+# happens when a console this window started has finished. Each of them is a word about the copy that
+# runs, not about the folder - which is the question this section answers.
+_JOB_NEUTRAL_WORDS = ("help", "h", "console", "trace", "v", "gui")
+
+# The two switches that ARE the album-art job by name. Typed with nothing naming the renamer beside
+# them, they are the whole of what a person came for: `-art D:\Music` is forty covers and no
+# questions, and a run that renamed, tagged and re-encoded the same folder on the side is the three
+# things he asked not to have done. `--redo-art` is here for the same reason - the word says covers.
+# Beside `--renamer` neither of them is read this way: `-r -redoart` is a full run whose covers are
+# done over, which is what that flag was made for.
+_ART_ONLY_WORDS = ("art", "redoart")
+
+
+def _switch_name(word):
+    """One command-line word, folded to the name of the switch it is - or "" when it is not one.
+
+    The same fold `normalize_startup_tag` runs: leading dashes, inner hyphens, underscores and case
+    off. A word that does not open with exactly one dash is not a switch, which is what keeps a folder
+    path out of the answer; `---` is somebody's mistake rather than a third spelling of a flag.
+    """
+    text = str(word or "").strip()
+    if not text.startswith("-") or text.startswith("---"):
+        return ""
+    name = text.lstrip("-").partition("=")[0].strip().lower().replace("_", "-")
+    return name.replace("-", "")
+
+
+def renamer_switch_names():
+    """Every switch whose presence means the renamer console rather than the window.
+
+    Read off `long_switch_names()`, which is read off the flag list itself, so a switch added to the
+    renamer's parser and written into that list starts the console for free. The words in
+    `_JOB_NEUTRAL_WORDS` are left out because they belong to whichever copy is running, and a copy
+    that opened a console because somebody asked for a console to print in would be a program that
+    misread a request for an error log as a request to rewrite a folder.
+    """
+    return tuple(name for name in long_switch_names()
+                 if name.replace("-", "") not in _JOB_NEUTRAL_WORDS)
+
+
+def starts_the_renamer(words):
+    """Whether this command line asked for the renamer - by naming the job, or by naming its switches.
+
+    `--renamer`, `-r` and every dash-shape of `renameronly` have always been the answer. So is every
+    switch of the renamer's own, and that half of the answer is the newer half: `-sub` typed at a
+    prompt used to open the player, find a copy already open, hand the word to it and quit - a command
+    line that looked accepted and did nothing whatever. A word the window cannot answer is not a word
+    to leave the window to ignore, and the only question worth asking of it is which copy can.
+
+    Takes the words after the program's own name, which is what every caller holds.
+    """
+    words = list(words or ())
+    if any(is_renamer_only_arg(word) for word in words):
+        return True
+    answers = {name.replace("-", "") for name in renamer_switch_names()}
+    return any(_switch_name(word) in answers for word in words)
+
+
+def imply_art_switch(words):
+    """The same words, with `--art` added when an art switch was the only job on the line.
+
+    `--art` always means the art pass and nothing else, with or without `--renamer`. `--redo-art`
+    means the art pass alone only when nothing has named the job, because the flag was built to sit on
+    a full run and ask its covers to be done over. Deciding it here, out of the parser, is what lets
+    the parser keep the one meaning it has always had: `--art` present, art only.
+    """
+    words = list(words or ())
+    if any(is_renamer_only_arg(word) for word in words):
+        return words
+    if not any(_switch_name(word) in _ART_ONLY_WORDS for word in words):
+        return words
+    return words + ["--art"]
+
+
+def renamer_words(words):
+    """The words to hand the renamer's parser: the art switch implied where it was meant, and the
+    words that only name the job gone - which a copy already known to be the renamer has no use for."""
+    return [word for word in imply_art_switch(words) if not is_renamer_only_arg(word)]
+
+
+def wants_the_window_back(words):
+    """Whether this console job came from a window that closed itself and is owed a new one."""
+    return any(is_reopen_gui_arg(word) for word in words or ())
+
+
+def without_the_window_word(words):
+    """The words of a copy that opens the window, with `--gui` gone: it is said about the end of a
+    console run, and a window has no console run to end - and Qt would be handed a flag of ours."""
+    return [word for word in (words or ()) if not is_reopen_gui_arg(word)]
+
+
+def ends_without_a_window(words):
+    """Whether a copy started with these words ends with no program window on the screen.
+
+    Two shapes do that, and they are the same hazard. A command line that prints and stops (`--help`
+    and its shapes) leaves nothing behind the moment its printing has been read. A command line that
+    opens the renamer console leaves a console, which is a window of a kind but not the program's -
+    and when the thing that opened it was the program's own window, that window is already closed, so
+    the console closing leaves a person with no program at all. That is the state the `--gui` on
+    `run_mp3_renamer`'s command line exists to prevent, and a relaunch that runs either shape owes the
+    same prevention.
+
+    It is also the question `relaunch_with_tags` already asks when it chooses an interpreter: a copy
+    that prints needs one with somewhere to print. Asked once here, answered twice there.
+    """
+    words = list(words or ())
+    return any(is_help_arg(word) for word in words) or starts_the_renamer(words)
+
+
+# What a startup-tags box may hold that is not the renamer's to answer. `--renamer` and its shapes say
+# which job a copy has, and the copy started for the renamer has already been told; `--help` and its
+# shapes end a copy where they appear, which would make the renamer a program that prints a flag list and
+# closes; `--console` and `--trace` say where a copy's printing goes, which the launcher and the `--trace`
+# the window already sends have settled between them (`-v` is a short switch, and never gets here at all);
+# and `--gui` says what happens when this child's console closes, which the window settles for itself -
+# it is the window that asks, always, and a second ask from the box would be the same ask twice.
+# Left in the box, out of the child.
+_TAGS_NOT_FOR_THE_RENAMER = ("console", "trace", "gui")
+
+
+def renamer_switches_from_startup_tags(text):
+    """The switches a startup-tags box asks for, as the words the renamer's parser answers.
+
+    The renamer runs as a second copy of this program and never reads the settings file, so a flag the
+    window does not hand over is a flag this run does not have - which is the whole reason `-sub` and
+    `-redoart` are worth typing anywhere. Only switches are handed on, because the box also takes a folder
+    path and the folder a renamer run works on is the one in the window's own path box, not a second one
+    left for argparse to choose between; a word that names no flag this program knows is left behind for
+    the same reason. What is kept is folded, deduplicated and left in the order it was typed, and the
+    window puts it after the flags it builds from its settings - so a flag typed on purpose is the one
+    argparse sees last, and the one that wins.
+    """
+    kept = []
+    for word in split_startup_tags(text):
+        if not word.startswith("--") or is_renamer_only_arg(word) or is_help_arg(word):
+            continue
+        name, _, _value = word[2:].partition("=")
+        if name.strip().lower().replace("_", "").replace("-", "") in _TAGS_NOT_FOR_THE_RENAMER:
+            continue
+        if word not in kept:
+            kept.append(word)
+    return kept
+
+
 def cli_help_text():
     """The whole flag list, as one block of text, ready to print.
 
@@ -241,13 +437,19 @@ def cli_help_text():
             lines.append("")
     lines.extend([
         "",
-        "  Two things that are always true of the album-art pass:",
+        "  Three things that are always true of the album-art pass:",
         "",
-        "    A file that already carries a picture is never opened for writing.",
+        "    A file that already carries a picture is not opened, and a recording",
+        "    the folder found no cover for is not asked about again - unless the run",
+        "    was given --redo-art, which is the one flag that asks for both rules back.",
         "",
         "    A cover is never taken from a service whose answer is not about that",
         "    recording: the artist has to be the file's artist and the title the",
         "    file's title, once the (Remastered 2021) and [Official Video] come off.",
+        "",
+        "    An album name is written only into a file that names no album of its own,",
+        "    and only from the same answer the cover came from - it is never asked for",
+        "    on its own, and it never overwrites a name the file already carried.",
         "",
         "  Covers are kept under ~/%s/%s/ - beside your home folder, because"
         % (ART_HOME_FOLDER, ART_CACHE_FOLDER),

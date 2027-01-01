@@ -358,7 +358,6 @@ class BootstrapMixin:
         self.queue_status_changed_signal.connect(self._on_queue_status_changed)
         self.thumbnails_loaded_signal.connect(self._on_thumbnail_loaded)
         self.dl_progress_signal.connect(lambda txt: self.dl_progress_label.setText(txt))
-        self.renamer_finished_signal.connect(self._on_renamer_finished)
         self.host_activity_signal.connect(self._on_host_activity)
         self._probe_results_signal.connect(self._apply_probe_results)
         self.local_list_refresh_signal.connect(self._refresh_local_list_async)

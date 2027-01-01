@@ -19,10 +19,14 @@
 # input() prompts). So the exe decides at startup what it is: with no flag it
 # opens the Qt window; with --help, -help or -h it prints the flag list and ends there, which is
 # answered here rather than inside the program because a windowed process has no stream to print to;
-# with --renamer, -r, or "renameronly" spelled with any number of dashes it allocates a console window
+# with --renamer, -r, "renameronly" spelled with any number of dashes - or with any switch of the
+# renamer's own, --art, --sub, --norm - it allocates a console window
 # for itself and runs the renamer CLI in it. The GUI reaches that half by starting a
 # second copy of itself - see run_mp3_renamer in the .pyw - and so can you, from
-# a terminal or from a shortcut that adds the flag. With --console it opens the
+# a terminal or from a shortcut that adds the flag. That second copy is asked to bring the window
+# back when its console closes (--gui), because the window that started it has closed itself; a
+# renamer started from a terminal never says the word, and so never opens a window on the way out.
+# With --console it opens the
 # window and takes a console along with it, which is how a fault in the installed
 # program is read the way "py yt-msd-gui.pyw" reads one in the source version. With
 # --trace (or -v, or --trace=all) it takes that console too and prints every command
@@ -286,17 +290,18 @@ RENAMER_FLAGS = ("--renamer", "-r", "-renameronly", "--renameronly")
 
 
 def is_renamer_only_arg(arg):
-    """Whether one word on the command line asks for the renamer, however it is spelled.
+    """Whether one word on the command line names the renamer job, however it is spelled.
 
     The same question yt_msd.constants.is_renamer_only_arg asks of the same words, written out
     here for the same reason as the tuple above: this copy decides which job it has before it has
     read anything of the program, and a launcher that cannot start is worse than one that repeats
-    a rule. Every dash-shape of the spelled-out word counts, because a flag that reaches the
+    a rule. Every dash-shape of the spelled-out words counts, because a flag that reaches the
     player instead of the renamer looks exactly like a flag that was ignored.
     """
     if arg in ("--renamer", "-r"):
         return True
-    return str(arg or "").lower().lstrip("-").replace("-", "").replace("_", "") == "renameronly"
+    folded = str(arg or "").lower().lstrip("-").replace("-", "").replace("_", "")
+    return folded in ("renamer", "renameronly")
 
 
 # The flag words that mean "tell me what the flags are and stop", the same tuple as
@@ -313,6 +318,21 @@ def is_help_arg(arg):
     `-help`, `-h` and `--HELP` are one flag, and a folder path a person typed is never mistaken for one.
     """
     return str(arg or "").lower().lstrip("-").replace("_", "") in ("help", "h")
+
+
+def starts_the_console(argv):
+    """Which job this copy was asked for: the renamer's console window, or the program's window.
+
+    The words restated above answer it on their own, and answer it without trusting anything of the
+    program's own modules. Beyond those three words the question is the program's own - which of its
+    switches belong to the renamer and to nothing else - so it is asked of the program, whose flag
+    list is the same list a person is reading while they type. `-art`, `-sub` and `--norm=off` are
+    the renamer's words, and a copy that opened the player instead of the console found a window
+    already open, handed the word to it and ended as though it had done something.
+    """
+    if any(is_renamer_only_arg(arg) for arg in argv):
+        return True
+    return bool({module}.starts_the_renamer(argv))
 
 
 def attach_console():
@@ -377,11 +397,13 @@ def run_renamer():
     attach_console()
     ctypes.windll.kernel32.SetConsoleTitleW("MP3 Renamer")
 
-    # "--renamer", "-r" and "-renameronly" are accepted and dropped so one command line works for
-    # either job. Everything else - the folder, --norm, --auto, --silence-pad,
-    # --norm-threads, --eq, --custom-norm-cmd - is read by the CLI's own argparse,
-    # which is the same code the .pyw runs for "yt-msd-gui.pyw --renamer".
-    sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]
+    # The words that only name the job are accepted and dropped, so one command line works for either
+    # job, and `--art` is added back when a bare `-art` or `-redoart` was the only thing on the line -
+    # both questions asked by the program itself, of the same words, because this is the copy that has
+    # to decide. Everything else - the folder, --norm, --auto, --silence-pad, --norm-threads, --eq,
+    # --custom-norm-cmd, --sub, --gui - is read by the CLI's own argparse, which is the same code the
+    # .pyw runs for "yt-msd-gui.pyw --renamer".
+    sys.argv = [sys.argv[0]] + {module}.renamer_words(sys.argv[1:])
     {module}.run_integrated_renamer_cli()
 
 ENTRY_BLOCK = r\'\'\'
@@ -391,12 +413,15 @@ ENTRY_BLOCK = r\'\'\'
 # and ends there - no window, no tray icon, no watchers - which is the branch that has
 # to come first, because a command line that asks what the flags are should not have to
 # answer a folder picker to find out; with --renamer, -r, or "renameronly" spelled with any number
-# of dashes it opens a
+# of dashes - or with any switch of the renamer's own, --art, --sub, --norm - it opens a
 # console and runs the renamer CLI in it; with --console it opens the GUI window and takes a
 # console along with it, which is how an error in the installed program is read the
 # way it is read when the .pyw is run from a terminal. --trace (or -v, or --trace=all)
 # asks for that same console: a trace line nobody can read is work thrown away, so
-# asking for the account of every command is also asking for somewhere to print it.
+# asking for the account of every command is also asking for somewhere to print it. And
+# --gui says a window is owed at the end of this copy: on a renamer console, because the window that
+# pressed the button has already closed itself, and on a printed flag list, because Settings'
+# "Relaunch Now" closes a window in order to show that list. Either way, the program comes back.
 # The entry block - the .pyw's own, copied here - is what drops these flags from the
 # arguments.
 if any(is_help_arg(arg) for arg in sys.argv[1:]):
@@ -412,8 +437,14 @@ if any(is_help_arg(arg) for arg in sys.argv[1:]):
             input("Press ENTER to close... ")
         except Exception:
             pass
+    # A copy that only printed a list never opened a window, so `--gui` on its line is a window still
+    # owed - Settings' "Relaunch Now" closes a window in order to start this copy, and a program that
+    # shut itself to show a flag list and stayed shut is a program that vanished. Asked of the same
+    # function the renamer branch answers, so the two halves cannot disagree about the promise.
+    if {module}.wants_the_window_back(sys.argv[1:]):
+        {module}.reopen_program_window()
     sys.exit(0)
-elif any(is_renamer_only_arg(arg) for arg in sys.argv[1:]):
+elif starts_the_console(sys.argv[1:]):
     run_renamer()
 else:
     if any(arg in ("--console", "--trace", "-v") or arg.startswith("--trace=") for arg in sys.argv[1:]):

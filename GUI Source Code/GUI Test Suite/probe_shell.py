@@ -781,22 +781,29 @@ check("SH-D18 the cache sweep's timer is stopped with every other timer, so a sw
       and any("phone_copy_sweep_timer" in line for _offset, line in _shutdown_body),
       [line.strip() for _offset, line in _shutdown_body if "timer" in line][:6])
 
-# The renamer-only flag is typed by a hand, and a hand does not choose between one dash and two. The
+# The renamer's words are typed by a hand, and a hand does not choose between one dash and two. The
 # mistake is not a typo's usual nothing either: the copy opens the player instead, finds a copy of
 # itself already open, hands its words to it and quits as if it had done the job - so the entry block
-# folds the word's dashes before it decides, and drops the flag with the same question.
+# asks one question, of the flag list itself, before it decides what kind of copy this is, and the
+# words that only name the job are dropped by that same answer rather than a second list of them.
+from yt_msd.constants import RENAMER_ONLY_FLAGS as _JOB_WORDS          # noqa: E402
+from yt_msd.constants import is_renamer_only_arg as _is_job_word       # noqa: E402
+
 _renamer_flag_at = next((i for i, line in enumerate(_entry_lines)
-                         if "any(is_renamer_only_arg(a) for a in sys.argv[1:])" in line), None)
+                         if "starts_the_renamer(sys.argv[1:])" in line), None)
 _renamer_drop_at = next((i for i, line in enumerate(_entry_lines)
-                         if "sys.argv = [a for a in sys.argv if not is_renamer_only_arg(a)]" in line), None)
-check("SH-D19 the renamer-only branch folds the flag's dashes, so --renameronly and -renameronly and --Renamer_Only every open the renamer and none of them opens the window",
+                         if "renamer_words(sys.argv[1:])" in line), None)
+check("SH-D19 the renamer branch folds the flag's dashes before it decides, so --renameronly and -renameronly and --Renamer_Only and -renamer every open the renamer and none of them opens the window",
       _renamer_flag_at is not None and _renamer_drop_at is not None
       and _renamer_flag_at < _renamer_drop_at < min(_builds)
-      and all(mod.is_renamer_only_arg(_flag) for _flag in
-              mod.RENAMER_ONLY_FLAGS + ("--Renamer_Only", "--renamer-only", "-RenamerOnly"))
-      and not any(mod.is_renamer_only_arg(_word) for _word in
+      and callable(getattr(mod, "starts_the_renamer", None))
+      and all(_is_job_word(_flag) for _flag in
+              _JOB_WORDS + ("--Renamer_Only", "--renamer-only", "-RenamerOnly",
+                            "-renamer", "-RENAMER", "--Renamer"))
+      and not any(_is_job_word(_word) for _word in
                   ("--console", "--trace=all", "", None, "C:\\Music\\My renamer only songs")),
-      (_renamer_flag_at, _renamer_drop_at, min(_builds), mod.RENAMER_ONLY_FLAGS))
+      (_renamer_flag_at, _renamer_drop_at, min(_builds),
+       [getattr(mod, "starts_the_renamer", None)]))
 
 # --help is answered twice, on purpose: by the entry block, which is what a copy started from a terminal
 # reaches, and by the launcher the packaged exe runs (build_gui_exe.py), because a windowed exe has no
@@ -807,8 +814,9 @@ check("SH-D19 the renamer-only branch folds the flag's dashes, so --renameronly 
 # person away convinced they had typed it correctly.
 from yt_msd.cli_help import cli_help_text as _cli_help_text          # noqa: E402
 from yt_msd import cli_help as _cli_help                              # noqa: E402  (the print itself)
-from yt_msd.constants import HELP_FLAGS as _HELP_FLAGS               # noqa: E402
-from yt_msd.constants import RENAMER_ONLY_FLAGS as _RENAMER_FLAGS    # noqa: E402
+from yt_msd.constants import HELP_FLAGS as _HELP_FLAGS                # noqa: E402
+from yt_msd.constants import RENAMER_ONLY_FLAGS as _RENAMER_FLAGS     # noqa: E402
+from yt_msd.constants import REOPEN_GUI_FLAGS as _WINDOW_FLAGS        # noqa: E402
 
 _help_flag_at = next((i for i, line in enumerate(_entry_lines)
                       if "any(is_help_arg(a) for a in sys.argv[1:])" in line), None)
@@ -845,17 +853,18 @@ _parser_flags = set(re.findall(r"parser\.add_argument\('(--[a-z-]+)'", _renamer_
 _launcher_flags = {"--console", "--trace", "--from-musicbee", "-v"}
 check("SH-D22 every flag the help screen prints is a flag some part of this program answers, and every flag the renamer's own parser builds is printed there - a list that names a dead flag or hides a live one is a list nobody can trust",
       bool(_printed) and _printed <= (_parser_flags | _launcher_flags
-                                      | set(_HELP_FLAGS) | set(_RENAMER_FLAGS))
+                                      | set(_HELP_FLAGS) | set(_RENAMER_FLAGS) | set(_WINDOW_FLAGS))
       and _parser_flags <= _printed and {"--art", "--fetch-art"} <= _printed
+      and set(_WINDOW_FLAGS) <= _printed
       and '"-v"' in (Path(SRC_DIR) / "yt_msd" / "util" / "trace.py").read_text(encoding="utf-8"),
       ("printed-but-not-answered",
        sorted(_printed - (_parser_flags | _launcher_flags
-                          | set(_HELP_FLAGS) | set(_RENAMER_FLAGS))),
+                          | set(_HELP_FLAGS) | set(_RENAMER_FLAGS) | set(_WINDOW_FLAGS))),
        "answered-but-hidden", sorted(_parser_flags - _printed)))
 
 _launcher_src = (Path(SRC_DIR).parent / "build_gui_exe.py").read_text(encoding="utf-8")
 _l_help_at = _launcher_src.find("if any(is_help_arg(arg) for arg in sys.argv[1:]):")
-_l_renamer_at = _launcher_src.find("elif any(is_renamer_only_arg(arg) for arg in sys.argv[1:]):")
+_l_renamer_at = _launcher_src.find("elif starts_the_console(sys.argv[1:]):")
 _l_branch = (_launcher_src[_l_help_at:_l_renamer_at]
              if _l_help_at >= 0 and _l_renamer_at > _l_help_at else "")
 check("SH-D23 the launcher the packaged exe runs answers the same three words ahead of the renamer branch and prints the program's own words rather than a second copy of them, holding open the console it had to make for itself - the exe is the half with somewhere to print, and a list that vanishes in the same blink is a list nobody had the chance to read",
@@ -954,9 +963,212 @@ check("SH-D29c a space inside a path is a word break until the path is put betwe
       and split_startup_tags('--renameronly "D:\\My Music') == ["--renameronly", "D:\\My Music"],
       split_startup_tags('--renameronly "D:\\My Music'))
 
-# ===========================================================================
-# SH-E: the seams these checks reach, and everything handed back
-# ===========================================================================
+# `-sub` and `-redoart` are typed the way every other tag in that box is typed - one dash, any case - and
+# reach the renamer's parser as `--sub` and `--redo-art`. This is the check that the two new words are
+# actually in `folded_switch_names()`, which is built out of the flag list: a flag that was added to the
+# parser and left out of the list would fold back on itself unchanged, the renamer would call it an
+# unknown option, and the copy that was started to redo forty covers would print an error and close.
+_d_sub_redo = {"--sub", "--redo-art"}
+check("SH-D30 the two shapes a hand writes `-sub` and `-redoart` in are answered by the two words the renamer's parser builds, and both of them are printed by the flag list that a person is looking at while he types them",
+      split_startup_tags("-sub -redoart -Sub -REDO_ART")
+      == ["--sub", "--redo-art", "--sub", "--redo-art"]
+      and _d_sub_redo <= _parser_flags and _d_sub_redo <= _printed,
+      (split_startup_tags("-sub -redoart -Sub -REDO_ART"),
+       sorted(_d_sub_redo - _parser_flags), sorted(_d_sub_redo - _printed)))
+
+# `-sub` is one flag and not four, which is only a promise until something checks that every pass in the
+# run is given the answer. Read off the renamer's own text: the passes it starts, and the hand-written
+# folder listing it used to do in two places of its own - the listing is what would have kept saying "the
+# top folder only" after the flag said otherwise, and a rename that went into the subfolders while the
+# loudness pass stayed out of them is the one mistake this flag exists to make impossible.
+_artwork_src = (Path(SRC_DIR) / "yt_msd" / "audio" / "artwork.py").read_text(encoding="utf-8")
+_normalize_src = (Path(SRC_DIR) / "yt_msd" / "audio" / "normalize.py").read_text(encoding="utf-8")
+check("SH-D31 every pass the renamer starts is handed the subfolders answer, and no pass answers the folder question for itself anywhere - because two passes disagreeing about which files are in the run is the mistake `-sub` could otherwise make, and the loudness pass is the one that cannot be undone",
+      _renamer_src.count("include_subfolders=include_subfolders)") >= 5
+      and "folder.iterdir()" not in _renamer_src and "folder_path.iterdir()" not in _renamer_src
+      and "folder_path.iterdir()" not in _normalize_src
+      and all(needle in _renamer_src
+              for needle in ("clean_and_tag_files(", "run_loudness_normalization(", "run_art_pass(",
+                             "from yt_msd.audio.folders import audio_files"))
+      and "from yt_msd.audio.folders import audio_files" in _artwork_src
+      and "from yt_msd.audio.folders import audio_files" in _normalize_src,
+      (_renamer_src.count("include_subfolders=include_subfolders)"),
+       sorted(needle for needle in ("folder.iterdir()", "folder_path.iterdir()")
+              if needle in _renamer_src + _normalize_src)))
+
+# And `-redoart`, which is the flag that asks for two rules back at once - the rule about a file that
+# already has a picture, and the rule about a recording this machine already asked about. Both halves are
+# checked here in the pass's own text, because a redo that started over in the files and not in the cache
+# is the confusing one: it writes the same cover the cache already held and calls it a redo.
+check("SH-D32 -redo-art is the one thing that opens a file that already carries a picture, and it is also what makes the pass ask the storefronts again instead of reading the answer the last run left in the index",
+      "redo=False" in _artwork_src and "already is not None and not redo" in _artwork_src
+      and "None if redo else cache.state(key)" in _artwork_src
+      and 'counts["replaced"]' in _artwork_src
+      and "replaced = already is not None" in _artwork_src,
+      [needle for needle in ("already is not None and not redo",
+                             "None if redo else cache.state(key)", 'counts["replaced"]')
+       if needle not in _artwork_src])
+
+# The box and the renamer, joined at last. Everything above is about a tag reaching *a copy of the
+# window*. The renamer is a different copy, started by a button out of a command line built from the
+# window's settings - so a flag that only ever reaches the window is a flag a person typed for nothing,
+# and a flag typed straight into a terminal is a word that parser has never heard of. Two halves to
+# check, then: the window handing the box's switches to the child it starts, and the renamer folding the
+# shape a hand types into the shape its own parser answers.
+from yt_msd.cli_help import (fold_command_line,                    # noqa: E402  (the same folding, given
+                             renamer_switches_from_startup_tags)   #        a whole command line instead)
+_box_line = r"-sub -redoart --renameronly D:\My Music --help --console --trace=all -v --norm=off -sub"
+check("SH-D33 the switches a person holds in the startup-tags box are handed to the renamer copy, while the folder he typed beside them, the word that says which job a copy has, the word that ends a copy and the words that say where its printing goes are left in the box - where the window is the only thing that can answer them without contradicting itself",
+      renamer_switches_from_startup_tags(_box_line) == ["--sub", "--redo-art", "--norm=off"]
+      and renamer_switches_from_startup_tags("") == []
+      and renamer_switches_from_startup_tags("--renameronly D:\\Music") == [],
+      renamer_switches_from_startup_tags(_box_line))
+_box_forward_at = [offset for offset, line in _forward_body
+                   if "renamer_switches_from_startup_tags(" in line]
+_settings_last_at = [offset for offset, line in _forward_body if "--art-source=" in line]
+check("SH-D33b and the window really does put them on that child's command line - after the flags it builds from its own settings, which is what makes a flag typed on purpose the one argparse sees last and the one it obeys",
+      len(_box_forward_at) == 1 and bool(_settings_last_at)
+      and _box_forward_at[0] > _settings_last_at[0]
+      and "relaunch_tags" in "".join(line for _offset, line in _forward_body),
+      (_box_forward_at, _settings_last_at))
+check("SH-D34 a terminal's command line is folded the way the box's one line is, so `-sub` and `-redoart` typed at a prompt reach the parser as the two words it builds - and the folder typed beside them, the short switches, and the words this version has never heard of come back exactly as they went in",
+      fold_command_line(["yt-msd-gui.exe", "-renameronly", "D:\\My Music", "-sub", "-redoart",
+                         "-norm=off", "-v", "--no-such-flag-yet"])
+      == ["yt-msd-gui.exe", "--renameronly", "D:\\My Music", "--sub", "--redo-art", "--norm=off",
+          "-v", "--no-such-flag-yet"]
+      and "sys.argv = fold_command_line(sys.argv)" in _renamer_src,
+      fold_command_line(["p", "-sub", "-redoart"]))
+
+# ---------------------------------------------------------------------------
+# Which command line belongs to which half of the program. Three words used to be the whole of the
+# answer, and everything else the renamer owns - `-art`, `-sub`, `--norm=off` - opened the player
+# instead: it found a window already open, handed the word to it, and ended as if it had done the job.
+# The answer is the flag list's own now, and it is asked twice - by the launcher inside the packaged
+# exe, and by the entry block a copy started from source reaches.
+# ---------------------------------------------------------------------------
+from yt_msd.cli_help import (renamer_switch_names, renamer_words, starts_the_renamer,   # noqa: E402
+                             wants_the_window_back, without_the_window_word)
+
+_ART_WORDS = ("-art", "--art", "-ART", "--Art", "-redoart", "--redo-art", "--REDO_ART",
+              "-Redo_Art", "-redo-art", "--redoart")
+_RENAMER_SWITCHES = ("--sub", "-sub", "--norm=off", "-norm=ask", "--fetch-art=off",
+                     "--art-source=apple", "--silence-pad=3", "--silence-trim=off",
+                     "--norm-threads=4", "--auto", "--custom-norm-cmd=loudnorm=I=-16",
+                     "--from-musicbee", "-Silence-Pad=2.5")
+_COPY_WORDS = ("--help", "-h", "-help", "--HELP", "--console", "--trace", "--trace=all", "-v",
+               "-gui", "--gui", "", None, "D:\\Music", "C:\\Music\\help me maybe",
+               "--no-such-flag-yet", "-D:\\Music")
+check("SH-D35 the two art switches are the renamer's own words, so -art or -redoart typed alone opens the console and means the covers and nothing else - while --redo-art beside --renamer keeps the meaning it was built for, a full run whose covers are done over",
+      all(starts_the_renamer([_w]) for _w in _ART_WORDS)
+      and renamer_words(["-art"]) == ["-art", "--art"]
+      and renamer_words(["-redoart"]) == ["-redoart", "--art"]
+      and renamer_words(["--renamer", "-art"]) == ["-art"]
+      and renamer_words(["-r", "-redoart"]) == ["-redoart"]
+      and renamer_words(["--renameronly"]) == []
+      and renamer_words(["-renamer", "-sub", "-redoart"]) == ["-sub", "-redoart"],
+      [_w for _w in _ART_WORDS if "--art" not in renamer_words([_w])])
+check("SH-D36 and every switch the renamer's own parser builds opens that console, so -sub or --norm=off at a prompt runs the renamer rather than opening a window that has no use for the word",
+      all(starts_the_renamer([_w]) for _w in _RENAMER_SWITCHES)
+      and {_flag[2:].replace("-", "") for _flag in _parser_flags} <= {_name.replace("-", "")
+                                                                      for _name in renamer_switch_names()},
+      sorted(_flag for _flag in _parser_flags if not starts_the_renamer([_flag])))
+check("SH-D37 while the words that only say what a copy prints, or when it stops, never open a console - a program that went and rewrote a folder because somebody asked for an error log would be the worse kind of helpful",
+      not any(starts_the_renamer([_w]) for _w in _COPY_WORDS)
+      and set(_cli_help._JOB_NEUTRAL_WORDS) == {"help", "h", "console", "trace", "v", "gui"},
+      [_w for _w in _COPY_WORDS if starts_the_renamer([_w])])
+check("SH-D38 --gui is said once, by the window, and only about the end of a console run: the flag list prints it, the startup-tags box cannot repeat it, a window never carries it down to Qt, and the renamer is the copy that reads it",
+      set(_WINDOW_FLAGS) <= _printed
+      and "--gui" not in renamer_switches_from_startup_tags("-sub -gui --redoart -console")
+      and without_the_window_word(["yt-msd-gui.exe", "--gui", "--console"])
+      == ["yt-msd-gui.exe", "--console"]
+      and wants_the_window_back(["--renamer", "D:\\Music", "--gui"])
+      and not wants_the_window_back(["--renamer", "D:\\Music"])
+      and not starts_the_renamer(["--gui"]),
+      renamer_switches_from_startup_tags("-sub -gui --redoart -console"))
+check("SH-D39 and both dispatchers ask that one question - the launcher the packaged exe runs and the entry block a terminal reaches - rather than writing the list of the renamer's words down a third time",
+      "def starts_the_console(argv):" in _launcher_src
+      and "{module}.starts_the_renamer(argv)" in _launcher_src
+      and "{module}.renamer_words(sys.argv[1:])" in _launcher_src
+      and _renamer_flag_at is not None and _renamer_drop_at is not None,
+      [_line.strip() for _line in _launcher_src.splitlines() if "renamer" in _line][:4])
+
+# The question a relaunch asks, which is not "what kind of copy is this" but "will there be a program
+# left on the screen when it finishes". A flag list printed and a console closed both end with nothing
+# in front of the person, and the copy that closed its own window to start either one is the copy that
+# has to promise the window back - while words that open the window as usual must not be given it, or
+# every close of the program starts a second one.
+check("SH-D40 and the one question a relaunch asks - does this command line end with no window in front of it - is answered the same way for the printed list and for the console, and not at all for a word that opens the window, because a window owed a window is a program that starts itself again every time it is closed",
+      all(_cli_help.ends_without_a_window([_w]) for _w in
+          ("--help", "-h", "-HELP", "--HELP", "-renamer", "--renamer", "-r", "-renameronly",
+           "-sub", "-art", "-redoart", "-norm=off", "-fetch-art"))
+      and not _cli_help.ends_without_a_window([])
+      and not _cli_help.ends_without_a_window(["--console", "--trace", "--trace=all", "-v",
+                                               "--gui", "D:\\Music", "--no-such-flag-yet"]),
+      sorted([_w for _w in ("--help", "-h", "-renameronly", "-sub", "-art")
+              if not _cli_help.ends_without_a_window([_w])]
+             + [_w for _w in ("--console", "--gui", "D:\\Music", "")
+                if _cli_help.ends_without_a_window([_w])]))
+
+
+# ---------------------------------------------------------------------------
+# Which storefront a cover is looked up from is a setting. Until now it reached the renamer only on the
+# command line a window writes - so `-redoart` sitting in the startup-tags box, `-art` typed at a prompt or
+# a shortcut holding `-sub` started a copy that builds no window, found nothing naming the storefronts, and
+# answered for itself with the parser's own `auto`: Apple, then Deezer, no waiting, whatever Settings said.
+# The console copy already reads one setting out of the file beside the program for exactly that reason -
+# `_saved_renamer_folder`, so the folder picker opens where the last run left off - and this is the second.
+# ---------------------------------------------------------------------------
+from yt_msd.constants import normalize_art_source          # noqa: E402
+from yt_msd.audio import renamer as _renamer_mod           # noqa: E402  (the copy the program calls)
+_cli_text = (Path(SRC_DIR) / "yt_msd" / "cli_help.py").read_text(encoding="utf-8")
+_art_settings = Path(HERE) / "copy" / "shell_fixture" / "art_source_settings"
+_art_settings.mkdir(parents=True, exist_ok=True)
+_art_settings_file = _art_settings / "gui_config.json"
+
+
+def _saved_answer(contents):
+    """What the settings beside the program say about storefronts, when they hold `contents`.
+
+    `None` for the case that matters most on a fresh machine: no settings file at all.
+    """
+    if contents is None:
+        if _art_settings_file.exists():
+            _art_settings_file.unlink()
+    else:
+        _art_settings_file.write_text(contents, encoding="utf-8")
+    with seam.patched("program_folder", lambda: str(_art_settings)):
+        return _renamer_mod._saved_art_source()
+
+
+check("SH-D41 a renamer copy that no window started asks the settings beside the program where a cover should come from - the same file, read the same narrow way, that already says which folder the picker should open - and answers nothing at all for every way there is of settings not saying it, while a value a hand would type is folded to a mode rather than dropped to auto",
+      _saved_answer('{"album_art_source": "apple-first"}') == "apple-first"
+      and _saved_answer('{"album_art_source": "deezer"}') == "deezer"
+      and _saved_answer('{"album_art_source": 7}') == "7"
+      and _saved_answer("{}") == ""
+      and _saved_answer('{"album_art_source": ""}') == ""
+      and _saved_answer('{"renamer_path": "D:\\\\Music"}') == ""
+      and _saved_answer("not json at all") == ""
+      and _saved_answer("[1, 2]") == ""
+      and _saved_answer(None) == ""
+      and _saved_answer('{"album_art_source": "Apple First"}') == "Apple First"
+      and [normalize_art_source(_saved_answer(_v)) for _v in
+           (None, "not json at all", "{}", '{"album_art_source": "Apple First"}')]
+      == ["auto", "auto", "auto", "apple-first"],
+      [_saved_answer(_v) for _v in (None, "{}", "not json at all")])
+check("SH-D42 and that answer is a default rather than an override: the switch is unset until somebody asks for it, the settings are read once and only into the one variable both art passes read, and a flag typed on the line is still the one argparse obeys - which is why the window goes on naming the switch on every command line it writes, and the flag list says what leaving it out now means",
+      "parser.add_argument('--art-source', default=None" in _renamer_src
+      and "art_source = normalize_art_source(args.art_source or _saved_art_source())" in _renamer_src
+      and _renamer_src.count("_saved_art_source()") == 2
+      and "def _saved_art_source()" in _renamer_src
+      and "run_art_pass(folder, source_mode=art_source" in _renamer_src
+      and _renamer_src.count("source_mode=art_source") == 2
+      and "--art-source=auto|apple-first|apple|deezer" in _cli_text
+      and "Left out, this is the" in _cli_text,
+      [needle for needle in ("parser.add_argument('--art-source', default=None",
+                             "art_source = normalize_art_source(args.art_source or _saved_art_source())")
+       if needle not in _renamer_src])
+
+
 def shares_a_holder(*names):
     """The modules that hold every one of `names`, so a caller and what it calls can be followed."""
     return set.intersection(*(set(seam.owned_by(name)) for name in names))

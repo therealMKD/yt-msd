@@ -861,13 +861,15 @@ lifted_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),   # the
                           APPLE_BODY_ROW, APPLE_COVER_ROW])                # the second re-ask: it lifted
 lifted_apple = mode_chain(constants_mod.ART_SOURCE_APPLE, lifted_web)
 lifted_apple_cover = lifted_apple.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
-check("AR-62 a limit on the only storefront is waited out, the same recording is asked again, and the cover is still the one used",
+check("AR-62 a limit on the only storefront is waited out and the same recording asked again - and the second wait is the measured cool-off, not the first wait over again",
       lifted_apple_cover == JPEG_ONE and lifted_apple.outcome == OUTCOME_FOUND
       and lifted_apple.retired == [] and lifted_apple.limited is False
-      and lifted_apple.waited == 2 * constants_mod.ART_LIMIT_POLL_SECONDS
+      and lifted_apple.waited == (constants_mod.ART_LIMIT_POLL_SECONDS
+                                  + constants_mod.ART_LIMIT_COOL_OFF_SECONDS)
       and lifted_apple.reasks == 2
-      and lifted_web.slept.count(constants_mod.ART_LIMIT_POLL_SECONDS) == 2
-      and lifted_apple.report == "apple=rate_limited apple=still_rate_limited apple=found"
+      and lifted_web.slept.count(constants_mod.ART_LIMIT_POLL_SECONDS) == 1
+      and lifted_web.slept.count(constants_mod.ART_LIMIT_COOL_OFF_SECONDS) == 1
+      and lifted_apple.report == "apple=rate_limited apple=found"
       and asks_of(lifted_web, "api.deezer.com") == 0,
       "slept=%r waited=%s reasks=%s report=%r" % (lifted_web.slept, lifted_apple.waited,
                                                   lifted_apple.reasks, lifted_apple.report))
@@ -879,38 +881,66 @@ deezer_lifted = mode_chain(constants_mod.ART_SOURCE_DEEZER, deezer_lifted_web)
 deezer_lifted_cover = deezer_lifted.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
 check("AR-63 the same waiting happens in front of Deezer alone, and Apple is not the answer to a Deezer limit",
       deezer_lifted_cover == JPEG_ONE and deezer_lifted.outcome == OUTCOME_FOUND
-      and deezer_lifted.waited == 2 * constants_mod.ART_LIMIT_POLL_SECONDS
+      and deezer_lifted.waited == (constants_mod.ART_LIMIT_POLL_SECONDS
+                                   + constants_mod.ART_LIMIT_COOL_OFF_SECONDS)
       and deezer_lifted.reasks == 2
-      and deezer_lifted.report == "deezer=rate_limited deezer=still_rate_limited deezer=found"
+      and deezer_lifted.report == "deezer=rate_limited deezer=found"
       and asks_of(deezer_lifted_web, "itunes.apple.com") == 0,
       "slept=%r report=%r apple=%d" % (deezer_lifted_web.slept, deezer_lifted.report,
                                        asks_of(deezer_lifted_web, "itunes.apple.com")))
+
+def apple_row(artist, title):
+    """An Apple search answer naming one recording, pointing at the picture `APPLE_COVER_ROW` serves. A
+    fixture that waits a storefront out and expects a cover has to be asked about a record the storefront
+    can be made to have: the shared `APPLE_BODY_ROW` names Adele, and a file tagged `Alone Set` is not
+    Adele, so the answer the gate passes for one is a refusal for the other."""
+    return ("itunes.apple.com/search",
+            CoverAnswer(200, json.dumps({"results": [{
+                "artistName": artist, "trackName": title,
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/x/100x100bb.jpg"}]}).encode("utf-8")))
+
 
 alone_folder = FIX / "alone"
 alone_folder.mkdir(parents=True, exist_ok=True)
 for track in range(2):
     tagged("alone/t%d.mp3" % track, ".mp3", "Alone Set", "Track %d" % track)
-alone_web = FakeWeb([("itunes.apple.com/search", CoverAnswer(429))])
+
+# The shipped ladder spent out in full, and then spent out again. One round of it is `ART_LIMIT_WAIT_SECONDS`
+# of patience - four asks and three waits - and what follows a round that came to nothing is not the file
+# being let go: it is `ART_LIMIT_REST_SECONDS` of saying nothing, and the same file asked again from the top
+# of the chain. The first file here needs three rounds and the second needs two, which is the whole of the
+# point - a storefront having a bad five minutes has never once been a reason to leave a file bare.
+alone_refused = [("itunes.apple.com/search", CoverAnswer(429))]
+alone_round = [constants_mod.ART_LIMIT_POLL_SECONDS, constants_mod.ART_LIMIT_COOL_OFF_SECONDS,
+               constants_mod.ART_LIMIT_COOL_OFF_SECONDS * constants_mod.ART_LIMIT_GROWTH]
+alone_rest = constants_mod.ART_LIMIT_REST_SECONDS
+alone_web = FakeWebOnce(alone_refused * 8 + [apple_row("Alone Set", "Track 0"), APPLE_COVER_ROW]
+                        + alone_refused * 4 + [apple_row("Alone Set", "Track 1"), APPLE_COVER_ROW])
 alone_cache = ArtworkCache(folder=FIX / "cache-alone")
 alone_spoken = []
 alone_counts = run_art_pass(alone_folder, cache=alone_cache, say=alone_spoken.append,
                             source_mode=constants_mod.ART_SOURCE_APPLE, fetch=alone_web.fetch,
                             sleep=alone_web.sleep, clock=alone_web.clock)
-alone_asks = 1 + int(constants_mod.ART_LIMIT_WAIT_SECONDS // constants_mod.ART_LIMIT_POLL_SECONDS)
-check("AR-64 through the pass, one storefront at its limit is waited out to the shipped ceiling and said the whole way - then costs one file, and not the folder",
-      alone_counts["rate_limited"] == 2 and alone_counts["added"] == 0
+alone_slept = (alone_round + [alone_rest]) * 3      # three waited-out rounds across the two files
+alone_round_cost = sum(alone_round) + alone_rest    # what one round of waiting and its rest comes to
+check("AR-64 through the pass, a storefront at its limit is waited out, rested for and asked again - as many times as it takes, and the folder ends with both of its covers",
+      alone_counts["added"] == 2 and alone_counts["rate_limited"] == 0
       and alone_counts["not_found"] == 0 and alone_counts["failed"] == 0
-      and asks_of(alone_web, "itunes.apple.com") == alone_asks
+      and asks_of(alone_web, "itunes.apple.com/search") == 14
       and asks_of(alone_web, "api.deezer.com") == 0
-      and alone_web.slept.count(constants_mod.ART_LIMIT_POLL_SECONDS) == alone_asks - 1
-      and len([line for line in alone_spoken if " is at its limit - waiting " in line]) == alone_asks - 1
-      and any(" still at its limit after " in line for line in alone_spoken)
-      and alone_cache.state(cover_key("Alone Set", "Track 0")) is None
-      and alone_cache.state(cover_key("Alone Set", "Track 1")) is None
-      and art_summary_line(alone_counts) == "Album art: 2 skipped while a music service was at its limit",
-      "counts=%r apple=%d slept=%d spoken=%r"
-      % (alone_counts, asks_of(alone_web, "itunes.apple.com"),
-         alone_web.slept.count(constants_mod.ART_LIMIT_POLL_SECONDS), alone_spoken))
+      and [nap for nap in alone_web.slept if nap >= constants_mod.ART_LIMIT_MIN_SECONDS] == alone_slept
+      and sum(1 for line in alone_spoken if " and asking it again (" in line) == 9
+      and sum(1 for line in alone_spoken
+              if "asking this file again (attempt " in line) == 3
+      and any("keeping quiet %.0f s and asking this file again" % alone_rest in line
+              for line in alone_spoken)
+      and any("waited %.0f s in 3 tries" % (alone_round_cost * 2) in line for line in alone_spoken)
+      and any("waited %.0f s in 2 tries" % alone_round_cost in line for line in alone_spoken)
+      and alone_cache.state(cover_key("Alone Set", "Track 0")) == OUTCOME_FOUND
+      and alone_cache.state(cover_key("Alone Set", "Track 1")) == OUTCOME_FOUND
+      and art_summary_line(alone_counts) == "Album art: 2 added",
+      "counts=%r apple=%d slept=%r spoken=%r"
+      % (alone_counts, asks_of(alone_web, "itunes.apple.com/search"), alone_web.slept, alone_spoken))
 
 modes_folder = FIX / "modes"
 modes_folder.mkdir(parents=True, exist_ok=True)
@@ -924,14 +954,182 @@ check("AR-65 the pass says which storefronts it is about to ask, in Settings' ow
                        "Album art: Deezer only", "Album art: Apple, then Deezer"],
       repr(modes_spoken))
 
-check("AR-66 what the pass says next about a refused storefront is the promise that chain keeps, and the two shapes of that promise are different sentences",
+check("AR-66 what the pass says next about a refused storefront is the promise that chain keeps, and the two shapes of that promise are different sentences - the one that waits promises the file is asked again",
       default_chain().retry_words == ("that service is set aside and asked again in %d tracks"
                                       % constants_mod.ART_SOURCE_RETRY_TRACKS)
       and default_chain("deezer").retry_words != default_chain().retry_words
       and "waited out" in default_chain("deezer").retry_words
-      and "%d s at a time" % int(constants_mod.ART_LIMIT_POLL_SECONDS) in default_chain("deezer").retry_words
-      and any("waited out" in line for line in alone_spoken),
+      and ("%d s, then %d s" % (int(constants_mod.ART_LIMIT_POLL_SECONDS),
+                                 int(constants_mod.ART_LIMIT_COOL_OFF_SECONDS))
+           in default_chain("deezer").retry_words)
+      and ("%d minutes more of quiet" % int(constants_mod.ART_LIMIT_REST_SECONDS // 60)
+           in default_chain("deezer").retry_words)
+      and ("up to %d goes at one file" % constants_mod.ART_LIMIT_MAX_ROUNDS
+           in default_chain("deezer").retry_words)
+      and any("asking this file again (attempt 2)" in line for line in alone_spoken),
       (default_chain().retry_words, default_chain("deezer").retry_words))
+
+# ------------------------------------------------------------------- the waits a limit costs
+# What these four pin is the shape of a wait - measured rather than guessed. Apple answers a folder that
+# has asked too fast with a 429 naming a handful of seconds and a 403 naming nothing at all, and the only
+# wait that reliably gets a folder moving again is a minute of saying nothing. Probed on the 31st of
+# December 2026: sixty asks in a flood got twenty-five answers; the same folder then knocking every five
+# seconds through the block that followed was still being refused two and a half minutes later, one answer
+# slipping through every half minute; the same twelve asks after sixty seconds of quiet went through
+# twelve out of twelve. `ART_LIMIT_COOL_OFF_SECONDS` is that minute, and these checks are its shape.
+
+named_wait_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429, retry_after=6.0)),
+                              ("itunes.apple.com/search", CoverAnswer(429)),
+                              APPLE_BODY_ROW, APPLE_COVER_ROW])
+named_wait_chain = mode_chain(constants_mod.ART_SOURCE_APPLE, named_wait_web)
+named_wait_cover = named_wait_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-91 a refusal that names the wait it wants is obeyed, and the wait after it is the measured cool-off and not the named one over again",
+      named_wait_cover == JPEG_ONE and named_wait_chain.outcome == OUTCOME_FOUND
+      and named_wait_chain.waited == (6.0 + constants_mod.ART_LIMIT_COOL_OFF_SECONDS)
+      and named_wait_web.slept.count(6.0) == 1
+      and named_wait_web.slept.count(constants_mod.ART_LIMIT_COOL_OFF_SECONDS) == 1
+      and named_wait_chain.report == "apple=rate_limited apple=found",
+      "slept=%r waited=%s report=%r" % (named_wait_web.slept, named_wait_chain.waited,
+                                        named_wait_chain.report))
+
+soon_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429, retry_after=1.0)),
+                        APPLE_BODY_ROW, APPLE_COVER_ROW])
+soon_chain = mode_chain(constants_mod.ART_SOURCE_APPLE, soon_web)
+soon_cover = soon_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+far_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429, retry_after=600.0)),
+                       ("itunes.apple.com/search", CoverAnswer(429, retry_after=600.0))])
+# Built by hand and told not to rest, because this is the check that looks at one round of the ladder and
+# nothing past it: a chain at the shipped `rest_seconds` would keep quiet for the rest and ask the same file
+# again, which is `AR-95`'s subject and would have this one sitting through a second round to say the same
+# sentence twice. `rest_seconds=0` is the seam that lets a caller give a file up instead.
+far_chain = ChainOfSources([AppleSource(fetch=far_web.fetch, sleep=far_web.sleep,
+                                        clock=far_web.clock)], rest_seconds=0.0,
+                           sleep=far_web.sleep)
+far_cover = far_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-92 a wait under the floor is not spent and a wait over this file's patience is spent once and then the round ends - refused twice, said once, and one round exactly",
+      soon_cover == JPEG_ONE and soon_chain.waited == constants_mod.ART_LIMIT_MIN_SECONDS
+      and soon_web.slept.count(constants_mod.ART_LIMIT_MIN_SECONDS) == 1
+      and far_cover is None and far_chain.limited is True
+      and far_chain.waited == constants_mod.ART_LIMIT_WAIT_SECONDS
+      and far_chain.reasks == 1 and asks_of(far_web, "itunes.apple.com") == 2
+      and far_chain.report == "apple=rate_limited"
+      and far_chain.attempts == 1 and far_chain.total_waited == far_chain.waited,
+      "soon=%r far_waited=%s far_asks=%d far=%r"
+      % (soon_web.slept, far_chain.waited, asks_of(far_web, "itunes.apple.com"), far_chain.report))
+
+
+class _Headered:
+    """An answer with headers on it, which is all that reading a stated wait ever looks at."""
+
+    def __init__(self, values=None):
+        self.status = 429
+        self.headers = values
+
+
+check("AR-93 the wait a service states is read off its answer in seconds - and a date, a zero, a negative, a number out of all reason, a number that is not a number and no header at all are none of them a wait",
+      artwork_mod._retry_after_of(_Headered({"Retry-After": "7"})) == 7.0
+      and artwork_mod._retry_after_of(_Headered({"Retry-After": " 2.5 "})) == 2.5
+      and artwork_mod._retry_after_of(_Headered({})) is None
+      and artwork_mod._retry_after_of(_Headered(None)) is None
+      and artwork_mod._retry_after_of(_Headered()) is None
+      and artwork_mod._retry_after_of(_Headered({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})) is None
+      and artwork_mod._retry_after_of(_Headered({"Retry-After": "0"})) is None
+      and artwork_mod._retry_after_of(_Headered({"Retry-After": "-5"})) is None
+      and artwork_mod._retry_after_of(_Headered({"Retry-After": "7200"})) is None
+      and artwork_mod._retry_after_of(_Headered({"Retry-After": "soon"})) is None
+      and artwork_mod._answer_of(_Headered({"Retry-After": "9"}), read_body=False).retry_after == 9.0
+      and CoverAnswer(429).retry_after is None,
+      repr([artwork_mod._retry_after_of(_Headered(seen)) for seen in
+           ({"Retry-After": "7"}, {"Retry-After": "soon"}, None)]))
+
+waited_folder = FIX / "waited"
+waited_folder.mkdir(parents=True, exist_ok=True)
+tagged("waited/w0.mp3", ".mp3", "Adele", "Rolling in the Deep")
+waited_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),
+                          ("itunes.apple.com/search", CoverAnswer(429)),
+                          APPLE_BODY_ROW, APPLE_COVER_ROW])
+waited_spoken = []
+waited_counts = run_art_pass(waited_folder, cache=ArtworkCache(folder=FIX / "cache-waited"),
+                             say=waited_spoken.append, source_mode=constants_mod.ART_SOURCE_APPLE,
+                             fetch=waited_web.fetch, sleep=waited_web.sleep,
+                             clock=waited_web.clock)
+check("AR-94 a file that had to wait for a limit says how long it waited, and says the refusal once - the whole wait in one number rather than the same sentence twice with no number in it",
+      waited_counts["added"] == 1
+      and any("waited %.0f s" % (constants_mod.ART_LIMIT_POLL_SECONDS
+                                 + constants_mod.ART_LIMIT_COOL_OFF_SECONDS) in line
+              for line in waited_spoken)
+      and "".join(waited_spoken).count("rate_limited") == 1
+      and not any("still_rate_limited" in line for line in waited_spoken)
+      and sum(1 for line in waited_spoken
+              if " at its limit - keeping quiet " in line) == 2,
+      "counts=%r spoken=%r" % (waited_counts, waited_spoken))
+
+# ------------------------------------------------------------------ the rest that follows a spent round
+# What the waiting was always missing: what happens when a whole round of it comes to nothing. The file is
+# not let go. The pass says so out loud, keeps quiet for `ART_LIMIT_REST_SECONDS` - longer than any single
+# wait in the ladder, and the shape of gap the probe found that Apple answers - and then asks the same
+# recording again from the top of the chain, every storefront back in it and every ladder back at its first
+# rung. `AR-64` is that rule through the pass over a whole folder; this is the chain's own half of it.
+
+rested_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),
+                          ("itunes.apple.com/search", CoverAnswer(429)),
+                          ("itunes.apple.com/search", CoverAnswer(429)),
+                          ("itunes.apple.com/search", CoverAnswer(429)),
+                          APPLE_BODY_ROW, APPLE_COVER_ROW])
+rested_spoken = []
+rested_chain = default_chain(constants_mod.ART_SOURCE_APPLE_FIRST, fetch=rested_web.fetch,
+                             sleep=rested_web.sleep, clock=rested_web.clock,
+                             notice=rested_spoken.append)
+rested_cover = rested_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+rested_round = (constants_mod.ART_LIMIT_POLL_SECONDS + constants_mod.ART_LIMIT_COOL_OFF_SECONDS
+                + constants_mod.ART_LIMIT_COOL_OFF_SECONDS * constants_mod.ART_LIMIT_GROWTH)
+check("AR-95 a refusal that outlasts a whole round of waiting costs the folder one rest and the file a second go from the top of the chain - ladder back at its first rung, every storefront back in the chain, and the cover in the file",
+      rested_cover == JPEG_ONE and rested_chain.outcome == OUTCOME_FOUND
+      and rested_chain.limited is False and rested_chain.attempts == 2
+      and rested_chain.retired == [] and rested_chain.waiting == {}
+      and rested_chain.cool_off == {} and rested_chain.waited == 0.0
+      and rested_chain.total_waited == rested_round + constants_mod.ART_LIMIT_REST_SECONDS
+      and asks_of(rested_web, "itunes.apple.com/search") == 5
+      and asks_of(rested_web, "api.deezer.com") == 0
+      and any("keeping quiet %.0f s and asking this file again (attempt 2)"
+              % constants_mod.ART_LIMIT_REST_SECONDS in line for line in rested_spoken)
+      and any(" still at its limit after %.0f s of waiting" % rested_round in line
+              for line in rested_spoken),
+      "attempts=%s waited=%s total=%s retired=%r slept=%r spoken=%r"
+      % (rested_chain.attempts, rested_chain.waited, rested_chain.total_waited,
+         rested_chain.retired, rested_web.slept, rested_spoken))
+
+# And the one thing that keeps "until it answers" from being forever. A block that survives every ladder and
+# every rest this program can keep is not a throttle any more, and the storefront that will not say anything
+# about this recording will not say anything about the ones behind it either. So the run ends - said out
+# loud, with the walled file counted and nothing written down about anything, which is the same shape as the
+# person watching deciding it himself and pressing Ctrl-C.
+
+wall_folder = FIX / "wall"
+wall_folder.mkdir(parents=True, exist_ok=True)
+for track in range(3):
+    tagged("wall/w%d.mp3" % track, ".mp3", "Wall Set", "Track %d" % track)
+wall_web = FakeWeb([("itunes.apple.com/search", CoverAnswer(429))])   # a block that is not going to lift
+wall_cache = ArtworkCache(folder=FIX / "cache-wall")
+wall_spoken = []
+wall_counts = run_art_pass(wall_folder, cache=wall_cache, say=wall_spoken.append,
+                           source_mode=constants_mod.ART_SOURCE_APPLE, fetch=wall_web.fetch,
+                           sleep=wall_web.sleep, clock=wall_web.clock)
+check("AR-96 a block that outlasts every go at one file ends the run rather than the file: that file is counted at a limit, nothing is remembered, the two files behind it are never asked about at all, and the console says the run stopped",
+      wall_counts["rate_limited"] == 1 and wall_counts["added"] == 0
+      and wall_counts["not_found"] == 0 and wall_counts["failed"] == 0
+      and asks_of(wall_web, "itunes.apple.com/search") \
+          == 4 * constants_mod.ART_LIMIT_MAX_ROUNDS
+      and [nap for nap in wall_web.slept if nap >= constants_mod.ART_LIMIT_MIN_SECONDS] == \
+          (alone_round + [alone_rest]) * (constants_mod.ART_LIMIT_MAX_ROUNDS - 1) + alone_round
+      and any("%d goes at one file" % constants_mod.ART_LIMIT_MAX_ROUNDS in line
+              for line in wall_spoken)
+      and any("This run stops here" in line for line in wall_spoken)
+      and not any("cover from" in line for line in wall_spoken)
+      and all(wall_cache.state(cover_key("Wall Set", "Track %d" % track)) is None
+              for track in range(3)),
+      "counts=%r apple=%d slept=%r spoken=%r"
+      % (wall_counts, asks_of(wall_web, "itunes.apple.com/search"), wall_web.slept, wall_spoken[-3:]))
 
 # --------------------------------------------------------------------------------------
 # What the cache costs, and taking it back: the two halves of the row Settings shows. The
@@ -989,6 +1187,331 @@ check("AR-74 a cache holding nothing but `no cover` answers shows as no covers c
       and ArtworkCache(folder=remembered_only).state(cover_key("A2O Lite", "Unfindable")) is None,
       (artwork_mod.cache_report(remembered_only),
        sorted(p.name for p in remembered_only.iterdir())))
+
+# ------------------------------------------------------------------------------------------
+# The album name that arrives with the cover. A storefront answers a search with the record a recording
+# sits on, and names that record in the same row it hands the cover address over in - `collectionName`
+# from Apple, `album.title` from Deezer - so the name is already sitting in the bytes this program pays
+# for. Two rules keep the use of it honest, and both are checked below against real files: the name is
+# only ever taken from an answer that had to arrive anyway, never from an ask of its own; and a file
+# that already names an album is not told what its album is called, because that name may be the
+# person's own and this one is a storefront's guess about which record a recording was released on.
+# ------------------------------------------------------------------------------------------
+from mutagen.easyid3 import EasyID3                              # noqa: E402  (a tag of his own)
+from yt_msd.audio.tags import read_album_tag, write_album_tag    # noqa: E402
+
+APPLE_ALBUM_BODY = {"results": [{"artistName": "Adele", "trackName": "Rolling in the Deep",
+                                 "collectionName": "21",
+                                 "artworkUrl100": "https://is1-ssl.mzstatic.com/x/100x100bb.jpg"}]}
+DEEZER_ALBUM_BODY = {"data": [{"title": "Rolling in the Deep", "artist": {"name": "Adele"},
+                               "album": {"cover_big": "https://e/big.jpg", "title": "21"}}]}
+check("AR-75 the album a storefront names beside its cover address is kept off both answers, and an answer that names none keeps nothing rather than making one up",
+      [hit.album for hit in AppleSource().hits_of(json.dumps(APPLE_ALBUM_BODY))] == ["21"]
+      and [hit.album for hit in AppleSource().hits_of(json.dumps(APPLE_BODY))] == [""]
+      and [hit.album for hit in DeezerSource().hits_of(json.dumps(DEEZER_ALBUM_BODY))] == ["21"]
+      and [hit.album for hit in DeezerSource().hits_of(json.dumps(DEEZER_ONE))] == [""],
+      ([hit.album for hit in AppleSource().hits_of(json.dumps(APPLE_ALBUM_BODY))],
+       [hit.album for hit in DeezerSource().hits_of(json.dumps(DEEZER_ALBUM_BODY))]))
+
+# The two containers, and the one this program does not tag. The `.wav` is not really a wav: a name that
+# cannot be tagged is refused before anything is opened, which is the whole of what that half checks.
+pair_folder = FIX / "tagpair"
+pair_folder.mkdir(parents=True, exist_ok=True)
+pair_mp3 = tagged("tagpair/pair.mp3", ".mp3", "Adele", "Rolling in the Deep")
+pair_m4a = tagged("tagpair/pair.m4a", ".m4a", "Adele", "Rolling in the Deep")
+no_header = audio("tagpair/no header.mp3", ".mp3")     # a file with no tag block at all
+(pair_folder / "notes.wav").write_bytes(b"not a tag container")
+check("AR-75b an album name goes into the two containers this program can tag and comes back out of them - including the mp3 that had no tag block to put it in - and a kind of file that has nowhere for one is refused out loud",
+      write_album_tag(pair_mp3, "21")[0] is True and read_album_tag(pair_mp3) == "21"
+      and write_album_tag(pair_m4a, "21")[0] is True and read_album_tag(pair_m4a) == "21"
+      and write_album_tag(no_header, "21")[0] is True and read_album_tag(no_header) == "21"
+      and write_album_tag(pair_folder / "notes.wav", "21")[0] is False
+      and read_album_tag(pair_folder / "notes.wav") == "",
+      (write_album_tag(pair_mp3, "21"), write_album_tag(pair_m4a, "21"),
+       write_album_tag(no_header, "21"), write_album_tag(pair_folder / "notes.wav", "21")))
+
+albums_folder = FIX / "albums"
+albums_folder.mkdir(parents=True, exist_ok=True)
+wants_album = tagged("albums/wants.mp3", ".mp3", "Adele", "Rolling in the Deep")
+his_album = tagged("albums/his.mp3", ".mp3", "Adele", "Rolling in the Deep")
+write_album_tag(his_album, "25")      # a name of his own, put there before this pass ever ran
+albums_web = FakeWeb([("itunes.apple.com/search",
+                       CoverAnswer(200, json.dumps(APPLE_ALBUM_BODY).encode("utf-8"))),
+                      ("600x600bb.jpg", CoverAnswer(200, JPEG_ONE))])
+albums_cache = ArtworkCache(folder=FIX / "cache-albums")
+albums_lines = []
+albums_counts = run_art_pass(albums_folder, cache=albums_cache, say=albums_lines.append,
+                             fetch=albums_web.fetch, sleep=albums_web.sleep,
+                             clock=albums_web.clock)
+check("AR-76 a file with no album of its own is given the name of the record its cover came off, and a file that names one keeps the name it says - while the cover goes into both",
+      read_album_tag(wants_album) == "21" and read_album_tag(his_album) == "25"
+      and read_art(wants_album) is not None and read_art(his_album) is not None
+      and albums_counts["added"] == 2 and albums_counts["albums"] == 1
+      and read_album_tag(wants_album) != read_album_tag(his_album),
+      (read_album_tag(wants_album), read_album_tag(his_album), albums_counts))
+check("AR-77 and the name cost nothing: one search and one picture, which is every ask a cover-only run would have made, and nothing behind them",
+      asks_of(albums_web, "itunes.apple.com/search") == 1
+      and asks_of(albums_web, "mzstatic.com") == 1
+      and asks_of(albums_web, "api.deezer.com") == 0
+      and albums_cache.album(cover_key("Adele", "Rolling in the Deep")) == "21",
+      (albums_web.urls, asks_of(albums_web, "itunes.apple.com/search"),
+       albums_cache.album(cover_key("Adele", "Rolling in the Deep"))))
+check("AR-77b the summary counts the names as names rather than quietly folding them into the covers it wrote alongside them",
+      art_summary_line(albums_counts) == "Album art: 2 added, 1 given an album name",
+      art_summary_line(albums_counts))
+
+
+class AlbumChain(FakeChain):
+    """The pass's own seam, with the one thing `FakeChain` never had to carry: an answer that names the
+    record its cover came off, which is what `chain.matched` holds once a real storefront has answered."""
+
+    def cover_for(self, query):
+        data = FakeChain.cover_for(self, query)
+        self.matched = (ArtworkHit(query.artist, query.title, "https://e/big.jpg", "21")
+                        if self.outcome == OUTCOME_FOUND else None)
+        return data
+
+
+# ------------------------------------------------------------------------------------------
+# `-sub`: one decision about the folder, made once and carried through every pass, rather than one per
+# pass. Two files a folder apart, both of them a recording this machine already has a cover for.
+# ------------------------------------------------------------------------------------------
+sub_folder = FIX / "subfolders"
+(sub_folder / "Christian").mkdir(parents=True, exist_ok=True)
+top_file = tagged("subfolders/top.mp3", ".mp3", "Adele", "Rolling in the Deep")
+deep_file = tagged("subfolders/Christian/deep.mp3", ".mp3", "Adele", "Rolling in the Deep")
+sub_cache = ArtworkCache(folder=FIX / "cache-subfolders")
+shallow_chain = AlbumChain({"Rolling in the Deep": OUTCOME_FOUND})
+shallow_lines = []
+shallow_counts = run_art_pass(sub_folder, chain=shallow_chain, cache=sub_cache,
+                              say=shallow_lines.append)
+deep_was_alone = read_art(deep_file)      # taken now: the run below is the thing that changes it
+deep_chain = AlbumChain()
+deep_lines = []
+deep_counts = run_art_pass(sub_folder, chain=deep_chain, cache=sub_cache, say=deep_lines.append,
+                           include_subfolders=True)
+check("AR-78 without -sub the pass sees the folder it was handed and nothing under it, and says so by naming only the file that is actually in it",
+      shallow_counts["added"] == 1 and deep_was_alone is None
+      and not any("deep.mp3" in line for line in shallow_lines),
+      (shallow_counts, shallow_lines))
+check("AR-79 with -sub the file in the folder below is found, covered from the cover this machine already keeps, named by the album that came with it, and reported by where it lives rather than by its name alone",
+      deep_counts["from_cache"] == 1 and deep_counts["added"] == 1 and deep_counts["albums"] == 1
+      and deep_chain.calls == [] and read_art(deep_file) is not None
+      and read_album_tag(deep_file) == "21"
+      and any("Christian" in line and "deep.mp3" in line for line in deep_lines),
+      (deep_counts, deep_chain.calls, read_album_tag(deep_file), deep_lines))
+
+# ------------------------------------------------------------------------------------------
+# `-redoart`, which asks for two of this pass's own rules back at once: the rule about a file that
+# already carries a picture, and the rule about a recording this machine already went and asked about.
+# Both are checked breaking together, because a redo that quietly kept either one is a redo that did
+# nothing - which is exactly the complaint this flag exists to answer.
+# ------------------------------------------------------------------------------------------
+redo_folder = FIX / "redo"
+redo_folder.mkdir(parents=True, exist_ok=True)
+redo_file = tagged("redo/one.mp3", ".mp3", "Adele", "Rolling in the Deep")
+redo_cache = ArtworkCache(folder=FIX / "cache-redo")
+first_web = FakeWeb([("itunes.apple.com/search",
+                      CoverAnswer(200, json.dumps(APPLE_ALBUM_BODY).encode("utf-8"))),
+                     ("600x600bb.jpg", CoverAnswer(200, JPEG_ONE))])
+run_art_pass(redo_folder, cache=redo_cache, say=lambda line: None, fetch=first_web.fetch,
+             sleep=first_web.sleep, clock=first_web.clock)
+check("AR-79b a second run over a folder nobody has changed asks nothing, writes nothing and says the file already had it - which is the pair of rules -redoart exists to break",
+      read_art(redo_file).data == JPEG_ONE and read_album_tag(redo_file) == "21"
+      and run_art_pass(redo_folder, chain=AlbumChain(), cache=redo_cache,
+                       say=lambda line: None) == dict({key: 0 for key in ART_COUNT_KEYS}, had_it=1),
+      (repr(read_art(redo_file))[:60], read_album_tag(redo_file)))
+second_web = FakeWeb([("itunes.apple.com/search",
+                       CoverAnswer(200, json.dumps({"results": [{
+                           "artistName": "Adele", "trackName": "Rolling in the Deep",
+                           "collectionName": "30",
+                           "artworkUrl100": "https://is1-ssl.mzstatic.com/x/100x100bb.jpg"}]}
+                       ).encode("utf-8"))),
+                      ("600x600bb.jpg", CoverAnswer(200, JPEG_TWO))])
+redo_counts = run_art_pass(redo_folder, cache=redo_cache, say=lambda line: None, redo=True,
+                           fetch=second_web.fetch, sleep=second_web.sleep, clock=second_web.clock)
+check("AR-80 -redoart opens the file that already has a picture, asks the storefront again instead of reading the last run's answer, and puts the picture it is told about where the old one was",
+      read_art(redo_file).data == JPEG_TWO and redo_counts["replaced"] == 1
+      and redo_counts["added"] == 0 and redo_counts["had_it"] == 0
+      and asks_of(second_web, "itunes.apple.com/search") == 1
+      and asks_of(second_web, "mzstatic.com") == 1
+      and art_summary_line(redo_counts) == "Album art: 1 replaced",
+      (repr(read_art(redo_file))[:60], redo_counts, asks_of(second_web, "itunes.apple.com/search"),
+       art_summary_line(redo_counts)))
+check("AR-80b and a redo is the cover half of the answer only: the album name the first run gave the file is still the name the file carries, whatever the record behind this second cover was called",
+      read_album_tag(redo_file) == "21" and redo_counts["albums"] == 0
+      and redo_cache.album(cover_key("Adele", "Rolling in the Deep")) == "30",
+      (read_album_tag(redo_file), redo_counts["albums"],
+       redo_cache.album(cover_key("Adele", "Rolling in the Deep"))))
+gone_web = FakeWeb([("itunes.apple.com/search", CoverAnswer(404)),
+                    ("api.deezer.com/search", CoverAnswer(404))])
+gone_counts = run_art_pass(redo_folder, cache=redo_cache, say=lambda line: None, redo=True,
+                           fetch=gone_web.fetch, sleep=gone_web.sleep, clock=gone_web.clock)
+check("AR-81 a redo that turns up with nothing leaves the picture that is in the file exactly where it was, and reports the file as looked for rather than as lost",
+      read_art(redo_file).data == JPEG_TWO and gone_counts["replaced"] == 0
+      and gone_counts["added"] == 0 and gone_counts["failed"] == 0
+      and gone_counts["not_found"] == 1,
+      (repr(read_art(redo_file))[:60], gone_counts))
+
+# --------------------------------------------------------------------------------------
+# The fourth album-art source, and the answer a storefront is allowed to be held to.
+#
+# `apple-first` is Settings' answer to a person who wants Apple's picture on his files and Deezer's
+# only where Apple has genuinely looked and come up empty - and the whole of it rests on a difference
+# the chain used to read as one number. "Apple has no picture of this" and "Apple is not answering me
+# about this" both came back as nothing at all, and only one of them is a reason to go asking somebody
+# else. Apple's CDN says it is throttling with a 403; a CDN in front of a storefront says it with a
+# block page served at 200; a search address says it with a 500. All three now come back as
+# `OUTCOME_ERROR` - nothing written into the cache, the file left exactly as it was, the next run asking
+# again - and not one of them opens the door to the second storefront.
+# --------------------------------------------------------------------------------------
+
+check("AR-82 the album-art source has four settings in the order a person reads them, and a terminal's own spelling of each one is the setting he meant",
+      list(constants_mod.ART_SOURCE_MODES) == ["auto", "apple-first", "apple", "deezer"]
+      and [mode for mode, _label in constants_mod.ART_SOURCE_CHOICES] == list(constants_mod.ART_SOURCE_MODES)
+      and all(mode in constants_mod.ART_SOURCE_PHRASES for mode in constants_mod.ART_SOURCE_MODES)
+      and [constants_mod.normalize_art_source(spelling)
+           for spelling in ("Apple First", "applefirst", "apple-first", "APPLE_FIRST")]
+      == [constants_mod.ART_SOURCE_APPLE_FIRST] * 4
+      and constants_mod.normalize_art_source("appleonly") == constants_mod.ART_SOURCE_APPLE
+      and constants_mod.normalize_art_source("deezer only") == constants_mod.ART_SOURCE_DEEZER
+      and constants_mod.normalize_art_source("musicbrainz") == constants_mod.ART_SOURCE_AUTO,
+      repr([constants_mod.normalize_art_source(spelling)
+            for spelling in ("Apple First", "appleonly", "deezer only", "musicbrainz")]))
+
+first_web = FakeWeb([APPLE_MISS_ROW, DEEZER_ONE_ROW, DEEZER_COVERS])
+first_chain = mode_chain(constants_mod.ART_SOURCE_APPLE_FIRST, first_web)
+first_cover = first_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-83 `apple-first` opens both doors and waits for Apple the way `apple` waits - and Deezer is asked about the one recording Apple really did say it has nothing for",
+      [source.name for source in first_chain.sources] == list(ART_SOURCES)
+      and first_chain.waits_for_limit is True and first_chain.miss_only == {"deezer"}
+      and default_chain().miss_only == set()
+      and default_chain(constants_mod.ART_SOURCE_APPLE).miss_only == set()
+      and ChainOfSources([AppleSource()], miss_only={"apple"}).miss_only == set()
+      and first_cover == JPEG_ONE and first_chain.outcome == OUTCOME_FOUND
+      and first_chain.report == "apple=none deezer=found"
+      and asks_of(first_web, "itunes.apple.com/search") == 1
+      and asks_of(first_web, "api.deezer.com/search") == 1,
+      "sources=%r waits=%s held=%r report=%r apple=%d deezer=%d"
+      % ([source.name for source in first_chain.sources], first_chain.waits_for_limit,
+         first_chain.miss_only, first_chain.report, asks_of(first_web, "itunes.apple.com/search"),
+         asks_of(first_web, "api.deezer.com/search")))
+
+held_lifted_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),   # the ask that opens the waiting
+                               ("itunes.apple.com/search", CoverAnswer(429)),   # the re-ask: still not done
+                               APPLE_BODY_ROW, APPLE_COVER_ROW])                # the second re-ask: it lifted
+held_lifted = mode_chain(constants_mod.ART_SOURCE_APPLE_FIRST, held_lifted_web)
+held_lifted_cover = held_lifted.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
+check("AR-84 a limit on Apple under `apple-first` is waited out in front of the file exactly as it is under `apple`, and the second door stays shut the whole time the waiting goes on",
+      held_lifted_cover == JPEG_ONE and held_lifted.outcome == OUTCOME_FOUND
+      and held_lifted.waited == (constants_mod.ART_LIMIT_POLL_SECONDS
+                                 + constants_mod.ART_LIMIT_COOL_OFF_SECONDS)
+      and held_lifted.reasks == 2
+      and held_lifted.report == "apple=rate_limited apple=found"
+      and asks_of(held_lifted_web, "api.deezer.com") == 0,
+      "slept=%r waited=%s reasks=%s report=%r deezer=%d"
+      % (held_lifted_web.slept, held_lifted.waited, held_lifted.reasks, held_lifted.report,
+         asks_of(held_lifted_web, "api.deezer.com")))
+
+held_folder = FIX / "held"
+held_folder.mkdir(parents=True, exist_ok=True)
+for track in range(2):
+    tagged("held/h%d.mp3" % track, ".mp3", "Held Set", "Track %d" % track)
+held_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(403))] * 4
+                       + [apple_row("Held Set", "Track 0"), APPLE_COVER_ROW]
+                       + [("itunes.apple.com/search", CoverAnswer(403))] * 4
+                       + [apple_row("Held Set", "Track 1"), APPLE_COVER_ROW])
+held_cache = ArtworkCache(folder=FIX / "cache-held")
+held_spoken = []
+held_counts = run_art_pass(held_folder, cache=held_cache, say=held_spoken.append,
+                           source_mode=constants_mod.ART_SOURCE_APPLE_FIRST,
+                           fetch=held_web.fetch, sleep=held_web.sleep, clock=held_web.clock)
+held_slept = (alone_round + [alone_rest]) * 2     # the same shipped ladder and rest, spent on a 403
+check("AR-85 the 403 Apple's own CDN throttles with is waited out and rested for exactly like a 429, and is never read as a song Apple does not have: Deezer is not asked once through either round, and both files end up with Apple's picture",
+      held_counts["added"] == 2 and held_counts["rate_limited"] == 0
+      and held_counts["not_found"] == 0 and held_counts["failed"] == 0
+      and asks_of(held_web, "itunes.apple.com/search") == 10
+      and asks_of(held_web, "api.deezer.com/search") == 0
+      and [nap for nap in held_web.slept if nap >= constants_mod.ART_LIMIT_MIN_SECONDS] == held_slept
+      and all(held_cache.state(cover_key("Held Set", "Track %d" % track)) == OUTCOME_FOUND
+              for track in range(2))
+      and sum(1 for line in held_spoken
+              if "asking this file again (attempt 2)" in line) == 2
+      and "deezer is held back rather than asked in its place" in \
+          default_chain(constants_mod.ART_SOURCE_APPLE_FIRST).retry_words
+      and art_summary_line(held_counts) == "Album art: 2 added",
+      "counts=%r apple=%d deezer=%d slept=%r spoken=%r"
+      % (held_counts, asks_of(held_web, "itunes.apple.com/search"),
+         asks_of(held_web, "api.deezer.com/search"), held_web.slept, held_spoken[-3:]))
+
+BLOCK_PAGE = b"<!DOCTYPE html><html><head>Request Rate Threshold Exceeded</head></html>"
+html_web = FakeWeb([("itunes.apple.com/search", CoverAnswer(200, BLOCK_PAGE)),
+                    DEEZER_ONE_ROW, DEEZER_COVERS])
+html_chain = mode_chain(constants_mod.ART_SOURCE_APPLE_FIRST, html_web)
+check("AR-86 an Apple that answers 200 with a block page has said something about itself and nothing about the song: the lookup is 'no answer from the web', and the storefront behind it stays shut",
+      html_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep")) is None
+      and html_chain.outcome == OUTCOME_ERROR
+      and html_chain.report == "apple=error deezer=held"
+      and asks_of(html_web, "api.deezer.com/search") == 0,
+      "outcome=%s report=%r deezer=%d"
+      % (html_chain.outcome, html_chain.report, asks_of(html_web, "api.deezer.com/search")))
+
+page_folder = FIX / "blockpage"
+page_folder.mkdir(parents=True, exist_ok=True)
+tagged("blockpage/song.mp3", ".mp3", "Adele", "Rolling in the Deep")
+page_web = FakeWeb([("itunes.apple.com/search", CoverAnswer(200, BLOCK_PAGE)),
+                    DEEZER_ONE_ROW, DEEZER_COVERS])
+page_cache = ArtworkCache(folder=FIX / "cache-blockpage")
+page_counts = run_art_pass(page_folder, cache=page_cache, say=lambda line: None,
+                           source_mode=constants_mod.ART_SOURCE_AUTO, fetch=page_web.fetch,
+                           sleep=page_web.sleep, clock=page_web.clock)
+check("AR-87 under `auto` that same page still walks on to Deezer - which is the whole difference between the two settings, told in one number - and a cover Deezer really has is remembered as it always was",
+      page_counts["added"] == 1 and page_counts["failed"] == 0
+      and asks_of(page_web, "api.deezer.com/search") == 1
+      and page_cache.state(cover_key("Adele", "Rolling in the Deep")) == OUTCOME_FOUND,
+      "counts=%r deezer=%d remembered=%r"
+      % (page_counts, asks_of(page_web, "api.deezer.com/search"),
+         page_cache.state(cover_key("Adele", "Rolling in the Deep"))))
+
+error_folder = FIX / "servererror"
+error_folder.mkdir(parents=True, exist_ok=True)
+tagged("servererror/song.mp3", ".mp3", "Adele", "Rolling in the Deep")
+error_web = FakeWeb([("itunes.apple.com/search", CoverAnswer(500)),
+                     ("api.deezer.com/search", CoverAnswer(502))])
+error_cache = ArtworkCache(folder=FIX / "cache-servererror")
+error_once = run_art_pass(error_folder, cache=error_cache, say=lambda line: None,
+                          fetch=error_web.fetch, sleep=error_web.sleep, clock=error_web.clock)
+error_again = run_art_pass(error_folder, cache=error_cache, say=lambda line: None,
+                           fetch=error_web.fetch, sleep=error_web.sleep, clock=error_web.clock)
+check("AR-88 a 500 off both storefronts is 'no answer from the web' and not a recording with no cover: the file is counted failed, nothing is written down, and the next run asks the same question again",
+      error_once["failed"] == 1 and error_once["not_found"] == 0
+      and error_again["failed"] == 1 and error_again["not_found"] == 0
+      and error_cache.state(cover_key("Adele", "Rolling in the Deep")) is None
+      and asks_of(error_web, "itunes.apple.com/search") == 2
+      and asks_of(error_web, "api.deezer.com/search") == 2,
+      "first=%r second=%r apple=%d deezer=%d"
+      % (error_once, error_again, asks_of(error_web, "itunes.apple.com/search"),
+         asks_of(error_web, "api.deezer.com/search")))
+
+neither_web = FakeWeb([APPLE_MISS_ROW, DEEZER_NONE_ROW])
+neither_chain = mode_chain(constants_mod.ART_SOURCE_APPLE_FIRST, neither_web)
+check("AR-89 what Apple has looked for and has not, and Deezer has looked for and has not, is still a real 'no' under `apple-first` - both storefronts asked, and an answer worth remembering",
+      neither_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep")) is None
+      and neither_chain.outcome == OUTCOME_NONE and neither_chain.limited is False
+      and neither_chain.report == "apple=none deezer=none"
+      and asks_of(neither_web, "itunes.apple.com/search") == 1
+      and asks_of(neither_web, "api.deezer.com/search") == 1,
+      "outcome=%s limited=%s report=%r" % (neither_chain.outcome, neither_chain.limited,
+                                           neither_chain.report))
+
+first_mode_spoken = []
+run_art_pass(modes_folder, cache=ArtworkCache(folder=FIX / "cache-modes"),
+             say=first_mode_spoken.append, source_mode="Apple First",
+             fetch=lambda url, agent: CoverAnswer(404))
+check("AR-90 and the pass says the new setting's own words before it asks either storefront, out of a spelling a person would type at a terminal",
+      first_mode_spoken[:1] == ["Album art: Apple first, "
+                                "Deezer only for what Apple cannot find"],
+      repr(first_mode_spoken[:1]))
 
 print()
 print("%d/%d checks passed" % (CHECKS - len(FAILS), CHECKS))

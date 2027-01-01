@@ -181,9 +181,18 @@ class SettingsDialog(QDialog):
         self.relaunch_tags_edit.setToolTip(
             "Words this copy hands to the next copy when it relaunches itself with the button beside\n"
             "this box, exactly as they would be written after yt-msd.exe in a shortcut.\n"
-            "They are saved as they are typed, and they do nothing at all until that button is used.\n"
+            "They are saved as they are typed, and read only when a copy is started: by that button,\n"
+            "and by the copy the MP3 Renamer button starts. A switch with no checkbox - -sub, -redoart -\n"
+            "is therefore asked for of the rename, the tagging, the loudness and the album art of the\n"
+            "next renamer run, and being typed here, it beats the checkbox it repeats.\n"
             "One dash or two: -art and --art are the same flag, and a -help here starts a copy that\n"
-            "prints every flag and closes - which is the list, in a window, rather than in a terminal.\n"
+            "prints every flag - the list, in a window rather than a terminal - and brings yt-msd back\n"
+            "once it has been read.\n"
+            "Every one of those switches belongs to the renamer, so writing one after yt-msd.exe in a\n"
+            "shortcut - -art D:\\Music - opens the renamer console on its own instead of this window.\n"
+            "The MP3 Renamer button closes this copy while its console works the folder, and Relaunch\n"
+            "Now does the same for a word that opens that console: yt-msd is back the moment the\n"
+            "console is closed. Typed at a terminal, neither of them opens a window at all.\n"
             "A folder path with a space in it goes between two quotes, exactly as in a shortcut.")
         self.relaunch_tags_edit.textChanged.connect(self._update_relaunch_tags)
         relaunch_h = QHBoxLayout()
@@ -198,11 +207,26 @@ class SettingsDialog(QDialog):
             "saved with the rest of the settings, but they change nothing about this running copy.\n"
             "\n"
             "Relaunch Now closes yt-msd and starts a second copy carrying them, which is how a\n"
-            "flag with no checkbox here gets used - --art renames and tags a folder and closes,\n"
-            "--console keeps a console open beside the window, --trace writes the running account\n"
-            "of every program this one starts.\n"
+            "flag with no checkbox here gets used - --console keeps a console open beside the\n"
+            "window, --trace writes the running account of every program this one starts.\n"
             "\n"
-            "Write -help in the box to get the whole list: the next copy prints it and closes."))
+            "The renamer's own switches - --art, --sub, --norm - are the words that open the renamer\n"
+            "console rather than this window, in a shortcut or a terminal as much as in this box.\n"
+            "Alone, -art is the album art and nothing else; beside --renamer, --redo-art redoes the\n"
+            "covers at the end of a full run instead.\n"
+            "\n"
+            "The MP3 Renamer button reads them too, and puts them on the run it starts: -sub and\n"
+            "-redoart typed here reach the rename, the tags, the loudness and the album art of that\n"
+            "run, after the renamer settings above, so a word typed on purpose is the one that counts.\n"
+            "That button then closes this copy, because two copies of one program have no business\n"
+            "standing on one folder, and yt-msd opens again when the renamer console is closed.\n"
+            "Relaunch Now keeps that same promise with words of its own: a box that opens a console, or\n"
+            "prints the flag list, is a box whose next copy ends with no window in front of it - so\n"
+            "that copy opens the window when it is finished. Written in a terminal instead, the same\n"
+            "words print or rename and stop there, with no window added.\n"
+            "\n"
+            "Write -help in the box to get the whole list: the next copy prints it, and yt-msd is back\n"
+            "once it has been read."))
         left_layout.addLayout(relaunch_h)
 
         left_layout.addStretch()
@@ -285,14 +309,17 @@ class SettingsDialog(QDialog):
                                       "never touches a file that already carries a picture",
                                       font=QFont("Segoe UI", 8)))
 
-        # Which of those two stores to knock on. `Auto` is the order the box's own tooltip describes, and
-        # the two single-storefront answers are for the collection whose covers are known to live in one
-        # catalogue and never in the other - a Deezer-only pressing, or an Apple Store exclusive. Picking
-        # one is a promise about what will never be fetched, so the tooltip says that, and says the other
-        # half of what it changes: with one storefront there is nobody to hand a rate-limited track on to,
-        # so the renamer waits in front of the file instead of walking past. See
-        # `ChainOfSources.waits_for_limit`, and `--art-source` in the flag list for the same choice from
-        # a terminal - which is the reason this is a choice and not a folder-by-folder guess.
+        # Which of those two stores to knock on, and how far the second one is allowed to go. `Auto` is
+        # the order the box's own tooltip describes; the two single-storefront answers are for the
+        # collection whose covers are known to live in one catalogue and never in the other - a
+        # Deezer-only pressing, or an Apple Store exclusive; and `Apple first` is for the collection
+        # whose covers should come off Apple, and off Deezer only about the songs Apple has actually
+        # been asked about and does not have. Picking one is a promise about what will never be fetched,
+        # so the tooltip says that, and says the other half of what it changes: with no store behind it
+        # willing to be asked, the renamer waits in front of the file instead of walking past. See
+        # `ChainOfSources.waits_for_limit`, `ChainOfSources.miss_only`, and `--art-source` in the flag
+        # list for the same choice from a terminal - which is the reason this is a choice and not a
+        # folder-by-folder guess.
         art_source_h = QHBoxLayout()
         art_source_h.addWidget(QLabel("Album art source:"))
         self.album_art_source_combo = QComboBox()
@@ -302,6 +329,9 @@ class SettingsDialog(QDialog):
         self.album_art_source_combo.setToolTip(
             "Where a cover is looked up from.\n"
             "Auto: Apple first, then Deezer for anything Apple has no picture of.\n"
+            "Apple first: Apple, and Deezer only about a song Apple has been asked about\n"
+            "and does not have. A rate limit, an error or a block page off Apple is waited\n"
+            "out in front of the file - it is never answered with Deezer's picture.\n"
             "Apple only / Deezer only: that storefront alone. Nothing is ever fetched\n"
             "from the other one, so a track it has no picture of stays uncovered - and\n"
             "when it says it is at its limit, the renamer waits and asks it again rather\n"
