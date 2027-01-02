@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
@@ -15,6 +16,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import java.io.File
+import kotlin.random.Random
 
 /**
  * How long after a car's audio came up the app will put its own sound back once, in millis - see
@@ -64,6 +66,17 @@ interface PlaybackStage {
      */
     fun resumedShuffleOn(chainKey: String) = Unit
 
+    /**
+     * One file of the tab this window is showing, picked at random, put on the player - and the session
+     * set walking that tab's rows, so the press that started something at random has a next to go to.
+     * This is what a press of Play is on a phone with nothing standing and nothing held: the person is
+     * looking at a tab of files and asked for sound, and which of the tab's files is the one thing they
+     * did not say - so the phone picks one, out of the files the phone really holds (see [PlayPress.pick]).
+     * False when the tab has no file the phone can start, and false for a window with no files of its
+     * own to hand out, which is what a check's stub of a window is.
+     */
+    fun playRandomOfShownTab(): Boolean = false
+
     /** The row the window has checked, which the bar's Play falls back on when nothing is playing. */
     fun pickedTrack(): Track?
 
@@ -84,6 +97,26 @@ interface PlaybackStage {
 
     /** The bar's shuffle glyph, in the state the session is in now. */
     fun paintedShuffle(on: Boolean)
+}
+
+/**
+ * The bar's Play, on a phone with nothing standing on the session.
+ * The rule with no phone in it: the tab the person is looking at, and one of that tab's files at random.
+ */
+object PlayPress {
+
+    /**
+     * The file a press of Play starts when nothing is standing, nothing is held, and no row is checked:
+     * one of [rows] that [onThePhone] says this phone can start, picked at random, and null when none of
+     * them can be.
+     * One of them at random, and not the first of them, because the first file of a folder is the same
+     * first file on every press of the button - and a person pressing Play on a folder they have already
+     * heard is not asking to hear its first file again.
+     * Only a file the phone holds, because a press of Play that answers with "that file is not on the
+     * phone yet" is a press that asked for sound and got an errand instead.
+     */
+    fun pick(rows: List<Track>, onThePhone: (Track) -> Boolean, random: Random = Random.Default): Track? =
+        rows.filter(onThePhone).randomOrNull(random)
 }
 
 /** The phone's playing, owned by the process and not by the window. */
@@ -202,17 +235,29 @@ object PhonePlayback {
     }
 
     /**
-     * The bar's middle button, on a chain tab: replay a finished track from its top, fall back on the
-     * row the window has checked when nothing is standing on the session, restart a player the phone has
-     * shut down, and pause or play the sound that is on the player.
+     * The bar's middle button, on a chain tab: replay a finished track from its top, then - when nothing
+     * is standing on the session - start what the person asked for with their own hands: the files they
+     * held onto, in the order they held them, then the row the window has checked, then one of the tab's
+     * files at random. Then restart a player the phone has shut down, and pause or play the sound that
+     * is on the player.
      */
     fun pressPlayPause() {
         finishedTrack?.let { startTrack(it); return }
         val current = playingTrack
         if (current == null) {
+            // Nothing stands, so this press is an ask for something to hear - and the files the person
+            // chose themselves are the files they held a row down for. They come up ahead of a checked
+            // row and ahead of the tab's rows, in the order the line was filled: with nothing playing,
+            // "play" is an ask of them and not of the tab the screen happens to be on.
+            if (playHeldFirst()) return
             val picked = stage?.pickedTrack()
             if (picked == null) {
-                stage?.say(PlaybackWords.nothingPlaying)
+                // Nothing stands and no row is checked, which is a person who opened the app, looked at
+                // a tab of files, and pressed Play. The tab answers - one of its own files, picked at
+                // random - because the ask is "play something from here" and the only thing the press
+                // does not say is which one (see [PlayPress.pick]).
+                if (stage?.playRandomOfShownTab() == true) return
+                stage?.say(PlaybackWords.nothingOnTab)
                 return
             }
             startTrack(picked)
@@ -297,6 +342,24 @@ object PhonePlayback {
         if (!started) return false
         if (queue.held.isEmpty() && queue.shuffled) window?.resumedShuffleOn(wanted.chainKey)
         return true
+    }
+
+    /**
+     * The files a person held onto, taken in the order they were held, until one of them goes onto the
+     * player.
+     * This is what a press of Play - and a car's arrival - starts when nothing is standing, because the
+     * held files are the only ones on this phone somebody chose by hand: with nothing playing, "play" is
+     * an ask of them and not of the tab the screen is showing or the tab a pick would draw from.
+     * A held file this phone cannot start is given up exactly as it is at a track's end (see
+     * [playHeldNext]), so a line of held files with one of them still at the host still ends with a
+     * sound instead of a press that did nothing.
+     * False when nobody is holding anything, and when nothing that is held can be started.
+     */
+    private fun playHeldFirst(): Boolean {
+        while (!queue.held.isEmpty()) {
+            if (playHeldNext()) return true
+        }
+        return false
     }
 
     /**
@@ -475,7 +538,8 @@ object PhonePlayback {
      * A headset's single button, from a thread that is not the window's: whichever of the two the
      * sound is not doing.
      * It is the middle button's own rule - replay a finished file, fall back on the row the window has
-     * checked, restart a player the phone shut down, else pause or play - and not a new one.
+     * checked, start one of the shown tab's files at random when neither answers, restart a player the
+     * phone shut down, else pause or play - and not a new one.
      */
     internal fun sessionPlayPause() = runOnMain { pressPlayPause() }
 
@@ -530,7 +594,16 @@ object PhonePlayback {
         val playing = isMakingSound()
         carConnectedAt = nowMillis
         carRouteGuardArmed = playing
-        when (CarAutoPlay.decide(playing, playingTrack != null || finishedTrack != null, queue.size)) {
+        val move = CarAutoPlay.decide(
+            playing, playingTrack != null || finishedTrack != null, queue.size,
+        )
+        // The other half of the line [CarAudio] writes when the phone says a car came up: that one says
+        // the broadcast arrived, and this one says what the app made of it. A person chasing "the car
+        // never starts the music" cannot tell those two apart from the phone's screen, and the app is the
+        // only one that knows which rule it answered with.
+        Log.i("yt-msd", "car " + device.address + " -> " + move + " playing=" + playing +
+            " queue=" + queue.size + " window=" + (stage != null))
+        when (move) {
             // The phone moves media audio onto a sink as it comes up, and the player is built with
             // `USAGE_MEDIA` for that reason (see [PhonePlayer]). Re-preparing it here would be the app
             // putting a hole in a track the person was already hearing, to do a thing the phone has
@@ -545,7 +618,7 @@ object PhonePlayback {
                 if (queue.index + 1 < queue.size) queue.index + 1 else 0
             )
 
-            CarMove.START_CHAIN -> if (!startChainForCar(context, store)) {
+            CarMove.START_CHAIN -> if (!startForCar(context, store)) {
                 stage?.say(CarAutoPlay.nothingForCarWords)
                 return@runOnMain
             }
@@ -576,8 +649,21 @@ object PhonePlayback {
     }
 
     /**
+     * The car's start, on a phone with nothing standing and no list to walk.
+     * What the person held onto comes first, however the start is answered - those files are the ones
+     * somebody chose. Then a window answers for the tab it is showing: the app open in the pocket is
+     * still showing the tab the person last looked at, and a car is a reason to start listening there and
+     * not in some other chain's folder. With no window to name a tab - the task swiped away, the app the
+     * phone killed - the chain last played from answers instead, and a tab that has nothing on the phone
+     * to start is answered the same way: a car is not a reason to come back with silence the phone could
+     * have filled.
+     */
+    private fun startForCar(context: Context, store: ChainStore): Boolean =
+        playHeldFirst() || stage?.playRandomOfShownTab() == true || startChainForCar(context, store)
+
+    /**
      * Stand the session on the most recently played chain that has files on this phone, and start its
-     * first one.
+     * first one: the car's start for a phone with no window to say which tab it was on.
      */
     private fun startChainForCar(context: Context, store: ChainStore): Boolean {
         val root = File(context.filesDir, CHAINS_FOLDER)

@@ -42,6 +42,15 @@ object PlaybackWords {
     val noPrevious = "This is the first track in the host's list."
     val nothingPlaying = "Nothing is playing - pick a file, or press Play."
 
+    /**
+     * The bar's Play on a chain tab with nothing standing, no row checked, and nothing on the tab the
+     * phone can start.
+     * The press does start one of the tab's files at random when the tab has one (see [PlayPress.pick]),
+     * so this is said only when there is nothing to pick: a row of the tab whose file is not on the
+     * phone is a row the phone cannot start, and a tab with no rows has nothing to start at all.
+     */
+    val nothingOnTab = "Nothing to start on this tab - no file of it is on the phone yet."
+
     /** Shuffle across tabs, in the words the Settings page's line and a shuffle press say. */
     val shuffleAcrossTabsOn =
         "Shuffle across tabs is on - each Next is a file of any chain tab that has not been played yet."

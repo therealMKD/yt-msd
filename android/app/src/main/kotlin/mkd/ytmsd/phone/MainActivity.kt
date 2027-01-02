@@ -2271,6 +2271,24 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** The row this window has checked, which the bar's Play falls back on when nothing is playing. */
     override fun pickedTrack(): Track? = selectedTrack()
 
+    /**
+     * One file of the tab this window is showing, picked at random, put on the player.
+     * A press of Play with nothing standing is the ask "play something from here": the tab is the answer
+     * the person gave by looking at it, and the file within it is the thing the press does not say, so
+     * the phone picks one of the tab's files that is actually on the phone (see [PlayPress.pick]).
+     * The car's arrival asks the same question of the tab the app was left showing.
+     */
+    override fun playRandomOfShownTab(): Boolean {
+        val picked = PlayPress.pick(trackRows, { model.fileFor(it).isFile }) ?: return false
+        // The session is given the tab's rows when it has nothing of its own to walk, so the press that
+        // started a file at random still has a next to go to: the bar's Next and a track ending carry on
+        // from the row the pick landed on instead of stopping there. A session already walking a list is
+        // left walking it - a person's own order is not quietly replaced by a press of Play.
+        if (queue.size == 0) reseedSession()
+        startTrackFile(picked, model.fileFor(picked))
+        return true
+    }
+
     /** A sentence on the window's player line. */
     override fun say(words: String) {
         playerLine.text = words

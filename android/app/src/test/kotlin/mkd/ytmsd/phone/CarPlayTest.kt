@@ -58,6 +58,23 @@ class CarPlayTest {
             return true
         }
         override fun pickedTrack(): Track? = null
+
+        /** Whether this window has a file of its own tab the car could start, and how often it was asked. */
+        var canStartTabFile = false
+        var tabStarts = 0
+        override fun playRandomOfShownTab(): Boolean {
+            tabStarts++
+            return canStartTabFile
+        }
+
+        /** Whether this window can start a file a person held onto, and how often it was asked to. */
+        var canPlayHeld = false
+        var heldStarts = 0
+        override fun playHeld(held: HeldTrack): Boolean {
+            heldStarts++
+            return canPlayHeld
+        }
+
         override fun say(words: String) { said += words }
         override fun stoppedPlaying() {}
         override fun startedPaint(track: Track) {}
@@ -149,6 +166,85 @@ class CarPlayTest {
         assertEquals(listOf("c.mp3", "d.mp3"), PhonePlayback.queue.names)
         assertEquals("c.mp3", PhonePlayback.playingTrack?.name)
         assertTrue("the car did not start in shuffle order", PhonePlayback.queue.shuffled)
+    }
+
+    @Test
+    fun `the tab a window is showing is what the car starts, and not the chain last played from`() {
+        val (player, store) = phoneWith(
+            "Study Room" to listOf("s-one.mp3", "s-two.mp3"),
+            "Front Room" to listOf("f-one.mp3"),
+        )
+        store.setCarAutoPlay(true)
+        // "Study Room" is the chain last played from, which is the answer a phone with no window gives.
+        // This check is about a window answering for the tab it is showing instead of that chain.
+        store.markPlayed(store.all().first { it.name == "Study Room" }.key, 500L)
+        val window = RecordingStage().apply {
+            folder = chainFolder("Front Room")
+            canStartTabFile = true
+        }
+        PhonePlayback.stage = window
+
+        PhonePlayback.carAudioConnected(car, 1_000L)
+        settle()
+
+        assertEquals("the car did not ask the tab the window is showing for a file", 1, window.tabStarts)
+        assertEquals("the car started a chain's folder behind the window's back", emptyList<String>(), player.played)
+        assertTrue("the car did not start in shuffle order", PhonePlayback.queue.shuffled)
+        assertTrue("the window was not told what the car did",
+            window.said.any { it == CarAutoPlay.startedWords })
+    }
+
+    @Test
+    fun `a shown tab with nothing to start leaves the car to the chain last played from`() {
+        val (player, store) = phoneWith(
+            "Study Room" to listOf("s-one.mp3", "s-two.mp3"),
+            "Front Room" to listOf("f-one.mp3"),
+        )
+        store.setCarAutoPlay(true)
+        store.markPlayed(store.all().first { it.name == "Study Room" }.key, 500L)
+        // A tab with no file the phone can start - the search tab, or a chain whose files are all still
+        // at the host - is not a reason for a car to be answered with silence the phone could fill.
+        val window = RecordingStage().apply { folder = chainFolder("Front Room") }
+        PhonePlayback.stage = window
+
+        PhonePlayback.carAudioConnected(car, 1_000L)
+        settle()
+
+        assertEquals("the car did not ask the shown tab before falling back", 1, window.tabStarts)
+        assertEquals("the car did not fall back to the chain last played from",
+            listOf("s-one.mp3"), player.played)
+    }
+
+    @Test
+    fun `a file a person held onto is what the car starts, ahead of the tab and of the chain`() {
+        val (player, store) = phoneWith(
+            "Study Room" to listOf("s-one.mp3", "s-two.mp3"),
+            "Front Room" to listOf("f-one.mp3"),
+        )
+        store.setCarAutoPlay(true)
+        store.markPlayed(store.all().first { it.name == "Study Room" }.key, 500L)
+        val window = RecordingStage().apply {
+            folder = chainFolder("Front Room")
+            canStartTabFile = true
+            canPlayHeld = true
+        }
+        PhonePlayback.stage = window
+        PhonePlayback.queue.held.holdOrLetGo("front-room", track("f-one.mp3"))
+
+        PhonePlayback.carAudioConnected(car, 1_000L)
+        settle()
+
+        // The held line is the one set of files on this phone somebody chose by hand, so a car starts
+        // the front of it - ahead of the tab the window is showing, and ahead of the chain the car would
+        // otherwise have gone to.
+        assertEquals("the car did not start the held file", 1, window.heldStarts)
+        assertEquals("the car picked a tab file over the file a person chose", 0, window.tabStarts)
+        assertEquals("the car started a chain's folder over the held file", emptyList<String>(), player.played)
+        assertEquals(
+            "the held file never came off the line it was waiting on", emptyList<String>(),
+            PhonePlayback.queue.held.files.map { it.track.name },
+        )
+        assertTrue("the car did not start the drive in shuffle order", PhonePlayback.queue.shuffled)
     }
 
     @Test

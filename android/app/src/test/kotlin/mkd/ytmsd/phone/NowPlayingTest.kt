@@ -1271,6 +1271,99 @@ class NowPlayingTest {
         assertEquals("Up next: Tommy heavenly6 - Pray - a track you held.", readouts(bar).second)
     }
 
+    // -- a press of Play with nothing queued: the tab on the screen answers, at random. -------------
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `a press of Play with nothing queued starts one of the shown tab's own files`() {
+        val scene = opened()
+        chainOnThePhone(
+            scene,
+            "Adele - Someone Like You.mp3",
+            "Kishi Bashi - Stay.mp3",
+            "Tommy heavenly6 - Pray.mp3",
+        )
+        val window = scene.window
+        assertNull("the app came open with a track standing", PhonePlayback.playingTrack)
+        assertTrue("a fresh tab leaves a row checked for the press to fall back on",
+            window.checkedRowForChecks() < 0)
+
+        scene.bar().playButton.performClick()
+        settleWindow()
+
+        val started = PhonePlayback.playingTrack?.name
+        assertTrue("the press of Play started nothing", started != null)
+        assertTrue(
+            "Play started a file that is not one of the tab's own: $started",
+            started in listOf(
+                "Adele - Someone Like You.mp3",
+                "Kishi Bashi - Stay.mp3",
+                "Tommy heavenly6 - Pray.mp3",
+            ),
+        )
+        // The press picked which file, not which list: the session still walks this tab's rows, so the
+        // bar's Next and this track's ending have somewhere to go - and the row the pick landed on is
+        // the row the list now shows checked.
+        assertEquals(
+            "the session walks something other than the tab's rows: ${PhonePlayback.queue.names}",
+            setOf("Adele - Someone Like You.mp3", "Kishi Bashi - Stay.mp3", "Tommy heavenly6 - Pray.mp3"),
+            PhonePlayback.queue.names.toSet(),
+        )
+        assertTrue("the row the pick started is not the row the list checks",
+            window.checkedRowForChecks() >= 0)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `a press of Play on a tab with nothing on the phone says so, and starts nothing`() {
+        val scene = opened()
+        scene.window.addChainForTest("Front Room", "192.168.1.20", "1234")
+        settleWindow()
+        scene.window.pressTabForTest("Front Room")
+        settleWindow()
+
+        scene.bar().playButton.performClick()
+        settleWindow()
+
+        assertNull("a tab with no files on the phone started something", PhonePlayback.playingTrack)
+        assertEquals(PlaybackWords.nothingOnTab, scene.window.playerLine.text.toString())
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `a press of Play with nothing queued plays the held files before it picks one at random`() {
+        val scene = opened()
+        chainOnThePhone(
+            scene,
+            "Adele - Someone Like You.mp3",
+            "Kishi Bashi - Stay.mp3",
+            "Tommy heavenly6 - Pray.mp3",
+        )
+        val window = scene.window
+        window.holdRowForTest(1)
+        window.holdRowForTest(2)
+        assertEquals(2, PhonePlayback.queue.held.files.size)
+        assertNull("the app came open with a track standing", PhonePlayback.playingTrack)
+
+        scene.bar().playButton.performClick()
+        settleWindow()
+
+        // The line is answered in the order it was filled, and the file that went onto the player came
+        // off the line it was waiting on: a pick out of the tab's rows would have left the line whole.
+        assertEquals("Kishi Bashi - Stay.mp3", PhonePlayback.playingTrack?.name)
+        assertEquals(
+            "the press left the held line alone, so it did not play the held file: " +
+                PhonePlayback.queue.held.files,
+            listOf("Tommy heavenly6 - Pray.mp3"),
+            PhonePlayback.queue.held.files.map { it.track.name },
+        )
+        // And the line goes on being answered, one held file at a time, ahead of the tab's own order.
+        window.pressNextForTest()
+        settleWindow()
+        assertEquals("Tommy heavenly6 - Pray.mp3", PhonePlayback.playingTrack?.name)
+        assertTrue("the held line still has a file waiting", PhonePlayback.queue.held.isEmpty())
+    }
+
     /** The centre of a control, in the coordinate space of the bar it is standing in. */
     private fun View.centreIn(bar: Playbar): Pair<Float, Float> {
         var x = left + width / 2f

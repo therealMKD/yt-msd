@@ -41,7 +41,11 @@ enum class CarMove {
     /** Nothing is standing but the session has a list: the car sets the list walking again. */
     CONTINUE_QUEUE,
 
-    /** Nothing is standing and the session has no list: the car starts the chain last played from. */
+    /**
+     * Nothing is standing and the session has no list: the car starts something to listen to - one of
+     * the files of the tab a window is showing, and the chain last played from when there is no window
+     * to say which tab that is.
+     */
     START_CHAIN,
 }
 
