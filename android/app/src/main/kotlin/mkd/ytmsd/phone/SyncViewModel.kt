@@ -74,6 +74,9 @@ class SyncViewModel : ViewModel() {
     /** A check reads the connection this view model is working through, and the count says it is the same one. */
     internal fun syncForChecks(): PhoneSync? = sync
 
+    /** The chain this phone is holding a socket open to, as a check reads it - null when it holds none. */
+    internal fun chainOpenForChecks(): PhoneChain? = sync?.chainOpen()
+
     private val _chains = MutableStateFlow<List<PhoneChain>>(emptyList())
     val chains: StateFlow<List<PhoneChain>> = _chains.asStateFlow()
 
@@ -432,6 +435,15 @@ class SyncViewModel : ViewModel() {
     private var store: ChainStore? = null
     private var sync: PhoneSync? = null
     private var timer: ScheduledFuture<*>? = null
+
+    /**
+     * Whether one of this app's windows is on the screen.
+     * The interval's timer and the connection this phone holds open to a host are both meant for a phone
+     * a person is looking at. A process Android keeps alive behind another app has neither, and it beats
+     * its timer just as loudly as a phone in the hand - so both the pass and the warm connection ask
+     * this before they wake the radio.
+     */
+    private val onScreen = java.util.concurrent.atomic.AtomicBoolean(true)
 
     /**
      * The phone's own reason to stay awake, held while a chain's sync is asking a host for files.
@@ -1322,6 +1334,10 @@ class SyncViewModel : ViewModel() {
                 // they stand now, so they are walked again off the disk rather than guessed at from the
                 // cycle's own counts.
                 measureDataOnPhone()
+                // A pass that ran with nobody looking at the phone has nobody waiting on the connection
+                // it warmed to the host, so the warmer goes with the pass. A chain still waiting its turn
+                // keeps it: its turn opens the same socket again in a moment.
+                if (!onScreen.get()) putConnectionAwayIfIdle()
             }
         }
     }
@@ -1391,11 +1407,51 @@ class SyncViewModel : ViewModel() {
     }
 
     /**
+     * A window of this app is on the screen again.
+     * Told from the window's `onResume` before that resume asks whether the interval's pass is overdue,
+     * so the pass this phone's timer beat out with the screen off is made the moment a person can see it
+     * happen (see [autoSyncPassIfOverdue]).
+     */
+    fun appCameOnScreen() {
+        onScreen.set(true)
+    }
+
+    /**
+     * The last window of this app went off the screen - the phone was locked, the shade came down, or
+     * another app was opened.
+     * The host this phone is parked on is hung up along with the window, because a connection held open
+     * is a ping every ten seconds, all night, to a machine nobody is asking anything of.
+     */
+    fun appLeftTheScreen() {
+        onScreen.set(false)
+        putConnectionAwayIfIdle()
+    }
+
+    /**
+     * Hang up on a host this phone is holding on to for nothing.
+     * Idle is no chain pulling and none waiting its turn: a phone in the middle of a sync keeps its
+     * socket, because closing that socket is how a sync is stopped (see [cancelRunningSyncs]) - and a
+     * sync a person started before they locked the screen means to finish.
+     */
+    private fun putConnectionAwayIfIdle() {
+        val phone = sync ?: return
+        if (_syncing.value != null || _queued.value.isNotEmpty()) return
+        if (phone.chainOpen() == null) return
+        Log.i("yt-msd", "the app left the screen: hung up on " + phone.openedChainName)
+        phone.close()
+    }
+
+    /**
      * One timed pass over every chain.
      * Public because it is the thing a check reads: the timer below calls nothing else.
      */
     fun autoSyncPass(now: Long = System.currentTimeMillis()) {
         val phone = sync ?: return
+        // A process Android kept alive behind another app keeps beating its timer, and a pass nobody can
+        // see is a phone that wakes its CPU, its radio and its wake lock for a folder nobody is looking
+        // at. Nothing is lost by leaving it: `lastAutoPassAt` is not written here, so the pass is still
+        // overdue the next time a window comes back on screen and is made then.
+        if (!onScreen.get()) return
         // Written before the pass is handed out and not after it finishes: a pass that queues four
         // chains takes an hour, and the next one is due by the interval from when this one started, not
         // from when the last folder came down.

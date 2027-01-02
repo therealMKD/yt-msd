@@ -454,6 +454,11 @@ class MainActivity : ComponentActivity(), PlaybackStage {
 
     override fun onResume() {
         super.onResume()
+        // The screen came back, which is the moment this phone starts paying for a connection again: a
+        // host parked open off screen is only pings, and a pass of the interval off screen is a radio
+        // nobody is looking at. Asked before the overdue pass below, so the pass this window's absence
+        // missed is allowed to run the moment there is a window to show it in.
+        model.appCameOnScreen()
         startTicker()
         // The phone has handed this window its screen back, which is the moment the app can first know
         // that the interval's timer has been asleep with it. A pass that came due while the window was
@@ -506,6 +511,12 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // which puts the layer below the edge and the bar back in its row - the ask a stopped window
         // would otherwise leave running behind it, and writing a bar nobody is looking at.
         sheetTravel?.cancel()
+        // The radio goes with the window too. A host this phone is still parked on is a ping every ten
+        // seconds for as long as Android keeps this process, and the interval's pass wakes the same
+        // radio, the CPU and the sync wake lock for a folder nobody is looking at - so both stop while
+        // the phone is in a pocket. A sync that is mid-file is left running, socket and wake lock and
+        // all: a person who started a library and locked the screen means the library to keep coming.
+        model.appLeftTheScreen()
         // Nothing is asked of the sound here, and this is the whole of the reason the sound now goes on
         // when the shade comes down, the phone is locked, or another app is opened.
     }
