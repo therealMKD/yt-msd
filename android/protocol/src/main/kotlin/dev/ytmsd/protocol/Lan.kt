@@ -4,6 +4,8 @@
 // Finding a host.
 package dev.ytmsd.protocol
 
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -18,6 +20,10 @@ import kotlinx.serialization.json.put
 
 /** One host's answer, and where it came from. */
 data class HostAnswer(val hostIp: String, val port: Int, val reply: JsonObject)
+
+/** One desktop's answer to "show your codes", and the address it answered from. */
+data class QrAnswer(val hostIp: String, val chainCount: Int)
+
 
 object Lan {
 
@@ -117,7 +123,91 @@ object Lan {
             .flatMap { prefix -> (1..254).map { "$prefix.$it" } }
             .take(Protocol.SCAN_MAX_TARGETS)
 
+    /** The addresses a broadcast goes to: the whole network, and each network this machine is on. */
+    fun broadcastAddresses(maxNetworks: Int = Protocol.SCAN_MAX_NETWORKS): List<String> =
+        (listOf(Protocol.BROADCAST_ALL) + localAddresses().take(maxNetworks)
+            .filter { it.count { c -> c == '.' } == 3 }
+            .map { it.substringBeforeLast('.') + ".255" }).distinct()
+
+    /**
+     * Ask the network to show its codes, and listen for the machines that answer.
+     *
+     * The ask goes out on the desktop's beacon port every [periodMs] until something answers or
+     * [timeoutMs] has gone by. It is repeated because a desktop that had been minimized to the taskbar's
+     * icon answers the second ask and not the first: the first is what wakes it, and it answers from a
+     * window that was not yet there.
+     *
+     * The answer is a count and nothing else - the address, the port and the codes themselves are carried
+     * by the code the desktop then shows, which is the only way two desktops on one network can be told
+     * apart by the phone that read one of their codes.
+     */
+    fun askForQrCodes(
+        timeoutMs: Long = Protocol.QR_DISCOVERY_REQUEST_TIMEOUT_MS,
+        periodMs: Long = Protocol.QR_DISCOVERY_REPEAT_MS,
+        port: Int = Protocol.UDP_BEACON_PORT,
+        targets: List<String> = broadcastAddresses(),
+        onAnswer: ((QrAnswer) -> Unit)? = null,
+    ): List<QrAnswer> {
+        val answers = mutableListOf<QrAnswer>()
+        if (targets.isEmpty() || timeoutMs <= 0) return answers
+        var socket: DatagramSocket? = null
+        try {
+            socket = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = minOf(periodMs, timeoutMs).toInt().coerceAtLeast(1)
+            }
+            val question = buildJsonObject { put("type", Protocol.TYPE_QR_REQUEST) }.toString()
+                .toByteArray(Charsets.UTF_8)
+            val started = System.nanoTime()
+            fun elapsedMs(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            var nextAskAt = 0L
+            while (elapsedMs() < timeoutMs && answers.isEmpty()) {
+                if (elapsedMs() >= nextAskAt) {
+                    nextAskAt += periodMs
+                    targets.forEach { target ->
+                        try {
+                            socket.send(DatagramPacket(question, question.size, InetSocketAddress(target, port)))
+                        } catch (_: Exception) {
+                            // A network this machine cannot broadcast on is a network to keep trying.
+                        }
+                    }
+                }
+                val buffer = ByteArray(1024)
+                val packet = DatagramPacket(buffer, buffer.size)
+                try {
+                    socket.receive(packet)
+                } catch (_: Exception) {
+                    continue // A period of quiet is the common case on a network, and not a fault.
+                }
+                val frame = try {
+                    PhoneJson.parseToJsonElement(String(packet.data, 0, packet.length, Charsets.UTF_8)) as? JsonObject
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                if (FrameRead.type(frame) != Protocol.TYPE_QR_REPLY) continue
+                val answer = QrAnswer(
+                    hostIp = packet.address?.hostAddress ?: "",
+                    chainCount = FrameRead.int(frame, Protocol.QR_CHAIN_COUNT_KEY),
+                )
+                if (answers.none { it.hostIp == answer.hostIp }) {
+                    answers.add(answer)
+                    onAnswer?.invoke(answer)
+                }
+            }
+        } catch (_: Exception) {
+            // A socket that cannot be opened at all is a phone that is not on a network a desktop is on.
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {
+                // A socket that will not close is a socket that is not ours to keep.
+            }
+        }
+        return answers
+    }
+
     /** What this machine calls itself, which is what the host writes on its card. */
+
     fun localIp(): String = try {
         InetAddress.getLocalHost().hostAddress
     } catch (_: Exception) {

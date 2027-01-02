@@ -52,11 +52,30 @@ def probe_replies(hosted_chains: List[dict], tcp_port: int, target_code: str = '
 
 
 
+def qr_request_answer(hosted_chains: List[dict]) -> dict:
+    """What to answer a phone that is pointing its camera at this network.
+    The neighbour of `probe_replies`, and a shorter answer on purpose. A probe asks which chains are
+    hosted here and is answered with the chains; this asks a machine to put its codes on a screen, and is
+    answered with how many it is about to put there. The code, and not this packet, is where a phone
+    reads a chain from - which is the whole point of the thing, and the reason this answer carries no
+    address and no port: a phone that has read a code already knows where to connect, and a phone that
+    has not cannot connect to anything yet.
+    It answers even with nothing to show. A phone asks again every second or so until something says
+    something back, and a machine that stays quiet leaves the person holding the phone unable to tell a
+    network with nothing on it from a machine that hosts chains and keeps every one of them private -
+    which is the one case of the two they can do something about.
+    The chains counted are the ones `advertised_chains` returns, because a stranger holding a camera is
+    the same stranger a broadcast reaches.
+    """
+    return {'type': 'QR_REPLY', 'chain_count': len(advertised_chains(hosted_chains))}
+
+
 class UDPBeaconBroadcaster:
     """Broadcaster & Listener for LAN host discovery and dynamic IP updates (runs in dedicated daemon thread)."""
     def __init__(self, get_hosted_chains_cb: Callable[[], List[dict]], get_tcp_port_cb: Callable[[], int],
                  on_chain_updated_cb: Optional[Callable[[str], None]] = None,
-                 on_sync_request_cb: Optional[Callable[[str, List[str]], None]] = None):
+                 on_sync_request_cb: Optional[Callable[[str, List[str]], None]] = None,
+                 on_qr_request_cb: Optional[Callable[[str, int], None]] = None):
         self.get_hosted_chains_cb = get_hosted_chains_cb
         self.get_tcp_port_cb = get_tcp_port_cb
         self.on_chain_updated_cb = on_chain_updated_cb
@@ -65,6 +84,10 @@ class UDPBeaconBroadcaster:
         # folder you follow has changed", and a sync request says "every chain you follow has a host
         # that is ready for you now".
         self.on_sync_request_cb = on_sync_request_cb
+        # A phone, on this network, asking to be shown the codes. Said on the thread the beacon runs on
+        # and answered on the one that owns a window: the request is for a screen, and only a screen can
+        # answer it.
+        self.on_qr_request_cb = on_qr_request_cb
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
@@ -157,6 +180,26 @@ class UDPBeaconBroadcaster:
                                  if str(code).strip()]
                         if codes and self.on_sync_request_cb:
                             self.on_sync_request_cb(addr[0], codes)
+                    elif msg_type == 'QR_REQUEST':
+                        # "I am holding a camera up to this network; put your codes on a screen."
+                        # Said literally here, as every frame this loop reads is said literally, because
+                        # the wire check holds the two ends of a scan to the same words.
+                        # A broadcast, because the phone holding the camera has no idea whether any
+                        # machine here hosts anything, let alone which. Every machine reads it and every
+                        # machine answers it, including with nothing to show: a phone that hears nothing
+                        # back cannot tell a network with no yt-msd on it from one where every chain is
+                        # kept private, and the second is the one a person can go and change.
+                        # The answer goes back first and the window is asked afterwards, because this
+                        # socket has no idea whether a screen is about to be filled and the window does -
+                        # and a window that wakes for nothing is a window somebody has to close.
+                        answer = qr_request_answer(self.get_hosted_chains_cb())
+                        try:
+                            sock.sendto(json.dumps(answer).encode('utf-8'), addr)
+                        except Exception:
+                            pass
+                        chain_count = answer['chain_count']
+                        if chain_count and self.on_qr_request_cb:
+                            self.on_qr_request_cb(addr[0], chain_count)
                 except socket.timeout:
                     pass
                 except Exception:

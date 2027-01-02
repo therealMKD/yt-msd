@@ -90,11 +90,50 @@ TYPE_PROBE_ALL = "PROBE_ALL"                # "who hosts anything, and what is i
 TYPE_PROBE_REPLY = "PROBE_REPLY"
 TYPE_CHAIN_UPDATED = "CHAIN_UPDATED"        # "the folder you follow has changed"
 TYPE_CHAIN_SYNC_REQUEST = "CHAIN_SYNC_REQUEST"  # "a host you follow is up; run your normal sync"
+TYPE_QR_REQUEST = "QR_REQUEST"              # "a phone is pointing its camera at this network - show the codes"
+TYPE_QR_REPLY = "QR_REPLY"                  # "how many chains I am about to put on my screen, or none"
 
 DISCOVERY_TYPES = frozenset({
     TYPE_BEACON, TYPE_PROBE, TYPE_PROBE_ALL, TYPE_PROBE_REPLY, TYPE_CHAIN_UPDATED,
-    TYPE_CHAIN_SYNC_REQUEST,
+    TYPE_CHAIN_SYNC_REQUEST, TYPE_QR_REQUEST, TYPE_QR_REPLY,
 })
+
+
+# --------------------------------------------------------------------------
+# The code a phone's camera is pointed at
+# --------------------------------------------------------------------------
+
+# What a phone is asked to read instead of a four-digit code typed on a glass keyboard. The payload is
+# text of this program's own making, and it opens with this word and its version for the same reason a
+# restore code opens with `ytmsd-restore-code:`: a camera does not know what it was pointed at, and a
+# machine holding a QR code is a machine holding a URL, a wifi key, or somebody's business card far
+# more often than it is a machine holding a sync chain.
+QR_PAYLOAD_PREFIX = "ytmsd-chains:"
+
+# The shape of what follows the prefix. Version 1 is a JSON object of the four keys below, `chains`
+# being a list of `chain` entries. A phone reads a code whose version it does not know and says so,
+# rather than guessing at keys that may not mean what they mean today.
+QR_PAYLOAD_VERSION = 1
+
+# The one text the prefix and the version together make, as it appears at the front of every code this
+# build draws. `QR_PAYLOAD_PREFIX + str(QR_PAYLOAD_VERSION) + ':'` - spelled out here because both ends
+# of a scan have to agree on the separator as well as the word.
+QR_PAYLOAD_HEAD = "ytmsd-chains:1:"
+
+# Inside the payload. Short keys, because a code is read off a screen by a phone standing at arm's
+# length, and every character drawn is a module a camera has to resolve.
+QR_HOST_IP_KEY = "ip"           # the address to open a socket on
+QR_HOST_PORT_KEY = "port"       # the port this machine's host answered on, which is not always 63350
+QR_HOST_NAME_KEY = "host"       # what to call this machine to a person holding a phone
+QR_CHAINS_KEY = "chains"        # the chains this code offers
+QR_CHAIN_CODE_KEY = "code"      # the four digits a chain is opened with
+QR_CHAIN_NAME_KEY = "name"      # the host's own name for it, which a phone may overrule
+
+# On a `QR_REPLY`: how many chains the machine that answered is about to put on its screen, which can be
+# none at all - a machine that hosts only private chains has nothing a stranger's camera can be shown,
+# and says so rather than staying quiet. It is a count and not the chains themselves because the code,
+# not this packet, is where a phone reads a chain from.
+QR_CHAIN_COUNT_KEY = "chain_count"
 
 
 # --------------------------------------------------------------------------

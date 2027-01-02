@@ -92,10 +92,56 @@ object Protocol {
     const val TYPE_CHAIN_UPDATED = "CHAIN_UPDATED"
     const val TYPE_CHAIN_SYNC_REQUEST = "CHAIN_SYNC_REQUEST"
 
+    /** "A phone is pointing its camera at this network - show the codes." */
+    const val TYPE_QR_REQUEST = "QR_REQUEST"
+
+    /** "How many chains I am about to put on my screen, or none." */
+    const val TYPE_QR_REPLY = "QR_REPLY"
+
     val discoveryTypes: Set<String> = setOf(
         TYPE_BEACON, TYPE_PROBE, TYPE_PROBE_ALL, TYPE_PROBE_REPLY, TYPE_CHAIN_UPDATED,
-        TYPE_CHAIN_SYNC_REQUEST,
+        TYPE_CHAIN_SYNC_REQUEST, TYPE_QR_REQUEST, TYPE_QR_REPLY,
     )
+
+    // -- the code a phone's camera is pointed at -------------------------------------------------
+
+    /**
+     * What a phone is asked to read instead of a four-digit code typed on a glass keyboard. A camera does
+     * not know what it was pointed at, and a machine holding a QR code is a machine holding a URL, a wifi
+     * key, or somebody's business card far more often than it is a machine holding a sync chain - so the
+     * first thing read is a word that says which.
+     */
+    const val QR_PAYLOAD_PREFIX = "ytmsd-chains:"
+
+    /** The shape of what follows the prefix. A code whose version this build does not know is refused. */
+    const val QR_PAYLOAD_VERSION = 1
+
+    /** The prefix and the version together, as they appear at the front of every code the host draws. */
+    const val QR_PAYLOAD_HEAD = "ytmsd-chains:1:"
+
+    // Inside the payload. Short keys, because a code is read off a screen by a phone standing at arm's
+    // length, and every character drawn is a module a camera has to resolve.
+    const val QR_HOST_IP_KEY = "ip"           // the address to open a socket on
+    const val QR_HOST_PORT_KEY = "port"       // the port this machine's host answered on, which is not always 63350
+    const val QR_HOST_NAME_KEY = "host"       // what to call this machine to a person holding a phone
+    const val QR_CHAINS_KEY = "chains"        // the chains this code offers
+    const val QR_CHAIN_CODE_KEY = "code"      // the four digits a chain is opened with
+    const val QR_CHAIN_NAME_KEY = "name"      // the host's own name for it, which a phone may overrule
+
+    /** On a `QR_REPLY`: how many chains the machine that answered is about to put on its screen. */
+    const val QR_CHAIN_COUNT_KEY = "chain_count"
+
+    /**
+     * How long a phone keeps asking its network to show its codes, and how often it asks again.
+     * The ask repeats because a desktop that had been minimized to the taskbar's icon answers the second
+     * ask and not the first: the first is what wakes it, and it answers from a window that only just stood up.
+     */
+    const val QR_DISCOVERY_REQUEST_TIMEOUT_MS = 6_000L
+
+    const val QR_DISCOVERY_REPEAT_MS = 1_200L
+
+    /** The address that reaches every machine on the network this machine is standing on. */
+    const val BROADCAST_ALL = "255.255.255.255"
 
     // -- shapes both ends rely on --------------------------------------------------------------
 

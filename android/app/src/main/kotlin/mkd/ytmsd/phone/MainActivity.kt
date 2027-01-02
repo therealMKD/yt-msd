@@ -318,6 +318,35 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** Has this window been told no about the phone's Wi-Fi? Once it has, the box is not put up again. */
     private var wifiLeaveRefused = false
 
+    /**
+     * The phone's leave to use its own camera, asked for on the press that points the phone at a desktop's
+     * screen and never before, the way the notification's leave and the car's leave are asked for.
+     * A person who says no is told what they are left with, and the Add Chain page still works: its Scan still
+     * finds a host's visible chains, and a code can still be typed.
+     */
+    private val cameraLeave =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) chainCodeScan.launch(Intent(this, QrScannerActivity::class.java))
+            else model.readChainCode(null,
+                "This phone would not let the app use its camera. Type the code, or press Scan.")
+        }
+
+    /**
+     * The camera window, and what it brought back.
+     * A code that named one chain fills the page's boxes by itself, because there is nothing to choose; a code
+     * that named several waits for the person to press the one they meant in the list under the boxes, which is
+     * what that list is for.
+     */
+    private val chainCodeScan =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { reply ->
+            val read = model.readChainCode(
+                reply.data?.getStringExtra(QrScannerActivity.EXTRA_TEXT),
+                reply.data?.getStringExtra(QrScannerActivity.EXTRA_WORDS),
+            )
+            if (read && model.found.value.size == 1) fillBoxesFrom(model.found.value.first().chain)
+        }
+
+
     private var pickedPort = Protocol.SYNC_PORT_START
 
     /** The shape the Add Chain page is about to write onto the chain it is making. */
@@ -1390,6 +1419,14 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             TextView(this).apply { text = "Add Chain"; textSize = 20f },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
+        // The camera, in the page's own name line, because it is how the page gets filled in: it asks the
+        // network's desktops to put their codes on their screens first, and then opens the phone's eye. What a
+        // code says lands in the list under the boxes beside what a scan found - or straight into the boxes,
+        // when the code named only the one chain.
+        header.addView(fileButton("Scan Codes") {
+            model.askForChainCodes()
+            askCameraLeaveThenScan()
+        })
         column.addView(header)
 
         addChainStatusLine = TextView(this).apply {
@@ -1491,15 +1528,11 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         foundList = ListView(this)
         foundAdapter = readableRows(android.R.layout.simple_list_item_1)
         foundList.adapter = foundAdapter
-        // A chain found by a scan is the address, the code, the name and the port - all four, from the
-        // host's own answer.
+        // A chain the list offers - off a scan or off a code - is the address, the code, the name and the
+        // port, all four, from the host's own answer.
         foundList.setOnItemClickListener { _, _, position, _ ->
             val found = foundChains.getOrNull(position)?.chain ?: return@setOnItemClickListener
-            chainNameBox.setText(found.name)
-            codeBox.setText(found.code)
-            hostIpBox.setText(found.ip)
-            pickedPort = found.port
-            putKeyboardAway()
+            fillBoxesFrom(found)
         }
         column.addView(foundList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         // Column elements: the space is given between each of them, so the page does not read as one block.
@@ -1507,6 +1540,33 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         return column
     }
 
+
+    /**
+     * The Add Chain page's boxes, filled from a chain the phone found - the address, the code, the name and
+     * the port, all four, whether a scan's answer or a desktop's code is what found them.
+     */
+    private fun fillBoxesFrom(found: FoundChain) {
+        chainNameBox.setText(found.name)
+        codeBox.setText(found.code)
+        hostIpBox.setText(found.ip)
+        pickedPort = found.port
+        putKeyboardAway()
+    }
+
+    /**
+     * Open the camera window, asking the phone's leave first if this window has never been given it.
+     * The leave is not waited on: the phone's own answer comes back through [cameraLeave], which opens the
+     * window or says what a refusal leaves the person with.
+     */
+    private fun askCameraLeaveThenScan() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            chainCodeScan.launch(Intent(this, QrScannerActivity::class.java))
+        } else {
+            cameraLeave.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     // -- Settings ------------------------------------------------------------------------
 

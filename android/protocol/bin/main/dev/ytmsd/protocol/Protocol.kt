@@ -1,9 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// The words both ends of a sync chain speak - the Kotlin copy of `GUI Source Code/yt_msd/sync/protocol.py`.
-// `ProtocolNamesTest` compares every name here with the Python module it mirrors, so the two copies cannot
-// drift in silence. `docs/sync-protocol.md` is the prose over both.
+// The words both ends of a sync chain speak - the Kotlin copy of `GUI Source
+// Code/yt_msd/sync/protocol.py`.
 package dev.ytmsd.protocol
 
 import kotlinx.serialization.json.JsonObject
@@ -12,9 +11,8 @@ import kotlinx.serialization.json.JsonObject
 object Protocol {
 
     // One number, said at the door, and no negotiation: a client that names no version is an old
-    // (3.0-to-3.5) client and must keep working, and a host that names no version in its answer is one of
-    // those hosts. `requestedProtocolVersion` and `answeredProtocolVersion` are the two reads, and they are
-    // deliberately not the same read - see the Python module for why.
+    // (3.0-to-3.5) client and must keep working, and a host that names no version in its answer is one
+    // of those hosts.
     const val VERSION = 1
 
     /** The versions this machine answers: dialects somebody wrote, not a range. */
@@ -82,14 +80,7 @@ object Protocol {
 
     // -- the words a phone reads when the other end said nothing ---------------------------------
 
-    /**
-     * What a host that closed the connection without answering is called.
-     *
-     * This lives here, and not inside the client that notices it, because the phone's sync reads these
-     * words to decide that a press is worth making again on a fresh connection: a name the two halves
-     * share, and not a sentence one end can reword on its own without the other end reading it as
-     * something else.
-     */
+    /** What a host that closed the connection without answering is called. */
     const val NO_ANSWER_WORDS = "the host closed the connection without answering"
 
     // -- the UDP discovery frames, which carry a "type" and not a "cmd" ------------------------
@@ -101,10 +92,56 @@ object Protocol {
     const val TYPE_CHAIN_UPDATED = "CHAIN_UPDATED"
     const val TYPE_CHAIN_SYNC_REQUEST = "CHAIN_SYNC_REQUEST"
 
+    /** "A phone is pointing its camera at this network - show the codes." */
+    const val TYPE_QR_REQUEST = "QR_REQUEST"
+
+    /** "How many chains I am about to put on my screen, or none." */
+    const val TYPE_QR_REPLY = "QR_REPLY"
+
     val discoveryTypes: Set<String> = setOf(
         TYPE_BEACON, TYPE_PROBE, TYPE_PROBE_ALL, TYPE_PROBE_REPLY, TYPE_CHAIN_UPDATED,
-        TYPE_CHAIN_SYNC_REQUEST,
+        TYPE_CHAIN_SYNC_REQUEST, TYPE_QR_REQUEST, TYPE_QR_REPLY,
     )
+
+    // -- the code a phone's camera is pointed at -------------------------------------------------
+
+    /**
+     * What a phone is asked to read instead of a four-digit code typed on a glass keyboard. A camera does
+     * not know what it was pointed at, and a machine holding a QR code is a machine holding a URL, a wifi
+     * key, or somebody's business card far more often than it is a machine holding a sync chain - so the
+     * first thing read is a word that says which.
+     */
+    const val QR_PAYLOAD_PREFIX = "ytmsd-chains:"
+
+    /** The shape of what follows the prefix. A code whose version this build does not know is refused. */
+    const val QR_PAYLOAD_VERSION = 1
+
+    /** The prefix and the version together, as they appear at the front of every code the host draws. */
+    const val QR_PAYLOAD_HEAD = "ytmsd-chains:1:"
+
+    // Inside the payload. Short keys, because a code is read off a screen by a phone standing at arm's
+    // length, and every character drawn is a module a camera has to resolve.
+    const val QR_HOST_IP_KEY = "ip"           // the address to open a socket on
+    const val QR_HOST_PORT_KEY = "port"       // the port this machine's host answered on, which is not always 63350
+    const val QR_HOST_NAME_KEY = "host"       // what to call this machine to a person holding a phone
+    const val QR_CHAINS_KEY = "chains"        // the chains this code offers
+    const val QR_CHAIN_CODE_KEY = "code"      // the four digits a chain is opened with
+    const val QR_CHAIN_NAME_KEY = "name"      // the host's own name for it, which a phone may overrule
+
+    /** On a `QR_REPLY`: how many chains the machine that answered is about to put on its screen. */
+    const val QR_CHAIN_COUNT_KEY = "chain_count"
+
+    /**
+     * How long a phone keeps asking its network to show its codes, and how often it asks again.
+     * The ask repeats because a desktop that had been minimized to the taskbar's icon answers the second
+     * ask and not the first: the first is what wakes it, and it answers from a window that only just stood up.
+     */
+    const val QR_DISCOVERY_REQUEST_TIMEOUT_MS = 6_000L
+
+    const val QR_DISCOVERY_REPEAT_MS = 1_200L
+
+    /** The address that reaches every machine on the network this machine is standing on. */
+    const val BROADCAST_ALL = "255.255.255.255"
 
     // -- shapes both ends rely on --------------------------------------------------------------
 
@@ -113,10 +150,6 @@ object Protocol {
     val pushIndexEntryKeys: List<String> = listOf("name", "size", "mtime", "sha256")
 
     // -- the numbers a connection is run with --------------------------------------------------
-    //
-    // These are `yt_msd.sync.lan`'s, in milliseconds. A phone that gave up on a library hash after twelve
-    // seconds is a phone that cannot use a big library; a phone that waits forever on a code nobody is
-    // going to read is a phone sitting on a dead exchange.
 
     const val SYNC_PORT_START = 63350
     const val SYNC_PORT_END = 63370
@@ -128,18 +161,8 @@ object Protocol {
 
     /**
      * How long a phone waits for the answer to a `PULL_FILE` that asked for a small copy.
-     *
-     * A host that makes a small copy makes it before it answers, because the `SENDING` frame promises a
-     * size and a checksum and both belong to the finished file. So the wait is the conversion's, and on
-     * the machine these copies were measured on a conversion of an hour-long recording runs about
-     * eighteen seconds - three times the twelve seconds every other exchange is given. A phone that gave
-     * up at twelve seconds was a phone that reported a working PC as a PC that would not send a file, on
-     * every long recording in the chain.
-     *
-     * It is not longer than that by much, either, and the reason is the person holding the phone: a wait
-     * is also how long a Cancel Sync, a dead chain and a wedged host take to be noticed. Three times the
-     * measured conversion is a slow drive and a cold cache with room; a host that needs more than a
-     * minute to answer one ask is a host the phone should say something about rather than sit on.
+     * A host that makes a small copy makes it before it answers, because the `SENDING` frame promises
+     * a size and a checksum and both belong to the finished file.
      */
     const val COPY_ANSWER_TIMEOUT_MS = 60_000
 
@@ -156,9 +179,10 @@ object Protocol {
     // -- the version rules ---------------------------------------------------------------------
 
     /**
-     * The version the machine on the other end says it speaks. A missing key, a boolean, text that is not a
-     * number and a number that is not a version all answer [VERSION]: naming no version is not announcing no
-     * protocol, it is announcing that the machine is old, and old is the case that has to keep working.
+     * The version the machine on the other end says it speaks.
+     * A missing key, a boolean, text that is not a number and a number that is not a version all
+     * answer [VERSION]: naming no version is not announcing no protocol, it is announcing that the
+     * machine is old, and old is the case that has to keep working.
      */
     fun requestedProtocolVersion(message: JsonObject?): Int {
         val raw = message?.get(VERSION_KEY) ?: return VERSION
@@ -187,9 +211,9 @@ object Protocol {
     }
 
     /**
-     * The version a host named in its answer, or null when it named none - which says a 3.0-to-3.5 host,
-     * worth knowing before sending that host a command only newer hosts answer. Reading the absence of a
-     * fact as the fact itself is not what this does.
+     * The version a host named in its answer, or null when it named none - which says a 3.0-to-3.5
+     * host, worth knowing before sending that host a command only newer hosts answer.
+     * Reading the absence of a fact as the fact itself is not what this does.
      */
     fun answeredProtocolVersion(message: JsonObject?): Int? {
         val raw = message?.get(VERSION_KEY) ?: return null
@@ -200,14 +224,6 @@ object Protocol {
     /** Is this string shaped like a sync code? Four digits, as text, never as a number. */
     fun isSyncCode(text: String): Boolean = text.length == SYNC_CODE_LENGTH && text.all { it.isDigit() }
     // -- the shape a file is sent in ---------------------------------------------------------
-    //
-    // A phone mirroring a whole library cannot hold that library at full bitrate, so a client may ask a
-    // host for the same recording small. `PULL_PROFILE_KEY` names the shape on the request and the host
-    // echoes it on the answer; `transcodedName` is the name the phone gives such a file, and the name it
-    // looks for when it decides whether it already holds one. The field is optional and its absence is
-    // the whole story: a client that names no profile gets the file as it lies in the hosted folder,
-    // which is what every build of this program has been sent, so `PROTOCOL_VERSION` does not move.
-    // Mirrors `protocol.py`'s block of the same names.
 
     const val PULL_PROFILE_KEY = "profile"
     const val PULL_PROFILE_RAW = ""
@@ -222,9 +238,10 @@ object Protocol {
     val TRANSCODE_BITRATES = mapOf(PULL_PROFILE_128K to PULL_PROFILE_128K, PULL_PROFILE_96K to PULL_PROFILE_96K)
 
     /**
-     * The profile this host will answer, out of whatever a client named. A missing key, an empty string,
-     * a name that is not a profile and a name with spaces or capitals in it all answer the raw file -
-     * the compatibility rule, the same one the desktop's `normalize_pull_profile` follows.
+     * The profile this host will answer, out of whatever a client named.
+     * A missing key, an empty string, a name that is not a profile and a name with spaces or capitals
+     * in it all answer the raw file - the compatibility rule, the same one the desktop's
+     * `normalize_pull_profile` follows.
      */
     fun normalizePullProfile(requested: String?): String {
         val name = (requested ?: "").trim().lowercase()
@@ -235,12 +252,9 @@ object Protocol {
     fun transcodeBitrateFor(profile: String): String = TRANSCODE_BITRATES[normalizePullProfile(profile)] ?: ""
 
     /**
-     * What the phone calls [filename] when it is holding the [profile] copy of it: `title.mp3` at 128k is
-     * `title-128k-phone.mp3`. The raw file is called by its own name, because the raw file is the file.
-     *
-     * This is in the protocol layer and not in the window because both ends must name a small copy the
-     * same way: the host names the bytes it sends with it, and the phone decides what it already has by
-     * looking for it.
+     * What the phone calls [filename] when it is holding the [profile] copy of it: `title.mp3` at 128k
+     * is `title-128k-phone.mp3`.
+     * The raw file is called by its own name, because the raw file is the file.
      */
     fun transcodedName(filename: String, profile: String): String {
         val wanted = normalizePullProfile(profile)
@@ -254,33 +268,13 @@ object Protocol {
     }
 
     // -- what a host's small copies are made by, and how much of its folder it could read ----------
-    //
-    // Two facts a host learns off its own disk and a phone cannot work out for itself.
-    //
-    // The first is the revision of the conversion recipe. A phone's 96k copy of a recording and the 96k
-    // copy of the same recording made a month later are the same name under the same folder, and both are
-    // smaller than the host's own file; the checksum a phone is handed for a small copy belongs to the
-    // copy, so it matches nothing in the index. The one way a phone can learn that the copies it holds were
-    // made by an older recipe is for the host to say which recipe it runs, and `AUTH` is the frame both ends
-    // read before a phone decides anything about a folder.
-    //
-    // The second is how many files a host could not read while it was listing that folder. A list with
-    // recordings missing from it is not a folder that stopped offering them, and a mirror that deletes
-    // against a short list deletes recordings its host still holds - then pulls them straight back next time.
-    // Mirrors `protocol.py`'s `PHONE_COPY_REV*` and `INDEX_INCOMPLETE_KEY`.
 
     const val COPY_REV_KEY = "copy_rev"                  // on the OK answer to AUTH
     const val COPY_REV = 2                               // the conversion recipe this build runs
     const val LEGACY_COPY_REV = 1                        // every build before the cover was carried, and any host that names none
     const val INDEX_INCOMPLETE_KEY = "incomplete"        // on the OK answer to GET_INDEX
 
-    /**
-     * The conversion revision [message] names, or [LEGACY_COPY_REV] when it names none.
-     *
-     * A host built before this field existed made small copies with no picture in them, and that is exactly
-     * what revision 1 means - so the absence of the field has one honest reading, and a phone that read it
-     * as "up to date" would go on playing covers it never fetched from the file that carries them.
-     */
+    /** The conversion revision [message] names, or [LEGACY_COPY_REV] when it names none. */
     fun answeredCopyRev(message: JsonObject?): Int {
         val value = message?.get(COPY_REV_KEY)?.let(NumberRead::whole) ?: return LEGACY_COPY_REV
         return if (value > 0) value else LEGACY_COPY_REV
@@ -297,4 +291,3 @@ object Protocol {
 
 
 }
-

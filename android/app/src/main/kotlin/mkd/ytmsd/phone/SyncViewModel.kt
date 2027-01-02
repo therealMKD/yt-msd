@@ -8,6 +8,8 @@ import android.content.Context
 import android.util.Log
 import dev.ytmsd.protocol.Lan
 import dev.ytmsd.protocol.Protocol
+import dev.ytmsd.protocol.QrPayload
+import dev.ytmsd.protocol.QrRead
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
@@ -1119,6 +1121,71 @@ class SyncViewModel : ViewModel() {
 
     /** The ports a chain can be answering on: the range a host takes the first free port upward from. */
     fun scanPorts(): List<Int> = (Protocol.SYNC_PORT_START..Protocol.SYNC_PORT_END).toList()
+
+    /**
+     * Ask the desktops on this network to put their codes on their screens.
+     *
+     * This is what makes the camera worth pointing: a desktop that had been minimized to the taskbar's icon
+     * wakes at the ask and shows its own codes, so the person who pressed "Scan Codes" is holding a camera up
+     * to a screen that came up because they pressed it. The ask is sent again over the next few seconds for the
+     * same reason (see [Lan.askForQrCodes]), and nothing here waits for it - the camera opens over the top of
+     * the asking, and the desktop has its screen up before a person has aimed.
+     */
+    fun askForChainCodes() {
+        setStatus("Asking the desktops on this network to show their codes ...")
+        scans.submit {
+            val answers = Lan.askForQrCodes()
+            setStatus(if (answers.isEmpty())
+                "No desktop answered. Open Sync Manager on the desktop, press QR Codes, then press Scan Codes again."
+            else
+                "A desktop is putting its codes on its screen. Point the phone at it.")
+        }
+    }
+
+    /**
+     * What the camera saw, put where a scan's chains go.
+     *
+     * A code carries an address, a port and the chains behind them, which is the same four facts a found chain
+     * is built out of - so what comes off a desktop's screen lands in the Add Chain page's list beside what a
+     * scan found, and is pressed in the same way.
+     *
+     * [cameraWords] is what the camera window had to say when it brought back no code at all - a phone that
+     * would not lend its camera, a person who pressed Cancel. It is the truer sentence of the two, and it is
+     * not an error: nothing went wrong with the protocol. Returns whether a code was actually read, which is
+     * what tells the window it is safe to fill the boxes in.
+     */
+    fun readChainCode(text: String?, cameraWords: String? = null): Boolean {
+        val read = QrPayload.read(text)
+        if (read !is QrRead.Found) {
+            if (text == null) setStatus(cameraWords ?: read.words, StatusKind.INFO)
+            else setStatus(read.words, StatusKind.ERROR)
+            Log.i("yt-msd", "code read: ${read.words}")
+            return false
+        }
+        val payload = read.payload
+        _found.value = payload.chains.map { chain ->
+            ChainCard(
+                FoundChain(
+                    ip = payload.hostIp,
+                    port = payload.port,
+                    code = chain.code,
+                    name = chain.name,
+                    // A host only draws a code for a chain it is willing to be opened by, or for a private one
+                    // it chose to draw a code for itself. Either way the person is holding the code in their
+                    // hand, which is the standing this list is about.
+                    visible = true,
+                    hostName = payload.hostName,
+                ),
+                // The address travels in the row's own words: two desktops scanned one after the other are two
+                // sets of chains with the same four digits on them.
+                "${chain.title()} - ${payload.hostIp}:${payload.port}",
+            )
+        }
+        setStatus(read.words, StatusKind.SUCCESS)
+        Log.i("yt-msd", "code read: ${payload.chains.size} chain(s) from ${payload.hostIp}:${payload.port}")
+        return true
+    }
+
 
     /** Write down a chain the person named, and sync it once, straight away. */
     fun addChain(

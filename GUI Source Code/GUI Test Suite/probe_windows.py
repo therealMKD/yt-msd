@@ -1008,6 +1008,71 @@ seam.restore("get_local_ip")
 seam.restore("get_current_wifi_ssid")
 
 # ==========================================================================
+# WN-Q: the codes a phone is held up to
+# ==========================================================================
+class _ListeningHost:
+    """The host server as a code window knows it: nothing about it matters but the port it answers on."""
+    active_port = 63350
+
+
+CODES_CFG = fixture("sync manager codes")
+CODES_CM = mod.SyncConfigManager(str(CODES_CFG))
+CODES_VISIBLE = CODES_CM.add_hosted_chain("Front Room", str(HOST_FOLDER), "2468")
+CODES_PRIVATE = CODES_CM.add_hosted_chain("Study", str(HOST_FOLDER), "1357")
+CODES_CM.set_host_chain_visibility(CODES_PRIVATE["id"], False)
+_codes_dlg = QuietSyncDialog(AppStandIn(sync_config_manager=CODES_CM, sync_host_server=_ListeningHost))
+
+check("WN-Q1 the press that offers everything this machine is already willing to share sits at the top of "
+      "the window, and says how many chains would go into the code it puts up",
+      _codes_dlg.qr_all_btn.text() == "QR Codes (1)", _codes_dlg.qr_all_btn.text())
+check("WN-Q2 every hosted chain's own card carries its own press, which is how a chain the network is not "
+      "told about gets shown at all",
+      all(card is not None
+          and card.findChild(QPushButton, "chain_qr_btn") is not None
+          and card.findChild(QPushButton, "chain_qr_btn").text() == "QR"
+          for card in (_card_for(_codes_dlg, chain["id"]) for chain in (CODES_VISIBLE, CODES_PRIVATE))),
+      [card.objectName() for card in _chain_cards(_codes_dlg)])
+
+_codes_dlg.qr_all_btn.click()
+_codes_win = getattr(_codes_dlg, "qr_dialog", None)
+check("WN-Q3 the top press puts up one picture per chain the network is told about - and none for the one "
+      "it is not - above the address and port a phone would fetch from",
+      _codes_win is not None and len(_codes_win.qr_tiles) == 1
+      and any("63350" in text for text in _texts(_codes_win))
+      and any("2468" in text for text in _texts(_codes_win))
+      and not any("1357" in text for text in _texts(_codes_win)),
+      (_texts(_codes_win), len(_codes_win.qr_tiles) if _codes_win else None))
+_card_for(_codes_dlg, CODES_PRIVATE["id"]).findChild(QPushButton, "chain_qr_btn").click()
+check("WN-Q4 a chain's own press shows that one chain, private or not, because a private chain has always "
+      "been shared by telling somebody the code - and it is the same window repainted, not a second one "
+      "jumping out from under a camera held at arm's length",
+      _codes_dlg.qr_dialog is _codes_win
+      and len(_codes_dlg.findChildren(type(_codes_win))) == 1
+      and len(_codes_win.qr_tiles) == 1
+      and any("1357" in text for text in _texts(_codes_win))
+      and not any("2468" in text for text in _texts(_codes_win)),
+      (len(_codes_dlg.findChildren(type(_codes_win))), _texts(_codes_win)))
+_codes_dlg.qr_all_btn.click()
+check("WN-Q5 and a phone that asks the network twice - because the first picture was not held up in time - "
+      "still gets one window, showing what is shareable now rather than what was shareable when it first asked",
+      _codes_dlg.qr_dialog is _codes_win
+      and len(_codes_dlg.findChildren(type(_codes_win))) == 1
+      and any("2468" in text for text in _texts(_codes_win))
+      and not any("1357" in text for text in _texts(_codes_win)),
+      _texts(_codes_win))
+_codes_win.accept()
+
+_silent_dlg = QuietSyncDialog(AppStandIn(sync_config_manager=CODES_CM, sync_host_server=None))
+check("WN-Q6 with nowhere for a code to point at, a phone's ask is answered across the network and left at "
+      "that: no empty frame, and no box left on a screen nobody is standing in front of - while the press "
+      "still says, to whoever reads it, what is missing",
+      _silent_dlg.show_qr_codes(explain=False) is None and not hasattr(_silent_dlg, "qr_dialog")
+      and _silent_dlg.qr_all_btn.text() == "QR Codes"
+      and "not listening" in _silent_dlg.qr_all_btn.toolTip(),
+      (_silent_dlg.qr_all_btn.text(), _silent_dlg.qr_all_btn.toolTip()))
+_codes_dlg.accept()
+
+# ==========================================================================
 # WN-D: the smaller windows
 # ==========================================================================
 _playlist_app = AppStandIn(recent_playlists=[{"name": "Morning Mix", "url": "https://example/morning"},

@@ -9,7 +9,7 @@ import socket
 from typing import Callable, Optional
 from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QComboBox, QScrollArea, QFileDialog, QMessageBox, QDialog, QMenu, QFrame, QSpinBox, QInputDialog, QCheckBox, QListWidget, QListWidgetItem
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QPalette
 from yt_msd.sync.client import (ClientSyncThread, NOTHING_TO_PUSH_NOTE, SYNC_DECISION_DELETE,
                                 SYNC_DECISION_KEEP, SYNC_DECISION_RESTORE, deletions_were_declined,
                                 files_were_pushed, host_was_rebuilt, last_sync_moment, make_push_code_cb,
@@ -24,6 +24,7 @@ from yt_msd.sync.config import (DEFAULT_DELETE_CONFIRM_LIMIT, DEFAULT_HOST_CHAIN
 from yt_msd.sync.discovery import HostScanThread, advertised_chains, send_lan_sync_request, send_lan_update_notification
 from yt_msd.sync.lan import (RESTORE_CODE_LENGTH, SYNC_PORT_START, get_current_wifi_ssid, get_local_ip,
                              restore_code_shape)
+from yt_msd.sync.qr import qr_codes_for, qr_press_icon, render_qr_pixmap
 
 from yt_msd.sync.removable import RemovableInitThread
 from yt_msd.sync.tags import SYNC_TAG_FILENAME, make_removable_chain_id
@@ -769,6 +770,153 @@ class ConnectRemovableMediaDialog(QDialog):
 HOST_IMPORT_CHAIN_NAMES_SHOWN = 3
 
 
+# --------------------------------------------------------------------------
+# The codes a phone's camera is pointed at
+# --------------------------------------------------------------------------
+
+# The size of a code on the screen, in pixels, the white the picture is drawn on, and the room between
+# two of them. A phone's camera reads a monitor at about arm's length, and 250 px of code is what that
+# distance asks for on a normal desktop at a normal scale; the quiet zone the code itself carries is two
+# modules, which is the code's own saying, and the rest of the margin is drawn here because the edge of
+# a window is not a quiet zone.
+QR_CODE_PIXELS = 252
+QR_CODE_WHITE = 16
+QR_TILE_GAP = 20
+QR_WINDOW_WIDTH = 420
+
+# What the window calls itself, and what it tells a person to do about it.
+QR_WINDOW_TITLE = "SCAN THIS WITH YOUR PHONE"
+QR_WINDOW_HINT = ("On the phone: open yt-msd, press Sync, then press Scan Codes and point the phone at "
+                  "this screen. Every chain in a code is offered to the phone at once, and the phone "
+                  "asks what to call each of them before it keeps any.")
+
+
+class ChainQrDialog(QDialog):
+    """The codes a phone's camera is pointed at, and the names and digits printed around them.
+    One window and one code per payload it is handed: the one code holding every visible chain, or a
+    single chain's own code, or - when a machine hosts enough chains for one picture to be too small to
+    read - one picture apiece. They are laid out sideways and scroll, because the fourth chain is as
+    much the person's as the first.
+    The window stays above the one it belongs to while it is open. A code is held up to a camera, and
+    the person holding the camera is by definition not looking at the desktop that has to stay on top.
+    """
+
+    def __init__(self, parent, codes: list, host_line: str = ""):
+        super().__init__(parent)
+        self.setObjectName("chain_qr_dialog")
+        self.setWindowTitle("Sync Chain QR Codes")
+        self.setWindowFlags(self.windowFlags() | Qt.Dialog | Qt.WindowStaysOnTopHint)
+        self.resize(QR_WINDOW_WIDTH, 440)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+
+        title_lbl = QLabel(QR_WINDOW_TITLE)
+        title_lbl.setFont(QFont("Segoe UI Semibold", 12))
+        layout.addWidget(title_lbl)
+
+        self.host_lbl = QLabel(host_line)
+        self.host_lbl.setWordWrap(True)
+        self.host_lbl.setStyleSheet("color: #888; font-size: 11px;")
+        layout.addWidget(self.host_lbl)
+
+        # The pictures, sideways, in a scroll. Not a wrapping row: a code is as tall as this window, and
+        # a row that wrapped would need two of them.
+        self.tiles_scroll = QScrollArea()
+        self.tiles_scroll.setWidgetResizable(True)
+        self.tiles_scroll.setFrameShape(QFrame.NoFrame)
+        self.tiles_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tiles = QWidget()
+        self.tiles.setObjectName("scrollContent")
+        self.tiles_layout = QHBoxLayout(self.tiles)
+        self.tiles_layout.setContentsMargins(4, 4, 4, 4)
+        self.tiles_layout.setSpacing(QR_TILE_GAP)
+        self.tiles_layout.addStretch()
+        self.tiles_scroll.setWidget(self.tiles)
+        layout.addWidget(self.tiles_scroll, 1)
+
+        hint_lbl = QLabel(QR_WINDOW_HINT)
+        hint_lbl.setWordWrap(True)
+        hint_lbl.setStyleSheet("color: #888; font-size: 11px;")
+        layout.addWidget(hint_lbl)
+
+        footer = QHBoxLayout()
+        footer.addStretch()
+        self.done_btn = QPushButton("Done")
+        self.done_btn.setFixedWidth(100)
+        self.done_btn.setToolTip("Take the codes off the screen")
+        self.done_btn.clicked.connect(self.accept)
+        footer.addWidget(self.done_btn)
+        layout.addLayout(footer)
+
+        self.qr_tiles = []
+        self.set_codes(codes, host_line)
+
+    def set_codes(self, codes: list, host_line: Optional[str] = None):
+        """Put these codes on the window, and nothing else.
+        Called again when a phone asks a second time: the chains a machine hosts change, and a code that
+        has been sitting on a screen since before one of them went private is a code that still offers
+        it. The window is the same window, raised rather than built again - a person holding a phone at
+        arm's length does not want the picture to jump.
+        """
+        if host_line is not None:
+            self.host_lbl.setText(host_line)
+        while self.tiles_layout.count() > 1:
+            item = self.tiles_layout.takeAt(0)
+            tile = item.widget()
+            if tile:
+                tile.setParent(None)
+                tile.deleteLater()
+        self.qr_tiles = []
+        for caption, payload, code_words in codes:
+            tile = self._build_tile(caption, payload, code_words)
+            self.qr_tiles.append(tile)
+            self.tiles_layout.insertWidget(self.tiles_layout.count() - 1, tile)
+
+    def _build_tile(self, caption: str, payload: str, code_words: str) -> QWidget:
+        """One code, the name it is offered under, and the four digits it carries."""
+        tile = QWidget()
+        tile.setObjectName("qr_tile")
+        row = QVBoxLayout(tile)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+
+        name_lbl = QLabel(caption)
+        name_lbl.setFont(QFont("Segoe UI Semibold", 11))
+        name_lbl.setAlignment(Qt.AlignCenter)
+        name_lbl.setWordWrap(True)
+        row.addWidget(name_lbl)
+
+        picture = QLabel()
+        picture.setAlignment(Qt.AlignCenter)
+        pixmap = render_qr_pixmap(payload, QR_CODE_PIXELS)
+        if pixmap is None:
+            # Nothing to point a camera at, said out loud rather than drawn as an empty white box. The
+            # digits under it still name the chain, which is how it gets joined the way it always was.
+            picture.setText("This code came out too dense to draw.")
+            picture.setStyleSheet("color: #E31E24; font-size: 11px; padding: %dpx;" % QR_CODE_WHITE)
+            picture.setMinimumHeight(QR_CODE_PIXELS)
+        else:
+            picture.setPixmap(pixmap)
+            # White, and margin, because the two modules of quiet zone the code carries are not enough
+            # against the edge of a window, and a camera that cannot tell where a code stops reads no
+            # code at all.
+            picture.setStyleSheet("background: white; padding: %dpx;" % QR_CODE_WHITE)
+        row.addWidget(picture, 0, Qt.AlignHCenter)
+
+        digits_lbl = QLabel(code_words)
+        digits_lbl.setAlignment(Qt.AlignCenter)
+        digits_lbl.setStyleSheet("color: #FF8C00; font-size: 13px; font-weight: bold;")
+        row.addWidget(digits_lbl)
+        return tile
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.raise_()
+        self.activateWindow()
+
+
 class SyncManagerDialog(QDialog):
     """Main Sync Chains Management Dialog with Host, Client, and Removable Drive cards and live transfer tracking."""
     def __init__(self, parent_app):
@@ -799,6 +947,18 @@ class SyncManagerDialog(QDialog):
         copy_ip_btn.setToolTip("Copy your local IP address")
         copy_ip_btn.clicked.connect(lambda: QApplication.clipboard().setText(local_ip))
         top_bar.addWidget(copy_ip_btn)
+
+        # The codes a phone's camera is pointed at, beside the address a phone's keyboard is typed with.
+        # Both of them answer "where do I point this thing?", and only one of them can be answered with a
+        # thumb. It is never greyed out: pressed when there is nothing to show, it says why instead.
+        self.qr_all_btn = QPushButton("QR Codes")
+        self.qr_all_btn.setObjectName("qr_all_btn")
+        self.qr_all_btn.setFixedWidth(126)
+        self.qr_all_btn.setIcon(qr_press_icon(16, colour=self.palette().color(QPalette.ButtonText).name()))
+        self.qr_all_btn.setToolTip("Show the QR codes a phone scans to be offered this computer's "
+                                   "visible chains")
+        self.qr_all_btn.clicked.connect(lambda chk=False: self.show_qr_codes())
+        top_bar.addWidget(self.qr_all_btn)
 
         top_bar.addStretch()
 
@@ -975,6 +1135,94 @@ class SyncManagerDialog(QDialog):
             # Defer refresh to ensure dialog destruction is completed
             QTimer.singleShot(50, self.refresh_cards)
 
+    # -----------------------------------------------------------------------
+    # The codes a phone's camera is pointed at
+    # -----------------------------------------------------------------------
+
+    def _qr_tcp_port(self) -> int:
+        """The port this computer's sync host is listening on, or 0 when it is listening on nothing.
+        `SyncHostServer` starts at 0 and takes a real port the first time a chain is hosted here, so a 0
+        is not a failure to look the port up - it is this computer having nowhere for a code to point at.
+        """
+        port = getattr(getattr(self.parent_app, 'sync_host_server', None), 'active_port', 0)
+        return port if isinstance(port, int) and port > 0 else 0
+
+    def _qr_codes_for_screen(self, chain_id=None):
+        """The codes to put on a screen, how many chains they carry, and - when there are none - why.
+        A private chain answers no search, so it is not among the codes at the top of this window. It
+        has its own code on its own card, which is how a private chain has always been shared: the code
+        said to the person who is asking for it.
+        """
+        port = self._qr_tcp_port()
+        if port <= 0:
+            return [], 0, ("This computer's sync host is not listening yet, so there is nowhere for a "
+                           "code to point at. It takes a port the first time a chain is hosted here.")
+        hosted = self.config_manager.hosted_chains
+        codes = qr_codes_for(hosted, port, chain_id=chain_id)
+        if not codes:
+            if chain_id is not None:
+                return [], 0, "That chain has gone, so there is nothing left to put in a code for it."
+            if not hosted:
+                return [], 0, ("This computer hosts no sync chains, so there is nothing to scan. Press "
+                               "Create Chain (Host) to host a folder as one.")
+            return [], 0, ("Every chain this computer hosts is private, so none of them tell the network "
+                           "that they exist. Press the QR button on one chain's own card to show that "
+                           "one, or click its Private badge to make it Visible.")
+        return codes, (1 if chain_id is not None else len(advertised_chains(hosted))), ""
+
+    def _paint_qr_press(self):
+        """Say on the press what it will do: how many chains would go into a code, or why none would.
+        It is never greyed out. A press that does nothing looks like a press that is broken, and this
+        one always has something true to say.
+        """
+        if not hasattr(self, 'qr_all_btn'):
+            return
+        codes, count, reason = self._qr_codes_for_screen()
+        if codes:
+            self.qr_all_btn.setText("QR Codes (%d)" % count)
+            self.qr_all_btn.setToolTip("Put this computer's %d shared chain%s into one code a phone can "
+                                       "scan" % (count, "" if count == 1 else "s"))
+        else:
+            self.qr_all_btn.setText("QR Codes")
+            self.qr_all_btn.setToolTip(reason)
+
+    def show_qr_codes(self, chain_id=None, explain: bool = True):
+        """Put the codes on the screen - from a card's press, from the press at the top of this window,
+        or from a phone that has asked the network for them.
+        The one window is reused rather than built again, because a phone that did not take the first
+        scan asks again, and a picture jumping out from under a person holding a phone at arm's length
+        is the quickest way to make the second scan fail too.
+        `explain` is where the reason goes when there is nothing to put in a code: a box, when a person
+        pressed something and is owed an answer; nowhere at all when a phone asked, because that phone
+        has already been answered across the network, and a box on a screen nobody is standing in front
+        of is a box that sits there until it is dismissed by accident.
+        """
+        codes, count, reason = self._qr_codes_for_screen(chain_id)
+        if not codes:
+            if explain:
+                QMessageBox.information(self, "No Codes To Show", reason)
+            return None
+        host_line = "%s : %d   -   %d chain%s on this computer" % (
+            get_local_ip(), self._qr_tcp_port(), count, "" if count == 1 else "s")
+        dialog = getattr(self, 'qr_dialog', None)
+        if dialog is None:
+            dialog = ChainQrDialog(self, codes, host_line)
+            self.qr_dialog = dialog
+        else:
+            dialog.set_codes(codes, host_line)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
+
+    def _show_chain_qr(self, chain_id):
+        """A chain card's own press.
+        It says out loud when there is nothing to put in a code for that chain, because the person who
+        pressed it is standing in front of the screen and is owed an answer - which is the opposite of
+        what a phone's ask does, and why `explain` is left on here and turned off there.
+        """
+        return self.show_qr_codes(chain_id)
+
     def _cards_signature(self) -> tuple:
         """Cheap, I/O-free description of everything the cards currently show."""
         mount_state = getattr(self.parent_app, 'mount_state', {})
@@ -1015,6 +1263,11 @@ class SyncManagerDialog(QDialog):
             pass
 
     def refresh_cards(self, force: bool = False):
+        # Whether there is anything to put in a code moves with the host's port as well as with the
+        # chains, and the port can move while the chain cards sit still - so this is painted on every
+        # pass, and not only on the passes that rebuild a card.
+        self._paint_qr_press()
+
         # The background drive probe runs every few seconds. Tearing down and rebuilding every card on
         # each pass is pure churn, so skip the rebuild whenever nothing about the chains has actually
         # changed.
@@ -1144,6 +1397,18 @@ class SyncManagerDialog(QDialog):
             "can find it. Click to make it " + ("private" if is_visible else "visible") + ".")
         vis_badge.clicked.connect(lambda chk=False, cid=hc.get('id'), want=not is_visible: self._set_chain_visibility(cid, want))
         header.addWidget(vis_badge)
+
+
+        # This chain's own code. The badge to its left says whether the network is told this chain
+        # exists; this says "look here" about this one chain to whatever phone is held up - visible or
+        # not, which is the whole point of a private chain, and why the press is on both kinds of card.
+        card_qr_btn = QPushButton("QR")
+        card_qr_btn.setObjectName("chain_qr_btn")
+        card_qr_btn.setFixedWidth(48)
+        card_qr_btn.setToolTip("Show this chain's QR code for a phone to scan")
+        card_qr_btn.setIcon(qr_press_icon(15, colour=self.palette().color(QPalette.ButtonText).name()))
+        card_qr_btn.clicked.connect(lambda chk=False, cid=hc.get('id'): self._show_chain_qr(cid))
+        header.addWidget(card_qr_btn)
 
         header.addStretch()
 

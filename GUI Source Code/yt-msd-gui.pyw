@@ -417,6 +417,7 @@ class MainApp(BootstrapMixin,
     push_code_signal = Signal(str, str, str)  # (request id, window title, "host ip:port" being pushed to) - parked until _on_push_code answers
     host_restore_signal = Signal(str, str, str, str)  # (sync code, client ip, event, note) from the host server, at each point of a rebuild this PC is the receiving end of
     chain_visibility_signal = Signal(str, str)  # (title, body) naming the hosted chains that are visible on the network - a box on the main window, from the startup check
+    qr_request_signal = Signal(str, int)  # (phone address, chains about to be shown) - a phone on this network asked for the QR codes, over the discovery port
     config_file_ready_signal = Signal(str, object)  # (path, settings read out of it) from the settings-file import thread - confirmed on the GUI thread before anything is written
 
     def _on_host_activity(self, sync_code: str, client_ip: str, activity: str):
@@ -1519,6 +1520,36 @@ class MainApp(BootstrapMixin,
             QMessageBox.information(parent, title, body)
         except Exception:
             pass
+
+    def _on_qr_request(self, phone_ip: str, chain_count: int):
+        """Main-thread answer to a phone on this network asking for the codes it can scan.
+        A phone asks because it has nothing else to go on: it knows a computer is on this network, and
+        that some machine on it hosts chains. Coming to the front of its own accord is the whole point -
+        the person at the keyboard said, by hosting visible chains, that they are willing to share them
+        with a machine on this network, and that person is the one who can hold the screen up.
+        The codes are shown by the Sync Chains window rather than by a window of my own making, because
+        that window is where they live, and opening it also shows a person what is about to be shared
+        without a word of warning text about it. Nothing is explained in a box: the phone was answered
+        across the network a moment ago, including by an answer of none at all - and a beacon only asks
+        this of a window when there is at least one chain to put on a screen.
+        """
+        if self.windowState() & Qt.WindowMinimized:
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.open_sync_manager()
+        dialog = self.sync_manager_dialog
+        if dialog is not None:
+            try:
+                dialog.show_qr_codes(explain=False)
+            except RuntimeError:
+                self.sync_manager_dialog = None
+        self.status_signal.emit("A phone at %s asked for the sync QR codes: %d %s on the Sync Chains "
+                                "window." % (phone_ip, chain_count,
+                                             "chain is" if chain_count == 1 else "chains are"),
+                                False, "#3B8ED0")
+
 
     def open_sync_manager(self, parent_dialog=None):
         """Opens or brings the Sync Chains Manager to the foreground directly with Main < Settings < Sync stacking."""

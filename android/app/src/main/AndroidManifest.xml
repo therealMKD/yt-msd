@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Open Source Software under the Apache License, Version 2.0 - part of the yt-msd phone client. -->
 <!--
-  A phone that talks to a PC on the local network needs the network and nothing else: no storage permission
-  beyond its own app folder (files land in the app's private files dir), no camera, no contacts, and no way of
-  finding the phone. The one thing it asks a person's leave for after install is the name of the network the
+  A phone that talks to a PC on the local network needs the network and almost nothing else: no storage permission
+  beyond its own app folder (files land in the app's private files dir), no contacts, and no way of
+  finding the phone. The camera is the one exception, and it is a narrow one: it is asked for on the press that
+  points the phone at a desktop's screen, never at install and never on the app's own initiative; no picture is
+  kept, no picture is sent anywhere, and what comes out of the camera is the few characters on a screen, handed
+  to the person and thrown away (see `QrScanner.kt`). The one thing it asks a person's leave for after install is the name of the network the
   phone is standing on, which gates a chain's timed syncs (see `WifiBind.kt`), and it asks for that on the press
   that wants it and for one sentence - never at install. Which leave holds that name belongs to the phone: from
   Android 13 the platform says to ask the phone's nearby devices, and location is asked alongside it on a modern
@@ -80,6 +83,23 @@
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!--
+      The leave to open the phone's camera, which is asked for on the press of "Scan Codes" and never before (see
+      MainActivity.askCameraLeaveThenScan and QrScanner.kt). A person who says no keeps everything the app does -
+      the network's own Scan still finds a host's visible chains, and a code can still be typed - so this leave is
+      a faster way to fill in the Add Chain page and not a gate on using the app.
+
+      What the camera is used for is one thing: the characters a desktop put on its own screen. No frame is written
+      to disk, none is sent anywhere, and the window that holds the camera is closed the moment one frame has said
+      what it was. The camera is declared not `required`, because a phone without one is a phone that runs this
+      app and simply cannot point itself at a screen.
+    -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
 
     <application
         android:label="yt-msd"
@@ -162,6 +182,21 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+        <!--
+          The window a person holds up to a desktop's screen. It is not reached from the launcher
+          (`exported="false"`): the only way into it is the Add Chain page's "Scan Codes", which has already
+          asked the network to show its codes and already asked the phone for its camera.
+
+          It is a second window rather than a page of the main one because of what it holds: the camera belongs
+          to the window that can see it, and a page inside the main window would have to start and stop the
+          camera on every page change the person makes. It is portrait for the same reason the main window is,
+          and dark because the thing it is aimed at is a lit screen.
+        -->
+        <activity
+            android:name=".QrScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <!--
           The app's right to keep making the sound with its window off the screen, and the phone's own controls
           for that sound. The type is the phone's word for "this service is playing audio", and the phone

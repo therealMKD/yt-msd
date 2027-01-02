@@ -23,6 +23,12 @@ if SRC_DIR not in sys.path:
 # `docs/sync-protocol.md`, every host sends it, and an expectation written as an exact dict has to name
 # it.
 from yt_msd.sync import protocol as sync_protocol                                    # noqa: E402
+# The codes a phone's camera is pointed at. The text inside one is a second way of saying what
+# `advertised_chains()` already says, so it is checked here, beside the search answers, and not in a GUI
+# suite: what matters is that the two of them never disagree about which chains a stranger may be told
+# about.
+from yt_msd.sync import qr as sync_qr                                                # noqa: E402
+from yt_msd.sync.discovery import qr_request_answer                                  # noqa: E402
 
 COPY_DIR = os.path.join(HERE, "copy")
 os.makedirs(COPY_DIR, exist_ok=True)
@@ -2311,11 +2317,85 @@ check("SY-R5 a beacon reads the new message and hands over the address it came f
       _REQUEST_SEEN)
 _beacon_init = seam.original("UDPBeaconBroadcaster").__init__
 _beacon_args = _beacon_init.__code__.co_varnames[:_beacon_init.__code__.co_argcount]
-check("SY-R6 the new answer is one optional argument added at the end of the beacon's own arguments, so nothing built the way a beacon was built before it still builds",
-      _beacon_args[-1] == "on_sync_request_cb"
-      and len(_beacon_init.__defaults__ or ()) == 2
-      and UDPBeaconBroadcaster(lambda: [], lambda: 0).on_sync_request_cb is None,
-      _beacon_args)
+check("SY-R6 every answer a beacon can be handed is one optional argument added at the end of the "
+      "beacon's own arguments, in the order they were added, so nothing built the way a beacon was built "
+      "before still builds",
+      _beacon_args[-2:] == ("on_sync_request_cb", "on_qr_request_cb")
+      and len(_beacon_init.__defaults__ or ()) == 3
+      and UDPBeaconBroadcaster(lambda: [], lambda: 0).on_sync_request_cb is None
+      and UDPBeaconBroadcaster(lambda: [], lambda: 0).on_qr_request_cb is None,
+      (_beacon_args, _beacon_init.__defaults__))
+
+# A phone asking is answered twice over. The datagram back to the address the ask came from is what makes
+# the phone stop asking; the nudge to the GUI thread is what makes a person notice it was asking at all.
+_QR_SEEN = []
+_QR_REPLIES = []
+_QR_ASK_PORT = _spare_loopback_port()
+with seam.patched("UDP_BEACON_PORT", _QR_ASK_PORT):
+    _qr_beacon = UDPBeaconBroadcaster(
+        lambda: [{'id': 'h1', 'name': 'Front Room', 'sync_code': '2468', 'visible': True}],
+        lambda: 63350,
+        on_qr_request_cb=lambda phone_ip, chain_count: _QR_SEEN.append((phone_ip, chain_count)))
+    _qr_beacon.start()
+    _qr_phone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # Bound to an address of its own, so "answer the address the ask came from" has an answer to check.
+    _qr_phone.bind(("127.0.0.1", 0))
+
+    def _send_qr_ask():
+        _qr_phone.sendto(json.dumps({"type": sync_protocol.TYPE_QR_REQUEST}).encode("utf-8"),
+                         ("127.0.0.1", _QR_ASK_PORT))
+
+    _qr_ask_read = _send_until_read(_send_qr_ask, lambda: _QR_SEEN)
+    _qr_phone.settimeout(5.0)
+    try:
+        _qr_reply_bytes, _qr_reply_from = _qr_phone.recvfrom(4096)
+        _QR_REPLIES.append(json.loads(_qr_reply_bytes.decode("utf-8")))
+    except Exception:
+        pass
+    _qr_phone.close()
+    _qr_beacon.stop()
+check("SY-R7 a phone's ask is answered to the address it came from - with how many chains it is about "
+      "to be offered - and the phone's own address and that count are what the GUI thread is handed",
+      bool(_qr_ask_read) and _QR_SEEN and _QR_SEEN[0] == ("127.0.0.1", 1)
+      and len(_QR_REPLIES) == 1
+      and _QR_REPLIES[0]['type'] == sync_protocol.TYPE_QR_REPLY
+      and _QR_REPLIES[0][sync_protocol.QR_CHAIN_COUNT_KEY] == 1,
+      (_QR_SEEN, _QR_REPLIES))
+
+# The same ask, at a beacon that was built by something with no window to wake - which is what a beacon
+# is to a machine whose only job is answering. The phone still gets its answer, because answering it is
+# the protocol end's job and not the screen's.
+_QR_BLIND_REPLIES = []
+_QR_BLIND_PORT = _spare_loopback_port()
+with seam.patched("UDP_BEACON_PORT", _QR_BLIND_PORT):
+    _qr_blind_beacon = UDPBeaconBroadcaster(lambda: [], lambda: 0)
+    _qr_blind_beacon.start()
+    _qr_blind_phone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    _qr_blind_phone.bind(("127.0.0.1", 0))
+
+    def _send_qr_ask_blind():
+        _qr_blind_phone.sendto(json.dumps({"type": sync_protocol.TYPE_QR_REQUEST}).encode("utf-8"),
+                               ("127.0.0.1", _QR_BLIND_PORT))
+
+    def _read_reply_blind():
+        _qr_blind_phone.settimeout(0.2)
+        try:
+            _QR_BLIND_REPLIES.append(json.loads(_qr_blind_phone.recv(4096).decode("utf-8")))
+        except Exception:
+            pass
+        return _QR_BLIND_REPLIES
+
+    _qr_blind_asked = _send_until_read(_send_qr_ask_blind, _read_reply_blind)
+    _qr_blind_phone.close()
+    _qr_blind_alive = _qr_blind_beacon._thread is not None and _qr_blind_beacon._thread.is_alive()
+    _qr_blind_beacon.stop()
+check("SY-R8 a beacon with no window to wake still answers a phone's ask, and stays up answering it - "
+      "answering is the protocol end's job, and it does not get to fail because nobody is at a screen",
+      bool(_qr_blind_asked) and _qr_blind_alive and len(_QR_BLIND_REPLIES) == 1
+      and _QR_BLIND_REPLIES[0]['type'] == sync_protocol.TYPE_QR_REPLY
+      and _QR_BLIND_REPLIES[0][sync_protocol.QR_CHAIN_COUNT_KEY] == 0,
+      (_QR_BLIND_REPLIES, _qr_blind_alive))
+
 
 _OLD_SEEN = []
 _OLD_PORT = _spare_loopback_port()
@@ -2337,9 +2417,51 @@ with seam.patched("UDP_BEACON_PORT", _OLD_PORT):
     _old_alive = _old_beacon._thread is not None and _old_beacon._thread.is_alive()
     _old_sender.close()
     _old_beacon.stop()
-check("SY-R7 a beacon built before this message existed reads one and carries on: it ignores what it has no answer for, and still delivers the chain updates it has always delivered",
+check("SY-R9 a beacon built before this message existed reads one and carries on: it ignores what it has no answer for, and still delivers the chain updates it has always delivered",
       _old_beacon.on_sync_request_cb is None and _old_update and _old_alive
       and set(_OLD_SEEN) == {"2468"}, (_OLD_SEEN, _old_alive))
+
+# The same ask, at a beacon that has a window it could wake and nothing to draw on it. The phone is still
+# entitled to an answer - "none, and I am not going to put anything up" is an answer, and the one that stops
+# the asking - but a window that comes to the front to show an empty frame is a worse answer than the count.
+_QR_EMPTY_SEEN = []
+_QR_EMPTY_REPLIES = []
+_QR_EMPTY_PORT = _spare_loopback_port()
+with seam.patched("UDP_BEACON_PORT", _QR_EMPTY_PORT):
+    _qr_empty_beacon = UDPBeaconBroadcaster(
+        lambda: [{'id': 'h1', 'name': 'Locked Room', 'sync_code': '1357', 'visible': False}],
+        lambda: 63350,
+        on_qr_request_cb=lambda phone_ip, chain_count: _QR_EMPTY_SEEN.append((phone_ip, chain_count)))
+    _qr_empty_beacon.start()
+    _qr_empty_phone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    _qr_empty_phone.bind(("127.0.0.1", 0))
+
+    def _send_qr_ask_empty():
+        _qr_empty_phone.sendto(json.dumps({"type": sync_protocol.TYPE_QR_REQUEST}).encode("utf-8"),
+                               ("127.0.0.1", _QR_EMPTY_PORT))
+
+    def _read_reply_empty():
+        _qr_empty_phone.settimeout(0.2)
+        try:
+            _QR_EMPTY_REPLIES.append(json.loads(_qr_empty_phone.recv(4096).decode("utf-8")))
+        except Exception:
+            pass
+        return _QR_EMPTY_REPLIES
+
+    _qr_empty_asked = _send_until_read(_send_qr_ask_empty, _read_reply_empty)
+    # The reply goes out a beat ahead of any wake, so the silence that follows it is read only once a wake
+    # would already have arrived in.
+    time.sleep(0.6)
+    _qr_empty_phone.close()
+    _qr_empty_beacon.stop()
+check("SY-R10 a machine with nothing visible to offer answers a phone's ask with a count of none, and leaves "
+      "a window that would have nothing to draw exactly where it was",
+      bool(_qr_empty_asked) and len(_QR_EMPTY_REPLIES) == 1
+      and _QR_EMPTY_REPLIES[0]['type'] == sync_protocol.TYPE_QR_REPLY
+      and _QR_EMPTY_REPLIES[0][sync_protocol.QR_CHAIN_COUNT_KEY] == 0
+      and not _QR_EMPTY_SEEN,
+      (_QR_EMPTY_REPLIES, _QR_EMPTY_SEEN))
+
 
 # ==========================================================================
 # SY-S: a client asking its host for its settings, and the host answering
@@ -2531,6 +2653,85 @@ check("SY-S17 the answer is one optional argument added at the end of the host's
       S_HOST_ARGS[-1] == "get_config_cb" and len(S_HOST_INIT.__defaults__ or ()) == 3
       and all(server.get_config_cb is None for server in (HOST_SERVER, P_SERVER, Q_SERVER)),
       (S_HOST_ARGS, S_HOST_INIT.__defaults__))
+
+# ==========================================================================
+# SY-T: the codes a phone's camera is pointed at
+# ==========================================================================
+
+# A QR code is a second way of saying what a search answer already says, so what these checks are about
+# is the two of them never disagreeing: the same chains, the same address to connect back to, and the
+# same answer about who may be told at all.
+
+_QR_FRONT = {'id': 'h1', 'name': 'Front Room', 'sync_code': 1234, 'visible': True}
+_QR_STUDIO = {'id': 'h2', 'name': 'Studio', 'sync_code': 9012, 'visible': False}
+_QR_HOSTED = [_QR_FRONT, _QR_STUDIO]
+
+
+def _qr_body(payload: str) -> dict:
+    """What a phone would read out of a code: everything the head of the payload says is over."""
+    assert payload.startswith(sync_protocol.QR_PAYLOAD_HEAD), payload
+    return json.loads(payload[len(sync_protocol.QR_PAYLOAD_HEAD):])
+
+
+_qr_all = sync_qr.qr_codes_for(_QR_HOSTED, 63350)
+check("SY-T1 a code opens with the prefix and the version, spelled the way a phone spells them",
+      sync_protocol.QR_PAYLOAD_HEAD == "%s%d:" % (sync_protocol.QR_PAYLOAD_PREFIX,
+                                                  sync_protocol.QR_PAYLOAD_VERSION)
+      and _qr_all[0][1].startswith(sync_protocol.QR_PAYLOAD_HEAD), _qr_all)
+check("SY-T2 the codes at the top of the sync window hold every visible chain and no private one",
+      len(_qr_all) == 1 and _qr_body(_qr_all[0][1])[sync_protocol.QR_CHAINS_KEY] ==
+      [{sync_protocol.QR_CHAIN_CODE_KEY: '1234', sync_protocol.QR_CHAIN_NAME_KEY: 'Front Room'}],
+      _qr_all)
+check("SY-T3 a sync code is carried as the four characters it is, not the number it could be parsed as",
+      all(isinstance(chain[sync_protocol.QR_CHAIN_CODE_KEY], str)
+          for chain in _qr_body(_qr_all[0][1])[sync_protocol.QR_CHAINS_KEY]))
+check("SY-T4 a code is not drawn for a host that has no port open yet - it would point at nothing",
+      sync_qr.qr_codes_for(_QR_HOSTED, 0) == [])
+check("SY-T5 a machine hosting no chains has nothing to put in a code, and says so by offering none",
+      sync_qr.qr_codes_for([], 63350) == [])
+check("SY-T6 a card asked for one chain's own code gives it, private or not - a private chain has "
+      "always been shared by showing someone the code",
+      [len(_qr_body(code)[sync_protocol.QR_CHAINS_KEY]) == 1 and
+       _qr_body(code)[sync_protocol.QR_CHAINS_KEY][0][sync_protocol.QR_CHAIN_CODE_KEY] == '9012'
+       for _name, code, _words in sync_qr.qr_codes_for(_QR_HOSTED, 63350, chain_id='h2')] == [True],
+      sync_qr.qr_codes_for(_QR_HOSTED, 63350, chain_id='h2'))
+check("SY-T7 a chain that has gone gets no code, rather than a code for whatever chain shares its id's "
+      "place in the list",
+      sync_qr.qr_codes_for(_QR_HOSTED, 63350, chain_id='h9') == [])
+
+# Enough chains, with names long enough, that every one of them together is more than a screen can hold
+# at a size a phone can read from across a room.
+_QR_MANY = [{'id': 'many%d' % n, 'name': 'Chain With A Long Descriptive Name Number %d' % n,
+             'sync_code': 1000 + n, 'visible': True} for n in range(6)]
+_qr_many = sync_qr.qr_codes_for(_QR_MANY, 63350)
+check("SY-T8 past the point where one picture gets too small to read, a code is drawn per chain instead "
+      "of one unreadable code for all of them",
+      len(_qr_many) == len(_QR_MANY) and
+      all(len(_qr_body(code)[sync_protocol.QR_CHAINS_KEY]) == 1 for _n, code, _w in _qr_many),
+      [(n, len(c)) for n, c, _w in _qr_many])
+check("SY-T9 a payload beyond what a camera can be pointed at is refused out loud, not drawn smaller",
+      sync_qr.qr_payload_is_drawable("x" * 4000) is False
+      and sync_qr.qr_payload_is_drawable(_qr_all[0][1]) is True)
+
+# What a phone gets back the moment it asks, before it is shown anything: how many chains it is about to
+# be offered, and nothing else - the code, and not this packet, is where a chain is read from.
+_qr_reply = qr_request_answer(_QR_HOSTED)
+check("SY-T10 a phone's ask is answered with the count of chains and nothing else, so there is no second "
+      "address for a phone to be confused by",
+      _qr_reply == {'type': sync_protocol.TYPE_QR_REPLY, sync_protocol.QR_CHAIN_COUNT_KEY: 1}, _qr_reply)
+check("SY-T11 how many chains a phone is told to expect is how many are visible - the same rule that "
+      "decides what goes in a code - and the count is said out loud even when it is none",
+      _qr_reply[sync_protocol.QR_CHAIN_COUNT_KEY] == 1
+      and qr_request_answer([_QR_STUDIO])[sync_protocol.QR_CHAIN_COUNT_KEY] == 0
+      and qr_request_answer([])[sync_protocol.QR_CHAIN_COUNT_KEY] == 0, _qr_reply)
+check("SY-T12 a phone's ask and its answer are discovery traffic, so the beacon that has to hear them "
+      "is the one that already is listening",
+      sync_protocol.TYPE_QR_REQUEST in sync_protocol.DISCOVERY_TYPES
+      and sync_protocol.TYPE_QR_REPLY in sync_protocol.DISCOVERY_TYPES, sync_protocol.DISCOVERY_TYPES)
+check("SY-T13 the beacon takes the callback a GUI thread hands it for a phone's ask, which is how the "
+      "desktop comes to the front when a phone is held up",
+      'on_qr_request_cb' in UDPBeaconBroadcaster.__init__.__code__.co_varnames,
+      UDPBeaconBroadcaster.__init__.__code__.co_varnames)
 
 # ==========================================================================
 # SY-L: the seam this suite reaches the program through

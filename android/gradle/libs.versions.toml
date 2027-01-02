@@ -44,6 +44,10 @@ quickjs = "1.0.0-alpha13"
 # The activity/lifecycle pieces the window needs without Compose: `ComponentActivity` (a view-model store, a
 # lifecycle, a saved-state registry), `viewModels()` for the view model, and `lifecycleScope` for the flows.
 activity = "1.8.2"
+# The code reader. One pure-Java jar, no camera framework of its own: the camera is the phone's (see
+# `QrScanner.kt`), and zxing is only the part that turns a frame's brightness grid into the characters on
+# it. 3.5.3 is the release on Maven Central this build resolves.
+zxing = "3.5.3"
 # 4.15.1 is the release that carries an Android 16 (API 36) image - the API level this app targets.
 robolectric = "4.15.1"
 androidxTestCore = "1.6.1"
@@ -69,6 +73,8 @@ media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
 quickjs = { module = "io.github.dokar3:quickjs-kt", version.ref = "quickjs" }
 quickjs-jvm = { module = "io.github.dokar3:quickjs-kt-jvm", version.ref = "quickjs" }
+# Reading the code off a desktop's screen: the brightness grid in, the characters out.
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

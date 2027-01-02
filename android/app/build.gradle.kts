@@ -233,6 +233,11 @@ dependencies {
     // assistant - and the session the app's foreground service is built on. See PlaybackService.
     implementation(libs.media3.session)
 
+    // Reading the code a desktop's Sync Manager puts on its screen. The camera is the phone's own
+    // Camera2; this is only the part that turns a frame's brightness grid into characters (see
+    // `QrScanner.kt`).
+    implementation(libs.zxing.core)
+
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

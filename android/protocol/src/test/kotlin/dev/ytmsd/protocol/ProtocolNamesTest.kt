@@ -75,6 +75,34 @@ class ProtocolNamesTest {
     }
 
     @Test
+    fun `the code a phone's camera is pointed at is the same code the host draws`() {
+        val python = pythonAssignments()
+        // The two UDP words, and the words inside the code - name for name, value for value, because a
+        // phone that reads a key the host never writes reads an empty string and calls it a chain.
+        assertEquals(Protocol.TYPE_QR_REQUEST, python["TYPE_QR_REQUEST"])
+        assertEquals(Protocol.TYPE_QR_REPLY, python["TYPE_QR_REPLY"])
+        assertEquals(Protocol.QR_PAYLOAD_PREFIX, python["QR_PAYLOAD_PREFIX"])
+        assertEquals(Protocol.QR_PAYLOAD_HEAD, python["QR_PAYLOAD_HEAD"])
+        assertEquals(Protocol.QR_HOST_IP_KEY, python["QR_HOST_IP_KEY"])
+        assertEquals(Protocol.QR_HOST_PORT_KEY, python["QR_HOST_PORT_KEY"])
+        assertEquals(Protocol.QR_HOST_NAME_KEY, python["QR_HOST_NAME_KEY"])
+        assertEquals(Protocol.QR_CHAINS_KEY, python["QR_CHAINS_KEY"])
+        assertEquals(Protocol.QR_CHAIN_CODE_KEY, python["QR_CHAIN_CODE_KEY"])
+        assertEquals(Protocol.QR_CHAIN_NAME_KEY, python["QR_CHAIN_NAME_KEY"])
+        assertEquals(Protocol.QR_CHAIN_COUNT_KEY, python["QR_CHAIN_COUNT_KEY"])
+
+        val numbers = mutableMapOf<String, String>()
+        PhoneSession.pythonProtocolSource()!!.readLines().forEach { line ->
+            val match = Regex("^([A-Z][A-Z0-9_]+)\\s*=\\s*([0-9]+)").find(line.trim())
+            if (match != null) numbers[match.groups[1]!!.value] = match.groups[2]!!.value
+        }
+        assertEquals(Protocol.QR_PAYLOAD_VERSION.toLong(), numbers["QR_PAYLOAD_VERSION"]?.toLong())
+        // The code is a payload first and a chain list second: a phone that read the whole code as a
+        // four-digit code would accept a supermarket's card and refuse the desktop's.
+        assertTrue(Protocol.SYNC_CODE_LENGTH < Protocol.QR_PAYLOAD_HEAD.length)
+    }
+
+    @Test
     fun `the version rules answer the way the host's rules answer`() {
         fun frame(version: Any): kotlinx.serialization.json.JsonObject =
             kotlinx.serialization.json.buildJsonObject { put(Protocol.VERSION_KEY, version.toString()) }

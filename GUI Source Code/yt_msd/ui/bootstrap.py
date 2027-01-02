@@ -325,6 +325,7 @@ class BootstrapMixin:
         self.push_code_signal.connect(self._on_push_code)
         self.host_restore_signal.connect(self._on_host_restore_event)
         self.chain_visibility_signal.connect(self._on_chain_visibility_notice)
+        self.qr_request_signal.connect(self._on_qr_request)
         self.queue_update_signal.connect(self._refresh_queue_display)
         self.queue_status_changed_signal.connect(self._on_queue_status_changed)
         self.thumbnails_loaded_signal.connect(self._on_thumbnail_loaded)
@@ -424,7 +425,13 @@ class BootstrapMixin:
             # A machine down the LAN that hosts chains this PC follows, saying it is ready for them to
             # be fetched. Read here because this is the one socket in a sync chain that is always open
             # on a client, and a client has to be reachable to be told anything.
-            on_sync_request_cb=self._on_lan_sync_request
+            on_sync_request_cb=self._on_lan_sync_request,
+            # A phone with nothing to type and nothing to remember, saying over the discovery port that
+            # it is standing next to a screen it would like to be shown. The answer to it - how many
+            # chains are on offer here, which may be none - goes back to the phone from the UDP thread
+            # that heard the ask; this is here so the desktop notices, comes to the front, and puts the
+            # codes up. A beacon only calls it when there is at least one chain to put on a screen.
+            on_qr_request_cb=lambda phone_ip, chain_count: self.qr_request_signal.emit(phone_ip, chain_count)
         )
         self.host_watcher = HostFolderWatcher(self._on_hosted_folder_changed)
 
