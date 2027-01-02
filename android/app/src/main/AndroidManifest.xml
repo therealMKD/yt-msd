@@ -3,12 +3,14 @@
 <!--
   A phone that talks to a PC on the local network needs the network and nothing else: no storage permission
   beyond its own app folder (files land in the app's private files dir), no camera, no contacts, and no way of
-  finding the phone. The one permission Android files under "location" that this app asks for is asked for on
-  the press that wants it and for one sentence - the name of the network the phone is standing on, which a
-  phone will not tell an app it has not let see its Wi-Fi, and which gates a chain's timed syncs (see
-  `WifiBind.kt`). No location is kept, no location is read, and no scan is asked for. The app draws over a
-  socket, it does not send data off the machine - the host it talks to is chosen by a scan of the network it is
-  standing in, or typed in by a person.
+  finding the phone. The one thing it asks a person's leave for after install is the name of the network the
+  phone is standing on, which gates a chain's timed syncs (see `WifiBind.kt`), and it asks for that on the press
+  that wants it and for one sentence - never at install. Which leave holds that name belongs to the phone: from
+  Android 13 the platform says to ask the phone's nearby devices, and location is asked alongside it on a modern
+  phone because one that had been given the nearby leave alone was measured saying nothing about its network's
+  name. This app asks for the leaves it needs and for nothing else: no location is kept, no location is
+  read, and no scan is asked for. The app draws over a socket, it does not send data off the machine - the host it
+  talks to is chosen by a scan of the network it is standing in, or typed in by a person.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -17,16 +19,37 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!--
-      The leave a chain's Wi-Fi press asks for, and nothing else. A chain can be bound to one network's name,
+      The leaves a chain's Wi-Fi press asks for, and nothing else. A chain can be bound to one network's name,
       and the phone's timer will not start a sync unless the network it is standing on is that network - so the
-      phone has to be able to say the name, and from Android 6 a phone says it only to an app it has let see its
-      Wi-Fi. This app asks for that and for nothing that finds the phone: it keeps no location, reads no
-      location, asks for no Wi-Fi scan, and the box is put up on the press that wants the binding and never on
-      the app's opening - the way the notification's leave and the car's leave are asked (see
-      MainActivity.wifiLeave and `WifiBind.kt`). A person who says no keeps a chain that syncs on every network,
-      which is what every chain does until it is bound.
+      phone has to be able to say the name, and a phone says it only to an app it has let see that network.
+      They are asked on the press that wants the binding and never on the app's opening, one at a time and only
+      while there is no name to bind - the way the notification's leave and the car's leave are asked. A person
+      who says no keeps a chain that syncs on every network, which is what every chain does until it is bound.
+
+      Which leave holds the name belongs to the phone's Android, and the two are not alternatives. From Android
+      13 the platform says a network's name lives under the phone's nearby devices. That is not the whole truth:
+      a modern phone given the nearby leave - Wi-Fi on, standing on a network, nothing refused, its location
+      switched on - was measured answering `<unknown ssid>` to both calls that ask the name, and said nothing
+      else until location was given to it too. So a modern phone is asked for both and an older one for the one
+      it has always wanted (see MainActivity.wifiLeavesThisPhoneAsksFor), and the line a nameless press writes
+      to `adb logcat -s yt-msd` says which of them a phone answered for (see PhoneSync.ssidReadoutForChecks).
+
+      Nothing is done with the location this app is given. It is asked because a phone files its own network's
+      name there and this app wants the name: no location is kept, no location is read, and no scan is asked for.
+
+      `ACCESS_WIFI_STATE` is not a leave asked of a person: it is the install-time right to ask whether this
+      phone's Wi-Fi is switched on at all, which is the other reason a phone has no network's name to give and
+      the one reason that is not a permission at all (see PhoneSync.wifiIsOn).
+    -->
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+    <!--
+      Deliberately uncapped. It used to stop at Android 12, on the platform's word that a newer phone keeps a
+      network's name under nearby devices instead: the cap took the leave away from the app on install, and the
+      name never came back - not on the newer call the cap was meant to point at, and not on the older one
+      either. A leave a phone wants for the answer it gives must be declared for the phone that gives it.
     -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!--
       The three the phone asks for in return for letting an app make a sound with its window off the screen:

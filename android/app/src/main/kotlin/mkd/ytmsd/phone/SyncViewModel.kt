@@ -1633,6 +1633,16 @@ class SyncViewModel : ViewModel() {
      */
     fun currentSsid(): String = sync?.currentSsid() ?: ""
 
+    /** Whether this phone's Wi-Fi is switched on - the other reason it has no network's name to give. */
+    fun wifiIsOn(): Boolean = sync?.wifiIsOn() ?: true
+
+    /**
+     * What this phone answered when it was asked for its network's name, in one line, for the log - the
+     * way to tell a phone that will not say from a phone that has nothing to say (see
+     * [PhoneSync.ssidReadoutForChecks]).
+     */
+    internal fun ssidReadoutForChecks(): String = sync?.ssidReadoutForChecks() ?: "no phone to ask"
+
     /**
      * The shapes a chain can be set to, in the order the Add Chain page and a chain's card show them.
      * Per chain and nowhere else.

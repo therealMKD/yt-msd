@@ -5,7 +5,11 @@
 // missing, delete what the host stopped offering, and say what happened.
 package mkd.ytmsd.phone
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import dev.ytmsd.protocol.FrameRead
 import dev.ytmsd.protocol.Lan
@@ -91,19 +95,106 @@ class PhoneSync(private val context: Context, private val onStatus: (String) -> 
     /**
      * The network this phone is on, which is what a chain's Wi-Fi binding is compared with and asked
      * for.
-     * A phone reports its network's name only to an app it has let see its Wi-Fi.
+     * A phone reports its network's name only to an app it has let see its Wi-Fi: the nearby-devices
+     * leave from Android 13, the location leave on Android 12 and older (see [WifiLeave] and the leave
+     * the manifest declares).
+     * Two calls can answer this question, and neither one is trusted alone. Android 12 moved the name onto
+     * the network the phone is using - the Wi-Fi's own information riding on the network's capabilities -
+     * and `WifiManager.getConnectionInfo()` is the call that used to answer it. Which of the two a phone
+     * answers on belongs to the phone, the Android it is running and the leave it has been given, and the
+     * guess that was made here once was wrong in both directions: measured on a modern phone standing on
+     * a network with its Wi-Fi on, the older call named the network once the phone had been given location
+     * and said `<unknown ssid>` while it had only been given the nearby-devices leave - and the newer call
+     * said `<unknown ssid>` either way. So the older call is not a rung only old phones answer on, and the
+     * newer one is not the rung modern phones answer on. Both are asked on every phone and the first name
+     * that comes back is the answer (see [readSsid]), and what each of them said is one log line away (see
+     * [ssidReadoutForChecks]) - because a sentence that blames a switch a phone has already thrown, or a
+     * leave a person has already given, is worse than the press that never said anything.
+     * Nothing to report is an empty name - the one answer the press and the timed gate read as no name.
      */
     fun currentSsid(): String {
-        val name = try {
+        val both = readSsid()
+        return both.onTheNetwork.named() ?: both.fromWifiManager.named().orEmpty()
+    }
+
+    /** The two calls' answers, kept before any tidying so [ssidReadoutForChecks] can say what each did. */
+    private class SsidRead(
+        val onTheNetwork: Result<String?>,
+        val fromWifiManager: Result<String?>,
+    )
+
+    /** Ask both of this phone's calls for its network's name, and keep both answers. */
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun readSsid(): SsidRead = SsidRead(
+        onTheNetwork = runCatching {
+            val manager = context.applicationContext
+                .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            // The network the phone is using, and the Wi-Fi's own information riding on it: that is
+            // where Android 12 put the network's name. It comes back quoted.
+            val joined = manager?.activeNetwork?.let { on -> manager.getNetworkCapabilities(on) }
+            (joined?.transportInfo as? WifiInfo)?.ssid
+        },
+        fromWifiManager = runCatching {
+            // The call Android 11 and older answer with. A newer phone mostly answers it with
+            // `<unknown ssid>`, but a newer phone that still honours the leave it wants for this call
+            // can name the network only here, so it is asked on every phone and not only the old ones.
             (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
                 ?.connectionInfo?.ssid
-        } catch (_: SecurityException) {
-            null
-        } catch (_: Exception) {
-            null
+        },
+    )
+
+    /**
+     * A call's answer, if it is a name.
+     * `<unknown ssid>`, nothing at all, and a call that would not answer at all are the same answer, and
+     * that answer is no name.
+     */
+    private fun Result<String?>.named(): String? {
+        val readable = getOrNull()?.trim()?.trim('"')?.trim().orEmpty()
+        return readable.takeUnless { it.isEmpty() || it == UNKNOWN_SSID }
+    }
+
+    /**
+     * What this phone answered when it was asked for its network's name, in one line.
+     * The sentences a nameless press says are a person's only way of telling a permission from a switch,
+     * so when a phone says nothing while it looks - to the person and to this app - like it should not,
+     * the only way to find which rung refused is to make the phone say what each rung said. Written by
+     * the press that reads the name (see [MainActivity.pressWifi]), read off the phone with
+     * `adb logcat -s yt-msd`.
+     */
+    @SuppressLint("MissingPermission")
+    internal fun ssidReadoutForChecks(): String {
+        val both = readSsid()
+        val joined = runCatching {
+            val manager = context.applicationContext
+                .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            manager?.activeNetwork?.let { on -> manager.getNetworkCapabilities(on) }
+        }.getOrNull()
+        return buildString {
+            append("network=").append(if (joined == null) "none" else "there")
+            append(" wifi=").append(joined?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
+            append(" transportInfo=").append(joined?.transportInfo?.javaClass?.simpleName ?: "none")
+            append(" onTheNetwork=").append(both.onTheNetwork.answered())
+            append(" fromWifiManager=").append(both.fromWifiManager.answered())
         }
-        val readable = name.orEmpty().trim('"')
-        return if (readable.isEmpty() || readable == UNKNOWN_SSID) "" else readable
+    }
+
+    /** One call's answer as a log can read it, including the exception that stood in for one. */
+    private fun Result<String?>.answered(): String =
+        fold({ it ?: "none" }, { "error ${it.javaClass.simpleName} ${it.message}" })
+
+    /**
+     * Whether this phone's Wi-Fi is switched on at all.
+     * It is the first reason a phone has no network's name to give, and the only one that is not a
+     * permission, so the press that has no name to bind says which of the two it is (see
+     * [WifiBind.pressFor]). A phone this app cannot ask is taken to be on, so a failure never answers a
+     * person with a switch to go and find.
+     */
+    @Suppress("DEPRECATION")
+    fun wifiIsOn(): Boolean = try {
+        (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.isWifiEnabled == true
+    } catch (_: Exception) {
+        true
     }
 
     // -- finding a chain -------------------------------------------------------------------

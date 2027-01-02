@@ -1228,6 +1228,74 @@ class NowPlayingTest {
 
     @Test
     @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the collapsed bar says the recording it is hearing, over the controls it belongs to`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3", "Tommy heavenly6 - Pray.mp3")
+        scene.window.pressRowForTest(0)
+        settleWindow()
+        val bar = scene.bar()
+        // While the bar is the bar it says what it is hearing: the artist and the title in the words the
+        // rows of the list themselves use, and nothing beside them. The album, the next track and the
+        // "Now playing:" of it all belong to the sheet.
+        assertEquals("the bar does not say the recording it is hearing",
+            "Adele - Someone Like You", bar.barTrackLine.text.toString())
+        assertEquals("and the line is not said under the recording's picture",
+            View.GONE, bar.trackReadout.visibility)
+        // It is the first thing the collapsed bar actually shows, and it rides directly over the row of
+        // controls it belongs to - the readout is above the compressed play bar and not tucked under it.
+        val shown = (0 until bar.childCount).map { bar.getChildAt(it) }.filter { it.visibility != View.GONE }
+        assertSame("the bar's readout is not the first thing the bar shows", bar.barTrackLine, shown.first())
+        assertEquals("and it rides directly over the controls",
+            bar.indexOfChild(bar.barTrackLine) + 1, bar.indexOfChild(bar.controlsAndReadout))
+        assertSame("both of them the bar's own column", bar, bar.barTrackLine.parent)
+        // The sheet says the same recording its own way, and the bar's line is not stood up beside it.
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertEquals("the line is away while the sheet is on", View.GONE, bar.barTrackLine.visibility)
+        assertEquals("and the sheet still says it off the picture",
+            "Now playing: Adele - Someone Like You", readouts(bar).first)
+        scene.window.closeNowPlayingForChecks()
+        settleWindow()
+        assertEquals("and the bar says it again on the way back",
+            View.VISIBLE, bar.barTrackLine.visibility)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the bar says nothing over its controls while it is hearing nothing`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3")
+        settleWindow()
+        val bar = scene.bar()
+        // A line that says nothing takes a line away from the strip, so it is not put up: this is the
+        // same rule a file with no album tag is laid out by (see Playbar.showAlbum).
+        assertEquals("a bar hearing nothing has a line to put up",
+            View.GONE, bar.barTrackLine.visibility)
+        scene.window.pressRowForTest(0)
+        settleWindow()
+        assertEquals("and it says the recording the moment it is hearing one",
+            "Adele - Someone Like You", bar.barTrackLine.text.toString())
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = LAND_WINDOW)
+    fun `a window the phone has made short leaves the bar's line back off, as it leaves the numbers' line`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3")
+        settleWindow()
+        val bar = scene.bar()
+        // The precondition, in the window's own words: a sideways window takes the duration numbers' line
+        // of its own back off the bar and hands the room to the list of files.
+        assertSame("the sideways window kept the duration numbers on a line of their own",
+            bar.controlRow, bar.readoutRow.parent)
+        scene.window.pressRowForTest(0)
+        settleWindow()
+        assertEquals("the sideways bar took a row off the list of files to say what it is hearing",
+            View.GONE, bar.barTrackLine.visibility)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
     fun `a held row joins the queue and wears its turn, and holding it again lets it go`() {
         val scene = opened()
         // The list is the alphabet by file name, so the rows under the held ones are named here in the
