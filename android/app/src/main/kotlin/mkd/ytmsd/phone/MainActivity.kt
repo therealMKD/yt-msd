@@ -308,7 +308,8 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             chainAwaitingWifiLeave = null
             if (!granted) wifiLeaveRefused = true
             val chain = key?.let { wanted -> model.chains.value.firstOrNull { it.key == wanted } }
-            if (granted) chain?.let { pressWifi(it) } else chain?.let { sayWifi(WifiBind.refused(it.cardName())) }
+            if (granted) chain?.let { pressWifi(it) } else
+                chain?.let { sayWifi(WifiBind.refused(it.cardName(), wifiLeaveThisPhoneWants())) }
         }
 
     /** The chain a card's Wi-Fi press was made on, held across the phone's answer about its Wi-Fi. */
@@ -1232,12 +1233,24 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     private fun pressWifi(chain: PhoneChain) {
         val name = chain.cardName()
         val network = model.currentSsid()
+        // A phone that names no network while it stands on one leaves a person with nothing left to
+        // check, so every press that reads the name also writes what the phone said - the leaves this
+        // Android is asked for, whether each was given, and what each of the two ways of asking the name
+        // answered. `adb logcat -s yt-msd` reads it back off the phone.
+        Log.i(
+            "yt-msd",
+            "wifi press - nearby=" + wifiLeaveIsPermitted(Manifest.permission.NEARBY_WIFI_DEVICES) +
+                " location=" + wifiLeaveIsPermitted(Manifest.permission.ACCESS_FINE_LOCATION) +
+                " " + model.ssidReadoutForChecks(),
+        )
         when (
             val press = WifiBind.pressFor(
                 chainName = name,
                 bound = chain.wifiSsid,
                 network = network,
                 hasLeave = wifiLeavePermitted(),
+                wifiOn = model.wifiIsOn(),
+                leave = wifiLeaveThisPhoneWants(),
             )
         ) {
             is WifiBind.Ask -> AlertDialog.Builder(this)
@@ -1254,20 +1267,72 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /**
      * The phone's leave to name the network it is on, asked for on the press that cannot go on without
      * it.
+     * Asked one at a time, in the order [wifiLeavesThisPhoneAsksFor] gives them: the press is taken again
+     * once the phone has answered, and that press asks the next leave only if this one did not bring a
+     * name with it - so a phone that gives its name on the first leave is never asked for the second.
      */
     private fun askWifiLeave(chain: PhoneChain, name: String) {
         if (wifiLeaveRefused) {
-            sayWifi(WifiBind.refused(name))
+            sayWifi(WifiBind.refused(name, wifiLeaveThisPhoneWants()))
             return
         }
+        val outstanding = wifiLeavesThisPhoneAsksFor().firstOrNull { !wifiLeaveIsPermitted(it) } ?: return
         chainAwaitingWifiLeave = chain.key
-        wifiLeave.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        wifiLeave.launch(outstanding)
     }
 
-    /** Whether this phone has already let this app read its Wi-Fi. */
-    private fun wifiLeavePermitted(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
+    /**
+     * The leaves this phone is asked for before it will name the network it is standing on, in the order
+     * it is asked for them.
+     * Android 13 moved a network's name out of location and under the phone's nearby devices, and the
+     * platform still names the nearby leave as the one that answers the question. On the phone this was
+     * measured on, that is not how it went: given the nearby leave, Wi-Fi on, standing on a network, its
+     * location switched on and nothing refused, it answered `<unknown ssid>` - and named the network the
+     * moment location was given to it as well (see [PhoneSync.ssidReadoutForChecks], which writes what the
+     * phone said). So location, the leave that was measured answering, is asked first, and the nearby one
+     * the platform names is asked after it by the press that still has no name. An older phone is asked
+     * for the one leave it has always wanted.
+     */
+    private fun wifiLeavesThisPhoneAsksFor(): List<String> = buildList {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
+    }
+
+    /** The place a person gives one of the leaves above, in the words this phone's Settings use for it. */
+    private fun wifiLeaveFor(permission: String): WifiLeave = when (permission) {
+        Manifest.permission.NEARBY_WIFI_DEVICES -> WifiLeave.NEARBY
+        else -> WifiLeave.LOCATION
+    }
+
+    /**
+     * Whether this phone has already let this app read the name of the network it is on.
+     * Every leave this phone is asked for has to have been given: a phone given one of two and still
+     * saying nothing has a leave outstanding, and an outstanding leave is worth a box before a person is
+     * sent into their own Settings with a sentence.
+     */
+    private fun wifiLeavePermitted(): Boolean = wifiLeavesThisPhoneAsksFor().all { wifiLeaveIsPermitted(it) }
+
+    /** Whether this one leave has been given. */
+    private fun wifiLeaveIsPermitted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * The leave a sentence about a missing name names as the place to give it.
+     * While one of this phone's leaves is outstanding that is the one - it is the one a person may have
+     * just said no to, and sending them to a different place finds nothing there to change. Once every
+     * leave has been given, it is the one this phone's Android is documented to file the name under,
+     * because a phone that has been given everything and still says nothing is short of something that is
+     * not a permission, and is not answered with one (see [WifiBind.pressFor]).
+     */
+    private fun wifiLeaveThisPhoneWants(): WifiLeave =
+        wifiLeavesThisPhoneAsksFor().firstOrNull { !wifiLeaveIsPermitted(it) }?.let(::wifiLeaveFor)
+            ?: if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                WifiLeave.NEARBY
+            } else {
+                WifiLeave.LOCATION
+            }
 
     /** A Wi-Fi press with no yes in it, said. */
     private fun sayWifi(said: WifiBind.Said) {
@@ -1915,14 +1980,20 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     }
 
     /**
-     * The sheet's lines: what comes next above the art, and what is playing - and the album it came off -
-     * below it.
+     * What the bar and the sheet say they are hearing: the bar's one line while it is the bar, and on the
+     * sheet what comes next above the art and what is playing - and the album it came off - below it.
      * The names are the rows' own words - [FileTags.label], the same rule that writes the left end of
-     * every row of the list - so the sheet, the row and the notification say one thing about one file.
+     * every row of the list - so the bar, the sheet, the row and the notification say one thing about one
+     * file.
      */
     private fun paintNowPlayingReadouts() {
         if (!::playbar.isInitialized) return
         val now = pickedAt(queue.index)?.track
+        // The bar's line is the recording's name and nothing beside it. The list of files under the
+        // player page names every file the tab holds, but the file being heard is not the file a thumb is
+        // looking at, and while the bar is the bar it is the one thing on the page that knows which is
+        // which (see [Playbar.barTrackLine]).
+        playbar.showBarTrack(now?.let { hearing -> hearing.tags.label(hearing.name) }.orEmpty())
         // The album is the file's own saying, and the line is put up only when the file says one - a
         // recording with no album on it is a recording with one less line under its name.
         playbar.showNowPlaying(
@@ -2206,6 +2277,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // A session left where it was while a person is pointing at a row is a bar that plays a file
         // nobody pressed.
         if (twice) pressTake(pressed) else queue.selectAt(sessionIndexForRow(position))
+        // The readouts say what the session stands on, so the press that moves the session moves them
+        // with it: the bar's line over its controls, and the sheet's two lines for a person with the
+        // sheet open and a thumb on the list (see [paintNowPlayingReadouts]).
+        paintNowPlayingReadouts()
     }
 
     /**

@@ -108,6 +108,23 @@ class Playbar(context: Context) : LinearLayout(context) {
     val albumLine: TextView
 
     /**
+     * The line the bar says what it is hearing with, over the controls it belongs to.
+     * The sheet reads the recording off the picture it is wearing and the list of files names every file
+     * the tab holds; but the file being heard is not the file a thumb is looking at, and while the bar is
+     * the bar it is the one thing on the page that knows the difference. So the bar says the recording's
+     * name - its artist and its title, in the words the rows themselves use - and says nothing beside it,
+     * and goes quiet for the sheet, where the picture says it better.
+     */
+    val barTrackLine: TextView
+
+    /**
+     * The words the bar's own line is holding, kept for the next time the bar is laid out.
+     * [applyNowPlaying] rebuilds the bar's column whenever the window changes shape, and a readout that
+     * forgot what it was saying would come back blank from a keyboard or a rotation.
+     */
+    private var barTrackWords = ""
+
+    /**
      * The height the progress strip's box is, in dp: the touch floor standing up, the strip's own ink
      * lying down.
      * See [setBand].
@@ -384,6 +401,17 @@ class Playbar(context: Context) : LinearLayout(context) {
         trackReadout.addView(nowPlayingLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         trackReadout.addView(albumLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
+        // The bar's own one line of readout: what it is hearing, and nothing else. It is the bar's form
+        // that needs it - the sheet has the picture and the two lines under it, and the bar has neither.
+        barTrackLine = TextView(context).apply {
+            textSize = BAR_TRACK_SP
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setTextColor(DesktopPalette.SECONDARY)
+            visibility = View.GONE
+        }
+
         // The line about the track after this one, in the block it travels in on its own: it stays at
         // the top of the sheet while the recording's own name goes under the picture.
         upNextLine = TextView(context).apply {
@@ -624,9 +652,9 @@ class Playbar(context: Context) : LinearLayout(context) {
         // never had room for.
         removeAllViews()
         detach(volumeDial)
-        // Both readouts are of the sheet, and away with the picture in the bar: the sheet is the form a
-        // person reads the recording's name from, and the bar's form has the list of files under the
-        // player page naming every one of them already.
+        // Both of the sheet's readouts are away with the picture in the bar: the sheet is the form a
+        // person reads a recording's name and its album from, and the bar answers that question with one
+        // line of its own (see [barTrackLine]).
         // The track after this one leads the sheet from the top. The recording's own name - and the
         // album it came off - ride under the picture it is wearing, which is where a person looking at
         // what they are hearing looks; the picture is the column's weighted member, so the two lines
@@ -639,6 +667,11 @@ class Playbar(context: Context) : LinearLayout(context) {
         addView(trackReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             topMargin = if (big) dp(NOW_PLAYING_TITLE_GAP_DP) else 0
         })
+        // The bar's own line goes over the controls it belongs to, and is away on the sheet - which is
+        // where the picture and the two lines under it already say the same thing better (see
+        // [layBarTrack]).
+        layBarTrack()
+        addView(barTrackLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(controlsAndReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         // The extras row rides directly under the first row of controls, the numbers' line is under
         // that, and the strip is under the numbers.
@@ -756,6 +789,33 @@ class Playbar(context: Context) : LinearLayout(context) {
         albumLine.text = words
         albumLine.contentDescription = if (words.isEmpty()) "No album tag for this track" else words
         albumLine.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * The recording the bar says it is hearing: the artist and the title, in the words the rows of the
+     * list themselves use (see [FileTags.label]), and nothing else.
+     * Nothing to say is nothing to show, the way a file whose tags name no album leaves its line off the
+     * sheet (see [showAlbum]) - the line does not take a row off the strip to write nothing in it.
+     */
+    fun showBarTrack(words: String) {
+        barTrackWords = words
+        barTrackLine.text = words
+        barTrackLine.contentDescription = if (words.isEmpty()) "Nothing playing" else words
+        layBarTrack()
+    }
+
+    /**
+     * Where the bar's own line belongs: on the bar, over its controls, and only with a name on it.
+     * A window the phone has made short - the phone lying sideways, a foldable in the half of itself -
+     * does not get it either: that window already gives the duration numbers' line back to the list of
+     * files (see [applyNowPlaying]), and a line of the bar's is a row of the list off the same budget.
+     */
+    private fun layBarTrack() {
+        barTrackLine.visibility = if (expanded || compactBand || barTrackWords.isEmpty()) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
     }
 
     /**
@@ -973,6 +1033,13 @@ class Playbar(context: Context) : LinearLayout(context) {
 
         /** The album under the recording's name: a step under the readout it answers to. */
         const val ALBUM_SP = 12f
+
+        /**
+         * The size the collapsed bar writes the recording it is hearing at.
+         * A step under the sheet's readout ([READOUT_SP]): this line has to pay for itself out of the
+         * height the controls and the strip were using, and it is a line of one sentence and not two.
+         */
+        const val BAR_TRACK_SP = 13f
 
         /**
          * The air between the picture and the recording's name under it.
