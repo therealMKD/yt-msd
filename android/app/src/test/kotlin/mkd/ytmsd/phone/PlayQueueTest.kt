@@ -330,4 +330,63 @@ class PlayQueueTest {
         assertEquals("the queue stood on a row of a list it was not given", -1, queue.index)
         assertNull(queue.current())
     }
+
+    // -- the files a person held onto ------------------------------------------------------
+
+    private fun track(name: String) = Track(name, 1024L, "", name)
+
+    @Test
+    fun `a held row goes on the end of the line, and wears the number of its turn`() {
+        val held = ManualQueue()
+        assertEquals(0, held.numberFor("chain-a", "b.mp3"))
+        assertTrue(held.holdOrLetGo("chain-a", track("b.mp3")))
+        assertEquals(1, held.numberFor("chain-a", "b.mp3"))
+        assertTrue(held.holdOrLetGo("chain-a", track("a.mp3")))
+        assertEquals("the file held first is still the file that comes up first",
+            1, held.numberFor("chain-a", "b.mp3"))
+        assertEquals(2, held.numberFor("chain-a", "a.mp3"))
+        assertEquals("b.mp3", held.peek()?.track?.name)
+    }
+
+    @Test
+    fun `holding a row again lets it go, and the numbers behind it come down by one`() {
+        val held = ManualQueue()
+        held.holdOrLetGo("chain-a", track("one.mp3"))
+        held.holdOrLetGo("chain-a", track("two.mp3"))
+        held.holdOrLetGo("chain-a", track("three.mp3"))
+        assertFalse("a second hold of the same row is a let-go", held.holdOrLetGo("chain-a", track("two.mp3")))
+        assertEquals(0, held.numberFor("chain-a", "two.mp3"))
+        assertEquals("the line came down over the file taken out of it",
+            2, held.numberFor("chain-a", "three.mp3"))
+        assertEquals(listOf("one.mp3", "three.mp3"), held.files.map { it.track.name })
+    }
+
+    @Test
+    fun `the same name on two chains is two files, and each wears its own turn`() {
+        val held = ManualQueue()
+        held.holdOrLetGo("chain-a", track("Sermon 12.mp3"))
+        held.holdOrLetGo("chain-b", track("Sermon 12.mp3"))
+        assertEquals(1, held.numberFor("chain-a", "Sermon 12.mp3"))
+        assertEquals(2, held.numberFor("chain-b", "Sermon 12.mp3"))
+        assertEquals("chain-a", held.take()?.chainKey)
+        assertEquals("the other chain's file came up the line the first one left",
+            1, held.numberFor("chain-b", "Sermon 12.mp3"))
+    }
+
+    @Test
+    fun `the line comes off in the order it was filled, and an empty one answers nothing`() {
+        val held = ManualQueue()
+        assertTrue(held.isEmpty())
+        assertNull(held.peek())
+        assertNull(held.take())
+        held.holdOrLetGo("chain-a", track("one.mp3"))
+        held.holdOrLetGo("chain-a", track("two.mp3"))
+        assertFalse(held.isEmpty())
+        assertEquals("one.mp3", held.take()?.track?.name)
+        assertEquals("two.mp3", held.take()?.track?.name)
+        assertTrue("a played file is off the line, and not waiting on it", held.isEmpty())
+        held.holdOrLetGo("chain-a", track("one.mp3"))
+        held.clear()
+        assertTrue("letting go of the playing lets go of the line with it", held.isEmpty())
+    }
 }

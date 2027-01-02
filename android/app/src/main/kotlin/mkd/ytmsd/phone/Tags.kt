@@ -18,6 +18,13 @@ data class FileTags(
     val artist: String = "",
     val title: String = "",
     val durationMs: Long = 0L,
+    /**
+     * The album the recording came off, and empty for a file that does not say.
+     * It is an empty answer far more often than the other two: a recording pulled off a YouTube
+     * download carries no album, and the sheet leaves the line out rather than writing nothing under
+     * the recording's name.
+     */
+    val album: String = "",
 ) {
 
     /**
@@ -112,7 +119,7 @@ private fun textFrame(body: ByteArray): String {
     return words.trimEnd('\u0000').trim()
 }
 
-/** The artist and title as a file's own ID3v2 tag spells them, read from its bytes. */
+/** The artist, title and album as a file's own ID3v2 tag spells them, read from its bytes. */
 internal fun id3TextTags(file: File): FileTags? = runCatching {
     if (!file.isFile) return@runCatching null
     java.io.FileInputStream(file).use { input ->
@@ -146,6 +153,7 @@ internal fun id3TextTags(file: File): FileTags? = runCatching {
         var artist = ""
         var albumArtist = ""
         var title = ""
+        var album = ""
         while (at + (if (short) 6 else 12) <= frames.size) {
             val id = String(frames, at, if (short) 3 else 4, Charsets.US_ASCII)
             if (id[0] !in 'A'..'Z') break
@@ -170,10 +178,11 @@ internal fun id3TextTags(file: File): FileTags? = runCatching {
                 "TIT2", "TT2" -> if (title.isEmpty()) title = words
                 "TPE1", "TP1" -> if (artist.isEmpty()) artist = words
                 "TPE2", "TP2" -> if (albumArtist.isEmpty()) albumArtist = words
+                "TALB", "TAL" -> if (album.isEmpty()) album = words
             }
             at = wordsAt + size
         }
-        FileTags(artist = artist.ifEmpty { albumArtist }, title = title)
+        FileTags(artist = artist.ifEmpty { albumArtist }, title = title, album = album)
     }
 }.getOrNull()
 
@@ -193,13 +202,23 @@ val mediaTagSource: TagSource = TagSource { file ->
                 title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim().orEmpty(),
                 durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L,
+                album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim().orEmpty(),
             )
         } finally {
             runCatching { retriever.release() }
         }
     }.getOrNull()
+    // The app's own reader is the better answer about the words a tag carries - it reads the encoding
+    // the tag declares instead of guessing at it - but it reads only the front of the file, so a tag
+    // written at its end is the framework's answer alone. An album the app's reader did not find is
+    // taken from the framework for that reason.
     when {
-        own != null -> FileTags(artist = own.artist, title = own.title, durationMs = framework?.durationMs ?: 0L)
+        own != null -> FileTags(
+            artist = own.artist,
+            title = own.title,
+            durationMs = framework?.durationMs ?: 0L,
+            album = own.album.ifEmpty { framework?.album ?: "" },
+        )
         else -> framework
     }
 }

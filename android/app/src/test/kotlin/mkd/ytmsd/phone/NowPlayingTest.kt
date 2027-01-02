@@ -270,7 +270,7 @@ class NowPlayingTest {
         bar.laidAcrossScreen()
         val sheet = scene.window.nowPlayingSheet!!
         sheet.laidAcrossTheWindow()
-        swipeDownOnSheet(scene, bar.readoutHeader.centreIn(bar))
+        swipeDownOnSheet(scene, bar.upNextReadout.centreIn(bar))
         assertFalse("the swipe put the sheet away", scene.window.isNowPlayingForChecks())
         assertEquals(
             "and the sheet was asked down the window, which is what a person sees going",
@@ -681,7 +681,7 @@ class NowPlayingTest {
     }
 
     @Test
-    fun `the sheet's rows are the readouts, the cover, the controls, the modes and volume, the readout, and the strip`() {
+    fun `the sheet's rows are the up-next line, the cover, the track and album, the controls, the modes, the readout, and the strip`() {
         val scene = opened()
         val bar = scene.bar()
         scene.window.showNowPlayingForChecks()
@@ -690,14 +690,15 @@ class NowPlayingTest {
         // bar's rows are inside it. A check that asked the sheet about the bar's rows would read six
         // -1s and call them an order.
         val at = listOf(
-            bar.readoutHeader, bar.coverPane, bar.controlsAndReadout, bar.extrasRow, bar.readoutRow,
-            bar.progressRow,
+            bar.upNextReadout, bar.coverPane, bar.trackReadout, bar.controlsAndReadout, bar.extrasRow,
+            bar.readoutRow, bar.progressRow,
         ).map { bar.indexOfChild(it) }
-        assertTrue("the two readout lines are the very top of the sheet: $at", at[0] < at[1])
-        assertTrue("the cover pane is under them and above the controls: $at", at[1] < at[2])
-        assertTrue("the modes and volume come under the controls: $at", at[2] < at[3])
-        assertTrue("the duration numbers come under those: $at", at[3] < at[4])
-        assertTrue("and the strip comes last, under the numbers it is named by: $at", at[4] < at[5])
+        assertTrue("the up-next line is the very top of the sheet: $at", at[0] < at[1])
+        assertTrue("the picture is under it and above the recording's name: $at", at[1] < at[2])
+        assertTrue("the name, and the album under it, are above the controls: $at", at[2] < at[3])
+        assertTrue("the modes and volume come under the controls: $at", at[3] < at[4])
+        assertTrue("the duration numbers come under those: $at", at[4] < at[5])
+        assertTrue("and the strip comes last, under the numbers it is named by: $at", at[5] < at[6])
     }
 
     @Test
@@ -997,17 +998,17 @@ class NowPlayingTest {
     }
 
     @Test
-    fun `a swipe down on the sheet, from the two readout lines, puts it away`() {
-        // The very top of the sheet, above the picture: two lines of words, and the air beside them.
+    fun `a swipe down on the sheet, from the line above the picture, puts it away`() {
+        // The very top of the sheet, above the picture: a line of words, and the air beside it.
         val scene = opened()
         val bar = scene.bar()
         scene.window.showNowPlayingForChecks()
         settleWindow()
         bar.laidAcrossScreen()
         assertTrue("the sheet is open before the swipe", scene.window.isNowPlayingForChecks())
-        swipeDownOnSheet(scene, bar.readoutHeader.centreIn(bar))
+        swipeDownOnSheet(scene, bar.upNextReadout.centreIn(bar))
         assertFalse(
-            "a swipe down from the readout lines did not put the sheet away",
+            "a swipe down from the line above the picture did not put the sheet away",
             scene.window.isNowPlayingForChecks(),
         )
     }
@@ -1095,29 +1096,34 @@ class NowPlayingTest {
         settleWindow()
     }
 
-    /** The two readout lines, as the person on the sheet reads them. */
+    /** The sheet's lines of readout, as the person on the sheet reads them. */
     private fun readouts(bar: Playbar): Pair<String, String> =
         bar.nowPlayingLine.text.toString() to bar.upNextLine.text.toString()
 
     @Test
     @Config(sdk = [34], qualifiers = PHONE_WINDOW)
-    fun `the sheet names the recording it stands on and the track after it, at the very top`() {
+    fun `the sheet names the recording it stands on under the picture, and the track after it above it`() {
         val scene = opened()
         chainOnThePhone(scene, "Adele - Someone Like You.mp3", "Tommy heavenly6 - Pray.mp3")
         scene.window.pressRowForTest(0)
         settleWindow()
         val bar = scene.bar()
-        assertEquals("the two lines are away while the bar is the bar, and the list of files is naming itself",
-            View.GONE, bar.readoutHeader.visibility)
+        assertEquals("both lines are away while the bar is the bar, and the list of files is naming itself",
+            View.GONE, bar.upNextReadout.visibility)
+        assertEquals(View.GONE, bar.trackReadout.visibility)
         scene.window.showNowPlayingForChecks()
         settleWindow()
-        // The two lines are the top of the sheet's own column: above the picture, which takes whatever
-        // height the sheet has left, and above the controls, which is where the thumb is.
-        assertEquals("the readout block is the first thing in the sheet's column",
-            0, bar.indexOfChild(bar.readoutHeader))
-        assertEquals("and it is on the screen", View.VISIBLE, bar.readoutHeader.visibility)
-        assertSame("the two lines travel in that block", bar.readoutHeader, bar.nowPlayingLine.parent)
-        assertSame("both of them", bar.readoutHeader, bar.upNextLine.parent)
+        // The line about what is coming leads the sheet from the top. The recording's own name rides
+        // under the picture it is wearing, which is where a person looking at what they are hearing
+        // looks - and the picture pays for the line out of its own height.
+        assertEquals("the up-next line is the first thing in the sheet's column",
+            0, bar.indexOfChild(bar.upNextReadout))
+        assertEquals("and it is on the screen", View.VISIBLE, bar.upNextReadout.visibility)
+        assertSame("the up-next line travels in a block of its own", bar.upNextReadout, bar.upNextLine.parent)
+        assertEquals("the recording's name is the row directly under the picture",
+            bar.indexOfChild(bar.coverPane) + 1, bar.indexOfChild(bar.trackReadout))
+        assertEquals("and it is on the screen", View.VISIBLE, bar.trackReadout.visibility)
+        assertSame("the name rides in the block under the picture", bar.trackReadout, bar.nowPlayingLine.parent)
         assertEquals(
             "Now playing: Adele - Someone Like You" to "Up next: Tommy heavenly6 - Pray",
             readouts(bar),
@@ -1125,7 +1131,8 @@ class NowPlayingTest {
         scene.window.closeNowPlayingForChecks()
         settleWindow()
         letSheetTravel()
-        assertEquals("and away again with the sheet", View.GONE, bar.readoutHeader.visibility)
+        assertEquals("and away again with the sheet", View.GONE, bar.upNextReadout.visibility)
+        assertEquals("both of them", View.GONE, bar.trackReadout.visibility)
     }
 
     @Test
@@ -1179,13 +1186,89 @@ class NowPlayingTest {
         settleWindow()
         // A window the phone has laid sideways takes the duration numbers' own line back off the bar -
         // that is the sideways window's check in RotationTest - and these two stay.
-        assertEquals(View.VISIBLE, bar.readoutHeader.visibility)
-        assertSame("the two lines are the bar's own column, and not the row of controls",
-            bar, bar.readoutHeader.parent)
+        assertEquals(View.VISIBLE, bar.upNextReadout.visibility)
+        assertEquals(View.VISIBLE, bar.trackReadout.visibility)
+        assertSame("the lines are the bar's own column, and not the row of controls",
+            bar, bar.upNextReadout.parent)
+        assertSame("both of them", bar, bar.trackReadout.parent)
         assertEquals(
             "Now playing: Adele - Someone Like You" to "Up next: Tommy heavenly6 - Pray",
             readouts(bar),
         )
+    }
+
+    // -- The album the recording came off, written under its name and only when the file says what it
+    // came off; and the row a thumb held down, which joins the line of files the person asked to hear
+    // next and wears the number of its turn while it waits there.
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `the sheet writes the album under the recording's name, and leaves the line out when none is named`() {
+        val scene = opened()
+        chainOnThePhone(scene, "Adele - Someone Like You.mp3")
+        scene.window.pressRowForTest(0)
+        settleWindow()
+        val bar = scene.bar()
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertSame("the album rides under the recording's name, in the block under the picture",
+            bar.trackReadout, bar.albumLine.parent)
+        assertEquals("and under the name, and not beside it",
+            bar.trackReadout.indexOfChild(bar.nowPlayingLine) + 1, bar.trackReadout.indexOfChild(bar.albumLine))
+        assertEquals("a file whose tags name no album has no line to put up",
+            View.GONE, bar.albumLine.visibility)
+        // The same sheet, painted for a file whose tags do name one.
+        bar.showAlbum("21")
+        assertEquals("21", bar.albumLine.text.toString())
+        assertEquals(View.VISIBLE, bar.albumLine.visibility)
+        bar.showAlbum("")
+        assertEquals("and nothing to say takes the line back off the sheet, so the picture keeps the room",
+            View.GONE, bar.albumLine.visibility)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = PHONE_WINDOW)
+    fun `a held row joins the queue and wears its turn, and holding it again lets it go`() {
+        val scene = opened()
+        // The list is the alphabet by file name, so the rows under the held ones are named here in the
+        // order the phone puts them on the screen.
+        chainOnThePhone(
+            scene,
+            "Adele - Someone Like You.mp3",
+            "Kishi Bashi - Stay.mp3",
+            "Tommy heavenly6 - Pray.mp3",
+        )
+        val window = scene.window
+        val bar = scene.bar()
+        assertEquals("no row wears a number before anything has been held", 0, window.queueNumberForTest(1))
+        window.holdRowForTest(1)
+        assertEquals("the row held is the one that comes up next", 1, window.queueNumberForTest(1))
+        window.holdRowForTest(2)
+        assertEquals("the file held first is still the file that comes up first",
+            1, window.queueNumberForTest(1))
+        assertEquals(2, window.queueNumberForTest(2))
+        // The turn is painted at the row's left edge, and said out loud with the rest of the row.
+        val row = window.rowViewForTest(2)
+        val badge = row.findViewById<TextView>(TrackRowAdapter.QUEUE_ID)
+        assertEquals(View.VISIBLE, badge.visibility)
+        assertEquals("2", badge.text.toString())
+        assertTrue("the row says its turn to a person hearing it: ${row.contentDescription}",
+            row.contentDescription.toString().contains("2 in the queue"))
+        // The line above the picture answers the queue: what comes next is the file that was held, and
+        // not whatever a shuffle would have drawn.
+        scene.window.showNowPlayingForChecks()
+        settleWindow()
+        assertEquals("Up next: Kishi Bashi - Stay - a track you held.", readouts(bar).second)
+        // Holding the row a second time is the press that takes the ask back, and the rows behind it
+        // come up the line it left.
+        window.holdRowForTest(1)
+        assertEquals(0, window.queueNumberForTest(1))
+        assertEquals("the row behind came up the line the held file left", 1, window.queueNumberForTest(2))
+        assertEquals(
+            View.GONE,
+            window.rowViewForTest(1).findViewById<TextView>(TrackRowAdapter.QUEUE_ID).visibility,
+        )
+        assertEquals("Up next: Tommy heavenly6 - Pray - a track you held.", readouts(bar).second)
     }
 
     /** The centre of a control, in the coordinate space of the bar it is standing in. */

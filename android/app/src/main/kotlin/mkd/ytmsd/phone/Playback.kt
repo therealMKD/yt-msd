@@ -46,6 +46,24 @@ interface PlaybackStage {
      */
     fun playAt(position: Int): Boolean
 
+    /**
+     * Stand the window on a file the person held onto - the row they pressed and did not let go of -
+     * and play it.
+     * False when the phone is not holding that file, and the window has said which file it could not
+     * play by the time it answers.
+     * The default is a window that has no files of its own to stand on, which is what a check's stub of
+     * a window is; the app's own window answers for real.
+     */
+    fun playHeld(held: HeldTrack): Boolean = false
+
+    /**
+     * The last file the person held onto has ended: the shuffle comes back, inside the chain named.
+     * The chain is the one that last held file belongs to, because the files a person chose by hand are
+     * one chain's or album's worth of listening, and a shuffle that carries on across every tab has
+     * stopped answering what they asked for.
+     */
+    fun resumedShuffleOn(chainKey: String) = Unit
+
     /** The row the window has checked, which the bar's Play falls back on when nothing is playing. */
     fun pickedTrack(): Track?
 
@@ -142,8 +160,11 @@ object PhonePlayback {
     /**
      * The app leaving: let go of the sound, the session on the phone, and the service that was keeping
      * the sound alive with the window off the screen.
+     * The files a person held onto go with it: an ask to hear something next is an ask of a playing, and
+     * there is no playing to be next to any more.
      */
     internal fun putAway() {
+        queue.held.clear()
         val held = player ?: run { stage = null; return }
         player = null
         app = null
@@ -174,7 +195,7 @@ object PhonePlayback {
         val window = stage ?: return
         val file = window.fileFor(track)
         if (!file.isFile) {
-            window.say("${track.name} is not on the phone yet - double-tap its row to take it.")
+            window.say(PlaybackWords.notOnPhoneYet(track))
             return
         }
         playFile(track, file, window.standingFor(track))
@@ -219,7 +240,8 @@ object PhonePlayback {
     }
 
     /**
-     * The track-end: honour "stop after current" first, and move the session on when it is not armed.
+     * The track-end: honour "stop after current" first, then the files a person held onto, and move the
+     * session on when neither has an answer.
      * The rule is answered with the window or without it.
      */
     fun trackFinished() {
@@ -234,6 +256,9 @@ object PhonePlayback {
             stopSound()
             return
         }
+        // A file somebody held a row down for comes up before the session's own next, and before a
+        // shuffle's draw: it was chosen, and a choice outvotes an order.
+        if (playHeldNext()) return
         val moved = queue.next()
         if (moved == null) {
             // The list ran out, which is a drive ending with nobody pressing Stop: the square the
@@ -253,6 +278,43 @@ object PhonePlayback {
             window.stoppedPlaying()
             soundStopped()
         }
+    }
+
+    /**
+     * The next file a person held onto, put on the player in place of the session's own next.
+     * Answers false when nobody is holding anything - and false, after giving the file up, when the
+     * phone cannot start it: a file that is not on the phone is not a reason for a playing to stop, and
+     * the session's own order carries on past it.
+     * The shuffle's draw is not asked while anything is held, which is what "the shuffle waits" means:
+     * a person who chose four files by hand is not asking for one of them to be drawn again between
+     * them. The chain the last held file came out of is where the shuffle goes back to - those files are
+     * one chain's worth of listening, and the shuffle is asked to carry on inside it.
+     */
+    fun playHeldNext(): Boolean {
+        val wanted = queue.held.take() ?: return false
+        val window = stage
+        val started = if (window != null) window.playHeld(wanted) else startHeldTrack(wanted)
+        if (!started) return false
+        if (queue.held.isEmpty() && queue.shuffled) window?.resumedShuffleOn(wanted.chainKey)
+        return true
+    }
+
+    /**
+     * Put a held file on the player with no window to stand it on.
+     * The file is looked for by the name the shuffle's pool gives it, so a file of a chain whose tab is
+     * not the one the session last stood on is still found.
+     */
+    private fun startHeldTrack(wanted: HeldTrack): Boolean {
+        val sound = player ?: return false
+        val file = runningFileFor(wanted.key()) ?: return false
+        queue.names.indexOf(wanted.key()).takeIf { it >= 0 }?.let { queue.selectAt(it) }
+        playingTrack = wanted.track
+        finishedTrack = null
+        playingFolder = file.parentFile
+        sound.play(file)
+        namePlaying(wanted.track.name)
+        soundStarted()
+        return true
     }
 
     /**
@@ -294,6 +356,7 @@ object PhonePlayback {
      * This is the rule the person set - the app is done, and its audio is done with it.
      */
     internal fun swipedAway() {
+        queue.held.clear()
         val held = player ?: run { stage = null; return }
         // The drive ends with the task. There is no window left that cares about the square, but the
         // queue outlives the task - and a session left standing on "off" because a drive borrowed it is
@@ -381,6 +444,12 @@ object PhonePlayback {
      */
     internal fun sessionNext() = runOnMain {
         val window = stage
+        // The notification's Next steps over the session's own order for the same reason the track-end
+        // does: what the person held onto is still the thing they asked to hear next.
+        if (playHeldNext()) {
+            refreshSession()
+            return@runOnMain
+        }
         val moved = queue.next()
         if (moved == null) {
             window?.say(PlaybackWords.noNext)
@@ -614,6 +683,7 @@ object PhonePlayback {
         serviceCommands.clear()
         clearSessionForChecks()
         queue.reseed(emptyList())
+        queue.held.clear()
         if (queue.shuffled) queue.toggleShuffle()
         // Back before the square itself: a phone put back to never having played has no drive out
         // there, and a drive's hold would otherwise keep the square's own state from being put back to

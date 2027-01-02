@@ -66,6 +66,29 @@ object PlaybackWords {
 
     /** The same words the shuffle's own press says, cut to what the sheet's line can carry. */
     val upNextShuffle = "Up next: Shuffle is on"
+
+    /**
+     * The sheet's line about what comes next, when the next is a file the person held onto.
+     * The held file is said instead of the shuffle's "Shuffle is on", because a shuffle that is waiting
+     * behind the person's own line of files is not what comes next.
+     */
+    fun upNextHeldWords(what: String): String = "Up next: $what - a track you held."
+
+    /**
+     * What holding a row says, and what holding it a second time says.
+     * The number is the file's turn: 1 is the one that comes up after the track playing now.
+     */
+    fun heldWords(what: String, number: Int): String =
+        "$what is number $number in the queue - it plays after this track."
+    fun letGoWords(what: String): String = "$what is off the queue."
+
+    /** The shuffle's own sentence, once the last file a person held onto has ended. */
+    fun shuffleResumedWords(where: String): String =
+        "Your held tracks have all played - shuffle is back on $where."
+
+    /** The queue came to a file the phone does not have, and whose row the person can take from. */
+    fun notOnPhoneYet(track: Track) =
+        "${track.name} is not on the phone yet - double-tap its row to take it."
 }
 
 /**
@@ -118,6 +141,14 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
 
     var stopAfter: StopAfter = StopAfter.OFF
         private set
+
+    /**
+     * The files a person held onto to have them come up next, oldest first.
+     * They ride on the session and not on the window, because a track that ends with the screen off
+     * still has to hand the playing to the file somebody asked to hear next (see
+     * [PhonePlayback.playHeldNext]).
+     */
+    val held = ManualQueue()
 
     /** The tracks played in shuffle order, oldest first. The desktop keeps this the same way. */
     private val history = mutableListOf<Int>()
@@ -302,4 +333,66 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
         }
         StopAfter.ALWAYS -> true
     }
+}
+
+/**
+ * One file a person held onto to have it come up next, and the chain tab its row was on.
+ * The chain travels with the file for the two places a file's name alone cannot answer: a name is only
+ * a name inside one chain's folder - two PCs' `Sermon 12.mp3` are two files - and the shuffle goes back
+ * into the chain the last held file came out of.
+ */
+data class HeldTrack(val chainKey: String, val track: Track) {
+
+    /** The file as the shuffle's pool names it, which is the name a pooled session's own list carries. */
+    fun key(): String = ShufflePool.key(chainKey, track.name)
+}
+
+/**
+ * The files a person held onto, oldest first: the ones that come up next, whatever the session's own
+ * order would have played.
+ * This is the person's order and not the session's, so it is answered ahead of both of them - the list
+ * after this one when the shuffle is off, and the shuffle's own draw when it is on. The shuffle waits
+ * for the last of these to end (see [PhonePlayback.playHeldNext]); a person who chose four files by
+ * hand is not asking for one of them to be picked again between them.
+ */
+class ManualQueue {
+
+    private val held = mutableListOf<HeldTrack>()
+
+    /** The files held, oldest first - the order they come up in, and the order their numbers count. */
+    val files: List<HeldTrack> get() = held
+
+    /** The file that comes up next, and null when nobody is holding anything. */
+    fun peek(): HeldTrack? = held.firstOrNull()
+
+    /** Is the queue empty? An empty queue is a session that answers its own next again. */
+    fun isEmpty(): Boolean = held.isEmpty()
+
+    /**
+     * The press that holds a row down.
+     * A row nobody held goes on the end of the queue and answers true; a row that was already there is
+     * taken off it and answers false - a hold is the one press a person can take back, and a queue they
+     * cannot empty is a queue they will not use again.
+     */
+    fun holdOrLetGo(chainKey: String, track: Track): Boolean {
+        val at = held.indexOfFirst { it.chainKey == chainKey && it.track.name == track.name }
+        if (at >= 0) {
+            held.removeAt(at)
+            return false
+        }
+        held.add(HeldTrack(chainKey, track))
+        return true
+    }
+
+    /** The turn the file comes up on - 1 for the one that plays next - and 0 for a file nobody held. */
+    fun numberFor(chainKey: String, name: String): Int {
+        val at = held.indexOfFirst { it.chainKey == chainKey && it.track.name == name }
+        return if (at < 0) 0 else at + 1
+    }
+
+    /** The file that comes up next, taken off the queue along with it. */
+    fun take(): HeldTrack? = held.firstOrNull()?.also { held.removeAt(0) }
+
+    /** Every file let go at once: the end of a playing that the person walked away from. */
+    fun clear() = held.clear()
 }

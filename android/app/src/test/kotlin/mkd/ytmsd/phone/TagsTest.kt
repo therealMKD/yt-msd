@@ -79,6 +79,34 @@ class TagsTest {
         File(files.newFolder(), name).apply { writeBytes(bytes) }
 
     @Test
+    fun `a v23 tag's album frame is read with the artist and the title`() {
+        val file = fileOf(
+            "tagged.mp3",
+            tag(
+                3,
+                listOf(
+                    Triple("TPE1", utf8("ADÉLA"), 0),
+                    Triple("TIT2", utf8("Ain't In LA"), 0),
+                    Triple("TALB", utf8("ADÉLA"), 0),
+                ),
+            ),
+        )
+        val tags = id3TextTags(file)!!
+        assertEquals("ADÉLA", tags.artist)
+        assertEquals("Ain't In LA", tags.title)
+        assertEquals("ADÉLA", tags.album)
+    }
+
+    @Test
+    fun `a v22 tag's album frame is read, and a tag that names no album says nothing`() {
+        val named = fileOf("tagged.mp3", tag22(listOf("TT2" to utf16("MałGoś"), "TAL" to utf16("Mountains"))))
+        assertEquals("Mountains", id3TextTags(named)!!.album)
+        val silent = fileOf("plain.mp3", tag22(listOf("TT2" to utf16("MałGoś"))))
+        assertEquals("a file that does not say what album it came off says nothing, and says nothing badly",
+            "", id3TextTags(silent)!!.album)
+    }
+
+    @Test
     fun `a v24 tag's UTF-8 words are read as the letters they mean`() {
         // The phone's own copy of `ADÉLA - Ain't In LA.mp3` carries this artist frame: 03 41 44 C3 89 4C 41 00.
         val artist = byteArrayOf(3, 0x41, 0x44, 0xC3.toByte(), 0x89.toByte(), 0x4C, 0x41, 0)

@@ -245,9 +245,13 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /**
      * The Settings page's list of the links this app answers when something outside it asks.
      * Not a setting - nothing on it is pressed - but the words a person needs to make a launcher
-     * shortcut or an assistant ask at all.
+     * shortcut or an assistant ask at all. It is a block of raw `ytmsd://` shapes, so it is put on the
+     * page only with Developer mode standing on (see [paintAskShapes]).
      */
     internal lateinit var voiceLine: TextView
+
+    /** The line that leads into [voiceLine], and rides on and off the page with it. */
+    internal lateinit var voiceLeadLine: TextView
 
     /**
      * The Settings page's "Play when a car connects" switch.
@@ -916,6 +920,13 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // makes on the row it was already looking at. The rule is [RowTaps], and the press is
         // [pressTake].
         trackList.setOnItemClickListener { _, _, position, _ -> rowPressed(position) }
+        // Holding a row is the list's other press, and it is not the tap of a finger standing on a row:
+        // it says the file is one the person wants next, and the row wears its turn in that line while it
+        // waits. The rule, and what the numbers mean, are on [ManualQueue].
+        trackList.setOnItemLongClickListener { _, _, position, _ ->
+            rowHeld(position)
+            true
+        }
         column.addView(trackList, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // The tab that is not a chain: the plan's next milestones, in the plan's words. It takes the
@@ -1584,11 +1595,17 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         // app, the phone's own assistant. It is written down here because a person cannot ask a thing
         // they cannot name, and because the shapes are the app's - the app does not read a person's
         // mind, it reads a link.
-        column.addView(TextView(this).apply {
+        // It is written down with the page's other settings and not among them: making a shortcut is the
+        // person's own doing with the phone rather than a setting of the phone's, and a wall of
+        // `ytmsd://` links is not what a person who came to set the sync interval came to read - so the
+        // block is put on the page by the same switch that says the person wants the app's own numbers
+        // and words showing (see [paintAskShapes]).
+        voiceLeadLine = TextView(this).apply {
             text = "Asked from outside this app - a launcher shortcut, the phone's assistant - by a link:"
             textSize = 12f
             setTextColor(DesktopPalette.SECONDARY)
-        })
+        }
+        column.addView(voiceLeadLine)
         voiceLine = TextView(this).apply {
             text = VoiceAsks.shapes()
             textSize = 11f
@@ -1597,6 +1614,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             typeface = Typeface.MONOSPACE
         }
         column.addView(voiceLine)
+        paintAskShapes()
 
         // The build number rides at the bottom-right of the window, out of the way of every setting. It
         // is the version of the window a person is reading - the number that tells two windows built
@@ -1625,6 +1643,23 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         albumArtLine.text = albumArtReadoutWords()
         carPlayLine.text = carPlayReadoutWords()
         dataLine.text = dataReadoutWords()
+        paintAskShapes()
+    }
+
+    /**
+     * Put the app's own ask shapes on the Settings page, or take them off it.
+     * The shapes are the words a person has to have to make a launcher shortcut or an assistant ask at
+     * all, so they are written down in the app and not only in its source - but they are a block of raw
+     * `ytmsd://` links, which is the app's own machinery showing through. Developer mode is the switch
+     * that already says a person wants the app's own numbers and words on the screen, so it is the
+     * switch that says they want these too: the page a person who never heard of that setting opens
+     * carries the six settings and their readouts, and nothing else.
+     */
+    private fun paintAskShapes() {
+        if (!::voiceLine.isInitialized) return
+        val shown = if (model.developerMode.value) View.VISIBLE else View.GONE
+        voiceLeadLine.visibility = shown
+        voiceLine.visibility = shown
     }
 
     /**
@@ -1880,19 +1915,27 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     }
 
     /**
-     * The sheet's two readout lines: the recording the session stands on, and the one after it.
+     * The sheet's lines: what comes next above the art, and what is playing - and the album it came off -
+     * below it.
      * The names are the rows' own words - [FileTags.label], the same rule that writes the left end of
      * every row of the list - so the sheet, the row and the notification say one thing about one file.
      */
     private fun paintNowPlayingReadouts() {
         if (!::playbar.isInitialized) return
         val now = pickedAt(queue.index)?.track
+        // The album is the file's own saying, and the line is put up only when the file says one - a
+        // recording with no album on it is a recording with one less line under its name.
         playbar.showNowPlaying(
             if (now == null) PlaybackWords.nowPlayingNothing
             else PlaybackWords.nowPlayingWords(now.tags.label(now.name)),
         )
+        playbar.showAlbum(now?.tags?.album.orEmpty())
+        // The line above the art answers the held files first: a shuffle paints itself with "Shuffle is
+        // on", but the shuffle is not what comes next while the person's own line of files is waiting.
+        val held = queue.held.peek()
         val next = if (queue.shuffled) null else pickedAt(queue.index + 1)?.track
         playbar.showUpNext(when {
+            held != null -> PlaybackWords.upNextHeldWords(held.track.tags.label(held.track.name))
             queue.shuffled -> PlaybackWords.upNextShuffle
             next == null -> PlaybackWords.upNextNothing
             else -> PlaybackWords.upNextWords(next.tags.label(next.name))
@@ -2061,6 +2104,12 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     /** The file the player's session is standing on, for a check that wants the bytes on the phone. */
     internal fun trackForTest(position: Int): Track? = trackRows.getOrNull(position)
 
+    /** The row [position], held the way a thumb holds it. A check seam for the queue of held files. */
+    internal fun holdRowForTest(position: Int) = rowHeld(position)
+
+    /** The number the row [position] wears for being on the line of held files, 0 for a row nobody held. */
+    internal fun queueNumberForTest(position: Int): Int = trackAdapter.getItem(position)?.queueNumber ?: 0
+
     // -- the player's presses -------------------------------------------------------------
 
     /**
@@ -2160,12 +2209,48 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     }
 
     /**
+     * A row of the list held down.
+     * Holding the row puts its file on the end of the line of files the person asked to hear next, and
+     * the row wears the number of its turn; holding the row again takes it off the line, and the numbers
+     * behind it come down by one because the line is a line and not a set.
+     * A file the phone does not have is held just the same: the ask is about the file, and the row can
+     * still be double-tapped to bring the bytes down before the queue comes to it.
+     */
+    private fun rowHeld(position: Int) {
+        val track = trackRows.getOrNull(position) ?: return
+        // The tab the row is standing on travels with the file: a name is only a name inside one chain's
+        // folder, so a held file is looked for on the tab it was held from.
+        val shown = model.selectedTabKey.value.orEmpty()
+        val held = queue.held
+        val holding = held.holdOrLetGo(shown, track)
+        repaintHeldNumbers()
+        // The sheet's line about what is coming answers the queue too, and on the press that changes it:
+        // a person holding rows with one hand may be looking at the sheet with the other.
+        paintNowPlayingReadouts()
+        playerLine.text = if (holding) {
+            PlaybackWords.heldWords(track.name, held.numberFor(shown, track.name))
+        } else {
+            PlaybackWords.letGoWords(track.name)
+        }
+    }
+
+    /**
+     * The numbers the rows wear for being on the line of held files, painted again.
+     * The rows are laid out again but the session is not: `showTracks` would reseed the session, and a
+     * session halfway through a shuffle is not started over because a row was held.
+     */
+    private fun repaintHeldNumbers() {
+        trackAdapter.clear()
+        paintRows().forEach { trackAdapter.add(it) }
+    }
+
+    /**
      * Put a file on the player from the beginning, and stand the session on it.
      * The player is not asked for a file the phone does not have.
      */
     private fun startTrackFile(track: Track, file: File) {
         if (!file.isFile) {
-            playerLine.text = "${track.name} is not on the phone yet - double-tap its row to take it."
+            playerLine.text = PlaybackWords.notOnPhoneYet(track)
             return
         }
         PhonePlayback.playFile(track, file, standingFor(track))
@@ -2214,10 +2299,61 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         paintNowPlayingReadouts()
     }
 
+    /**
+     * The next file a person held onto, put on the player in place of the session's own next.
+     * The window stands on the file's chain tab first: the held file's row is on that tab, and a bar
+     * standing on a file the tab does not have paints a row nobody is checked on.
+     * A file the phone does not have is not a reason for a playing to stop. The person is told the file
+     * is not on the phone and asked to take it - the same ask a double press on the row answers - and the
+     * session goes on with the order it already had.
+     */
+    override fun playHeld(held: HeldTrack): Boolean {
+        if (held.chainKey != model.selectedTabKey.value && !PlayerTabs.isSearch(held.chainKey) &&
+            model.tabs.value.any { it.key == held.chainKey }
+        ) {
+            model.selectTab(held.chainKey)
+            trackRows = model.tracks.value
+            reseedSession()
+        }
+        val file = if (held.chainKey.isEmpty()) model.fileFor(held.track)
+                   else model.fileFor(held.track, held.chainKey)
+        if (!file.isFile) {
+            say(PlaybackWords.notOnPhoneYet(held.track))
+            return false
+        }
+        startTrackFile(held.track, file)
+        return true
+    }
+
+    /**
+     * The shuffle's own order, back on the chain the last file a person held onto came off.
+     * The window stands on that chain's tab, so the shuffle comes back looking like the listening the
+     * person was doing and not like a tab they left behind. What the shuffle draws out of is left as the
+     * person set it: the Settings tick about shuffling across tabs is theirs, and is not quietly
+     * overridden because a queue of held files ran out - with the tick off, the tab this picks *is* the
+     * chain's own rows, which is the rule read the plainest way.
+     */
+    override fun resumedShuffleOn(chainKey: String) {
+        val shown = model.selectedTabKey.value
+        if (chainKey != shown && !PlayerTabs.isSearch(chainKey) &&
+            model.tabs.value.any { it.key == chainKey }
+        ) {
+            model.selectTab(chainKey)
+            trackRows = model.tracks.value
+            reseedSession()
+        }
+        val where = model.tabs.value.firstOrNull { it.key == chainKey }?.label ?: "the chain you held from"
+        say(PlaybackWords.shuffleResumedWords(where))
+        paintNowPlayingReadouts()
+    }
+
     /** A file went onto the player: the row, the bar's strip, the phone's volume, the tab's recency. */
     override fun startedPaint(track: Track) {
         paintCheckedRow()
         playbar.showProgress(0L, 0L)
+        // A file that was on the line of held files is off it now that it is playing, so the numbers the
+        // rows wear come down by one with the file that came up.
+        repaintHeldNumbers()
         // The sheet's two readout lines follow the session onto the file it has just started, so the
         // sheet says what is playing now and not what was playing when it was opened.
         paintNowPlayingReadouts()
@@ -2268,6 +2404,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
     }
 
     private fun pressNext() {
+        // The bar's Next goes to the front of the line the person made by holding rows before it goes to
+        // the session's own order: Next steps to the next thing they asked to hear, and the held files
+        // were the thing asked for.
+        if (PhonePlayback.playHeldNext()) return
         val moved = queue.next()
         if (moved == null) {
             playerLine.text = PlaybackWords.noNext
@@ -2692,6 +2832,9 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                         developerBox.setChecked(shown)
                         rebuildCards()
                         showTracks(model.tracks.value)
+                        // The Settings page's block of ask shapes rides on the same switch: it is the
+                        // app's own machinery written out, so it shows with the rest of the machinery.
+                        paintAskShapes()
                     }
                 }
                 launch {
@@ -2788,13 +2931,34 @@ class MainActivity : ComponentActivity(), PlaybackStage {
         playbar.paintStopAfter(queue.stopAfter)
         playbar.paintShuffle(queue.shuffled)
 
+        val rows = paintRows()
+        trackAdapter.clear()
+        rows.forEach { trackAdapter.add(it) }
+        val chain = model.playingChain.value
+        Log.i("yt-msd", "rows " + rows.size + " for " + (chain?.name ?: "no chain") + ": " +
+            rows.joinToString(", ") { it.label })
+        // The row the session is standing on is the row the list shows checked, and not the row the
+        // list last showed checked: a tab switch moves the rows under the check.
+        paintCheckedRow()
+    }
+
+    /**
+     * The rows the list paints for the tracks it is showing, wearing the numbers of the held files.
+     * The row carries what the phone is holding; the window says what the row says.
+     * A held file's turn is asked of the chain tab the rows belong to: a name is only a name inside one
+     * chain's folder, so the same name on two chains' tabs is two files, and the number belongs to the
+     * tab the file was held from.
+     */
+    private fun paintRows(): List<TrackRow> {
         val chain = model.playingChain.value
         // The bytes and the tags are read off the row, and shown by this: the phone's own answer about
         // its own numbers, asked once per paint so every row on the screen is standing on the same side
         // of the setting.
         val developer = model.developerMode.value
-        // The row carries what the phone is holding; the window says what the row says.
-        val rows = tracks.map { track ->
+        val shown = model.selectedTabKey.value.orEmpty()
+        val held = queue.held
+        return trackRows.map { track ->
+            val number = held.numberFor(shown, track.name)
             val length = track.tags.durationWords()
             if (track.isOnPhone) {
                 val full = FileSize.isFullCopyOf(
@@ -2803,10 +2967,11 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                     hostBytes = track.size,
                 )
                 val shape = if (full) ", the host's full copy" else ""
-                val held = "(" + FileSize.words(track.heldBytes) + " on the phone" + shape + ")"
+                val heldBytes = "(" + FileSize.words(track.heldBytes) + " on the phone" + shape + ")"
                 TrackRow(
-                    label = if (developer) track.name + "  " + held else track.tags.label(track.name),
+                    label = if (developer) track.name + "  " + heldBytes else track.tags.label(track.name),
                     duration = length,
+                    queueNumber = number,
                 )
             } else {
                 val wanted = "(" + FileSize.words(track.size) + " on the host)"
@@ -2814,16 +2979,10 @@ class MainActivity : ComponentActivity(), PlaybackStage {
                     label = track.tags.label(track.name) + "  - not on the phone" +
                         if (developer) "  " + wanted else "",
                     duration = "",
+                    queueNumber = number,
                 )
             }
         }
-        trackAdapter.clear()
-        rows.forEach { trackAdapter.add(it) }
-        Log.i("yt-msd", "rows " + rows.size + " for " + (chain?.name ?: "no chain") + ": " +
-            rows.joinToString(", ") { it.label })
-        // The row the session is standing on is the row the list shows checked, and not the row the
-        // list last showed checked: a tab switch moves the rows under the check.
-        paintCheckedRow()
     }
 
     /**
@@ -3354,7 +3513,7 @@ class MainActivity : ComponentActivity(), PlaybackStage {
             if (picked.chainKey.isNotEmpty()) model.fileFor(picked.track, picked.chainKey)
             else model.fileFor(picked.track)
         if (!file.isFile) {
-            playerLine.text = "${picked.track.name} is not on the phone yet - double-tap its row to take it."
+            playerLine.text = PlaybackWords.notOnPhoneYet(picked.track)
             return false
         }
         startTrackFile(picked.track, file)

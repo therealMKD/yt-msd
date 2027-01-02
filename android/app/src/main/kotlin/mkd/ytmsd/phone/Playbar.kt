@@ -88,14 +88,24 @@ class Playbar(context: Context) : LinearLayout(context) {
     val extrasRow: LinearLayout
 
     /**
-     * The sheet's two readout lines, at the very top of the window and above the picture: the
-     * recording that is playing, and the one after it.
-     * They are the size the player page writes its own two status lines, because this app has one size
-     * for a readout and not one per page.
+     * The line naming the track after this one, at the very top of the window and above the picture.
+     * It is the one readout that stayed where it was when the recording's own name moved under the
+     * picture: what is coming is read at the top of the sheet, and what is being heard is read off the
+     * picture it is wearing.
      */
-    val readoutHeader: LinearLayout
-    val nowPlayingLine: TextView
+    val upNextReadout: LinearLayout
     val upNextLine: TextView
+
+    /**
+     * The sheet's readout of the recording itself, under the picture: its name, and the album it came
+     * off when its tags name one.
+     * The name is the size the player page writes its own status lines, because this app has one size
+     * for a readout and not one per page; the album is written a step under it, being the answer to a
+     * question nobody is asking.
+     */
+    val trackReadout: LinearLayout
+    val nowPlayingLine: TextView
+    val albumLine: TextView
 
     /**
      * The height the progress strip's box is, in dp: the touch floor standing up, the strip's own ink
@@ -346,7 +356,7 @@ class Playbar(context: Context) : LinearLayout(context) {
             visibility = View.GONE
         }
 
-        // The sheet's two readout lines, and the block they travel in.
+        // The sheet's readout of the recording itself, and the block it travels in.
         nowPlayingLine = TextView(context).apply {
             text = PlaybackWords.nowPlayingNothing
             textSize = READOUT_SP
@@ -356,6 +366,26 @@ class Playbar(context: Context) : LinearLayout(context) {
             setTextColor(DesktopPalette.FOREGROUND)
             contentDescription = "Now playing"
         }
+        // The album is written off the sheet altogether for a file whose tags name none, so the picture
+        // takes the line's room back rather than sitting over a gap that says nothing.
+        albumLine = TextView(context).apply {
+            textSize = ALBUM_SP
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setTextColor(DesktopPalette.SECONDARY)
+            contentDescription = "Album"
+            visibility = View.GONE
+        }
+        trackReadout = LinearLayout(context).apply {
+            orientation = VERTICAL
+            visibility = View.GONE
+        }
+        trackReadout.addView(nowPlayingLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        trackReadout.addView(albumLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // The line about the track after this one, in the block it travels in on its own: it stays at
+        // the top of the sheet while the recording's own name goes under the picture.
         upNextLine = TextView(context).apply {
             text = PlaybackWords.upNextNothing
             textSize = READOUT_SP
@@ -365,12 +395,11 @@ class Playbar(context: Context) : LinearLayout(context) {
             setTextColor(DesktopPalette.SECONDARY)
             contentDescription = "Up next"
         }
-        readoutHeader = LinearLayout(context).apply {
+        upNextReadout = LinearLayout(context).apply {
             orientation = VERTICAL
             visibility = View.GONE
         }
-        readoutHeader.addView(nowPlayingLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        readoutHeader.addView(upNextLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        upNextReadout.addView(upNextLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         // The numbers' line is the line above the strip, and the strip is the last line of the bar.
         addView(readoutRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -595,13 +624,21 @@ class Playbar(context: Context) : LinearLayout(context) {
         // never had room for.
         removeAllViews()
         detach(volumeDial)
-        // The two readout lines are the top of the sheet, and away with the picture in the bar: the
-        // sheet is the form a person reads the recording's name from, and the bar's form has the list
-        // of files under the player page naming every one of them already.
-        readoutHeader.visibility = if (big) View.VISIBLE else View.GONE
-        addView(readoutHeader, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        // Both readouts are of the sheet, and away with the picture in the bar: the sheet is the form a
+        // person reads the recording's name from, and the bar's form has the list of files under the
+        // player page naming every one of them already.
+        // The track after this one leads the sheet from the top. The recording's own name - and the
+        // album it came off - ride under the picture it is wearing, which is where a person looking at
+        // what they are hearing looks; the picture is the column's weighted member, so the two lines
+        // under it are paid for out of the picture's own height, and its middle comes up as they go in.
+        upNextReadout.visibility = if (big) View.VISIBLE else View.GONE
+        addView(upNextReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         coverPane.visibility = if (big) View.VISIBLE else View.GONE
         addView(coverPane, LayoutParams(LayoutParams.MATCH_PARENT, 0, if (big) 1f else 0f))
+        trackReadout.visibility = if (big) View.VISIBLE else View.GONE
+        addView(trackReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = if (big) dp(NOW_PLAYING_TITLE_GAP_DP) else 0
+        })
         addView(controlsAndReadout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         // The extras row rides directly under the first row of controls, the numbers' line is under
         // that, and the strip is under the numbers.
@@ -704,10 +741,21 @@ class Playbar(context: Context) : LinearLayout(context) {
         timeLabel.text = Playbar.wordsOf(positionMs, durationMs)
     }
 
-    /** The recording the sheet names at its top. */
+    /** The recording the sheet names under its picture. */
     fun showNowPlaying(words: String) {
         nowPlayingLine.text = words
         nowPlayingLine.contentDescription = words
+    }
+
+    /**
+     * The album the recording came off, written under its name.
+     * Nothing to say is nothing to show: a file whose tags name no album leaves the line off the sheet
+     * entirely, and the picture keeps the room it would have taken.
+     */
+    fun showAlbum(words: String) {
+        albumLine.text = words
+        albumLine.contentDescription = if (words.isEmpty()) "No album tag for this track" else words
+        albumLine.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /**
@@ -917,11 +965,22 @@ class Playbar(context: Context) : LinearLayout(context) {
         const val VOLUME_HANDLE_DP = 28
 
         /**
-         * The size the sheet's two readout lines are written at - the size the player page writes its
+         * The size the sheet's readout lines are written at - the size the player page writes its
          * status line and its player line, so the app has one size for a readout and not one per page
-         * (see [readoutHeader]).
+         * (see [upNextReadout] and [trackReadout]).
          */
         const val READOUT_SP = 14f
+
+        /** The album under the recording's name: a step under the readout it answers to. */
+        const val ALBUM_SP = 12f
+
+        /**
+         * The air between the picture and the recording's name under it.
+         * The picture is the sheet's weighted member and the name is the line that pays for itself out
+         * of its height, so without a gap of its own the name is written against the bottom edge of
+         * the artwork.
+         */
+        const val NOW_PLAYING_TITLE_GAP_DP = 10
 
         /** The sheet draws the transport's ink twice as large as the bar's, and the modes' half again. */
         const val NOW_PLAYING_TRANSPORT_FRACTION = 2f

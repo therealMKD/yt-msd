@@ -258,11 +258,31 @@ class VoiceAskTest {
         activity.showSettingsForChecks()
         settle()
         // A person cannot make a shortcut for an ask they cannot name, and they are not going to type a
-        // shape they have to get from somebody's source file. The line is the app's own shapes, whole.
+        // shape they have to get from somebody's source file - so the shapes are written down in the app.
+        // They are also a wall of raw `ytmsd://` links, which is the app's own machinery showing through
+        // a page of settings, so the block rides on developer mode: the page a person who never heard of
+        // the switch opens carries the settings and nothing else.
+        assertEquals("the ask shapes were on a plain Settings page", View.GONE, activity.voiceLine.visibility)
+        assertEquals("the line leading into them was there too",
+            View.GONE, activity.voiceLeadLine.visibility)
+
+        // Developer mode on, and the whole shape list is there to copy out of.
+        activity.developerBox.performClick()
+        settle()
+        assertEquals(View.VISIBLE, activity.voiceLine.visibility)
+        assertEquals(View.VISIBLE, activity.voiceLeadLine.visibility)
         val said = activity.voiceLine.text.toString()
         for (ask in VoiceAsks.asks()) {
             assertTrue("the Settings page is missing ${ask.shape}: $said", ask.shape in said)
         }
         assertEquals(VoiceAsks.shapes(), said)
+
+        // And off again with the switch, without the page having to be opened afresh.
+        activity.developerBox.performClick()
+        settle()
+        assertEquals("the ask shapes outlived the switch that shows them",
+            View.GONE, activity.voiceLine.visibility)
+        assertEquals("the line leading into them outlived it too",
+            View.GONE, activity.voiceLeadLine.visibility)
     }
 }
