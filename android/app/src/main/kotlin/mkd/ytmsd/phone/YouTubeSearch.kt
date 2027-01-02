@@ -1,14 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// YouTube search and playback on the phone, driven by yt-dlp.
-//
-// The thing that talks to YouTube is yt-dlp, run by the CPython Chaquopy embeds in the app. Kotlin is the
-// host: it starts the interpreter, calls the two functions in `python/engine.py` (`search`, `resolve`), and
-// reads the JSON they return back into [YouTubeHit]s and a [StreamInfo]. Every word about how a YouTube
-// request is shaped - the clients, the signature decoding, the field paths - lives in yt-dlp and the engine
-// script, not here. This mirrors the desktop, which drives the same yt-dlp; on the phone it is embedded
-// (Chaquopy), and updating it is an app rebuild, not a winget run.
+// YouTube search and playback on the phone, driven by yt-dlp. The thing that talks to YouTube is
+// yt-dlp, run by the CPython Chaquopy embeds in the app.
 package mkd.ytmsd.phone
 
 import android.content.Context
@@ -25,9 +19,8 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * One row a YouTube search found.
- *
- * [durationSeconds] is `0` when the answer carried no length (a live, a premiering, a search chunk that
- * omitted it); the label drops the length in that case rather than writing `0:00`.
+ * [durationSeconds] is `0` when the answer carried no length (a live, a premiering, a search chunk
+ * that omitted it); the label drops the length in that case rather than writing `0:00`.
  */
 data class YouTubeHit(
     val id: String,
@@ -48,20 +41,16 @@ data class YouTubeHit(
     }
 }
 
-/** The playable audio a resolve found, the headers the phone must send with it, and how to play it.
- *  [type] is "progressive" for a direct signed url, or "dash" for a DASH manifest the player fetches. */
+/**
+ * The playable audio a resolve found, the headers the phone must send with it, and how to play it.
+ * [type] is "progressive" for a direct signed url, or "dash" for a DASH manifest the player fetches.
+ */
 data class StreamInfo(val url: String, val headers: Map<String, String>, val type: String = "progressive")
 
 /**
  * A play order the view model publishes for the window to hand the player.
- *
- * [order] is the point: the request travels on a StateFlow, so it is not an event that is delivered once, it
- * is a value that stands there and is handed to every window that starts reading. A window that begins
- * reading - a rotation, a screen that came back, a switch back from another app - is handed the last order
- * a person pressed, and playing it means `prepare()` and `playWhenReady`: a phone whose screen turned off in
- * the middle of a stream turns back on to that stream starting again. The window plays an order whose number
- * it has not played, and remembers the number, so the standing value is a record of the last press and not a
- * press waiting to be re-run.
+ * [order] is the point: the request travels on a StateFlow, so it is not an event that is delivered
+ * once, it is a value that stands there and is handed to every window that starts reading.
  */
 data class StreamPlay(
     val url: String,
@@ -71,8 +60,9 @@ data class StreamPlay(
     val order: Long = 0L,
     /**
      * The video this stream is the audio of, and the whole address of its picture: the thumbnail of a
-     * video is served at an address made of its id and nothing else (see [YouTubeThumbs]). The row press
-     * knows the id, the player does not, and the now-playing page is the one that has to paint something.
+     * video is served at an address made of its id and nothing else (see [YouTubeThumbs]).
+     * The row press knows the id, the player does not, and the now-playing page is the one that has to
+     * paint something.
      */
     val videoId: String = "",
 )
@@ -104,16 +94,7 @@ fun parseStream(answer: String): StreamInfo? {
     return StreamInfo(url, headers, type)
 }
 
-/**
- * The phone's YouTube search and resolve, driven by yt-dlp through Chaquopy.
- *
- * The engine script (`python/engine.py`) defines `search(query)` and `resolve(videoId)`, each returning a
- * JSON string; this starts the interpreter, calls them, and reads the JSON into [YouTubeHit]s and a
- * [StreamInfo] with [parseHits] / [parseStream].
- *
- * `open` for the same reason [PhonePlayer] is: a check names the answer a search and a resolve give, so the
- * play order a window hands the player is a check's own answer and not a call to YouTube.
- */
+/** The phone's YouTube search and resolve, driven by yt-dlp through Chaquopy. */
 open class YouTubeExtractor(context: Context) {
 
     private val engine by lazy {
@@ -167,18 +148,18 @@ object DurationWords {
 
 /**
  * The one CPython Chaquopy starts per process.
- *
  * [ensure] is idempotent: the interpreter is started once, on the application context, and every
- * [YouTubeExtractor] shares it. Chaquopy calls are thread-safe, so the worker the view model runs the
- * search and resolve on is the right place for them.
+ * [YouTubeExtractor] shares it.
  */
 private object PythonRuntime {
     @Volatile private var started = false
 
     /**
-     * The one CPython per process, started Chaquopy's Android way: `Python.start(AndroidPlatform(app))`.
-     * Chaquopy's androidx.startup initializer is not relied on here - starting on the search worker keeps
-     * the interpreter's start cost off the main thread, and it is idempotent, guarded by [started].
+     * The one CPython per process, started Chaquopy's Android way:
+     * `Python.start(AndroidPlatform(app))`.
+     * Chaquopy's androidx.startup initializer is not relied on here - starting on the search worker
+     * keeps the interpreter's start cost off the main thread, and it is idempotent, guarded by
+     * [started].
      */
     fun ensure(context: Context) {
         if (started) return

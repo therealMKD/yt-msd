@@ -1,42 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The two storefronts a cover is asked of, the gate an answer is taken through, and the chain that asks them
-// in order.
-//
-// The web is stood in for by a table of addresses, as it is for MusicBrainz (see [MusicBrainzTest]). None of
-// these checks reaches the network: the answers the app has to survive are the ones a search gives when it has
-// not been asked for exactly what it was asked for - a cover band first, another song by the same artist
-// second, a service at its limit third - and those answers are written down here rather than hoped for from a
-// server. The names in the fixtures are the ones the phone's own searches answered with, copied out of the
-// real answers of both storefronts.
-//
-//   W1   the two search addresses carry both names, encoded once
-//   W2   a recording named by no artist is searched by its title alone
-//   W3   Apple's picture address is its own answer at the phone's size
-//   W4   the answers are read with the artist, the title and the album's artwork
-//   W5   Deezer falls back through the sizes it names
-//   W6   an answer that is not json is an answer with nothing in it
-//   W7   accents, case and punctuation come off before anything is compared
-//   W8   the same band punctuated two ways is the same band
-//   W9   another song by the same artist is not this song
-//   W10  the same song by somebody else is not this song
-//   W11  a remaster's aside does not make a different recording
-//   W12  a longer title is a different recording
-//   W13  the best answer is the first that agrees, not the first that came
-//   W14  a recording named by no artist is matched on its title
-//   W15  the ask is the search, then the picture the search named, and nothing else
-//   W16  an answer nothing agrees with asks nothing further
-//   W17  a service at its limit is left alone, and says so
-//   W18  the chain asks the next service when the first has nothing, and says which had what
-//   W19  the chain stops at the first service that has the picture
-//   W20  a service that throws does not stop the chain
-//   W21  the phone's own chain is Apple, Deezer, and MusicBrainz in that order
-//   W22  the cover inside a file is the cover answered, read from the file the query names
-//   W23  a source with no picture says so in the way that lets the ask go on
-//   W24  a file that carries its cover is never asked of a storefront
-//   W25  a video's picture is its own thumbnail, at the two sizes that are the video's shape
-//   W26  a video with no frame at the best size falls to the next, and a silent web is asked once
+// The two storefronts a cover is asked of, the gate an answer is taken through, and the chain that
+// asks them in order.
 package mkd.ytmsd.phone
 
 import java.net.HttpURLConnection
@@ -246,8 +212,9 @@ class ArtworkTest {
 
     @Test
     fun `every kind of aside comes off, braces included`() {
-        // The brace arm of the aside pattern is the one Android's engine refused to compile, so it is written
-        // down here where a check can hold it: `{Mono}` is a label on the recording and not a new recording.
+        // The brace arm of the aside pattern is the one Android's engine refused to compile, so it is
+        // written down here where a check can hold it: `{Mono}` is a label on the recording and not a
+        // new recording.
         assertTrue(
             ArtworkGate.sameRecording(
                 CoverQuery("Nirvana", "Come As You Are"),
@@ -494,8 +461,8 @@ class ArtworkTest {
         assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", urls[0])
         assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", urls[1])
         // The 4:3 sizes are the same frame with black bars already painted across the top and bottom of
-        // it, and the sheet draws a bar of its own when a picture is wider than the room it is given - so
-        // `hqdefault` and `sddefault` would be bars inside bars, and a smaller picture for it.
+        // it, and the sheet draws a bar of its own when a picture is wider than the room it is given -
+        // so `hqdefault` and `sddefault` would be bars inside bars, and a smaller picture for it.
         assertEquals(
             "only the video's own shape is asked for",
             listOf("maxresdefault.jpg", "mqdefault.jpg"),
@@ -533,5 +500,3 @@ class ArtworkTest {
         )
     }
 }
-
-

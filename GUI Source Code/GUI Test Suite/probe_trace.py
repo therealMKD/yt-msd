@@ -1,33 +1,4 @@
-r"""The trace: what this program asked other programs to do, and what they answered.
-
-yt_msd.util.trace prints, on the console, the command line behind every yt-dlp extraction, every
-download, every ffmpeg loudness and silence-trim command the renamer builds, every ffprobe
-duration, winget installs, the second copy of the program that runs the renamer, the script a
-finished batch is handed, and the helper that swaps a new version in. It is what answers "what is
-running in the renamer right now" and "which yt-dlp command returned nothing", which is the reason
-it was asked for.
-
-Nothing in it runs unless --trace (or -v, or --trace=all) was on the command line, and this file is
-mostly about that gate being real, because a trace that is always on is a cost paid by everyone to
-benefit nobody. Three things are checked hard:
-
-  * Off means silent. A yt-dlp run, a download and a loudness measurement each produce no output at
-    all, and no line is buffered waiting for someone to ask for it.
-  * The gate is not allowed to change what the traced call does. Same returned paths, same
-    progress-callback counts, same exceptions - with the trace on and with it off.
-  * What is printed. A resolved stream URL is a signed link with a kilobyte of tokens in it, and
-    trace output gets pasted into issue reports the way yt-msd-crash.log is, so the host is printed
-    and the signed part never is. Long ffmpeg -af chains wrap, and wrapping must not drop a filter.
-
-Fake yt-dlp, ffmpeg, ffprobe and winget stand in for the real programs (written into this folder's
-copy/trace_fixtures) so the command lines and output shapes are exercised without a network request,
-without touching real audio, without needing ffmpeg installed and without installing anything. The
-`.pyw` is imported by the importlib recipe from AI Readme section 20 for the source-level checks:
-that the flags are gone before Qt sees them, that the renamer copy is asked to trace too, and that
-the launcher written by build_gui_exe.py gives a --trace run the console those lines need.
-
-    python "GUI Source Code\GUI Test Suite\probe_trace.py"
-"""
+r"""The trace: what this program asked other programs to do, and what they answered."""
 import contextlib
 import io
 import os
@@ -67,9 +38,9 @@ def write(name, text):
     return path
 
 
-# A .cmd wrapper is what subprocess.Popen can spawn directly, and it passes every argument through
-# unchanged - which matters, because the point is that these are the arguments a real yt-dlp or
-# ffmpeg would have been given.
+# A.cmd wrapper is what subprocess.Popen can spawn directly, and it passes every argument through
+# unchanged - which matters, because the point is that these are the arguments a real yt-dlp or ffmpeg
+# would have been given.
 HELPER = '@echo off\r\n"%s" "%s" %%*\r\n'
 
 FAKE_YTDLP_PY = write("fake_ytdlp.py", r'''
@@ -161,9 +132,8 @@ normalize_mod._ffmpeg_binary = lambda: FAKE_FFMPEG
 
 def run_captured(level, call):
     """Run call() with the gate at level and return (what was printed, what came back).
-
-    An exception is returned rather than raised: several checks are about what a failing run
-    prints, and the exception is what a later check looks at.
+    An exception is returned rather than raised: several checks are about what a failing run prints,
+    and the exception is what a later check looks at.
     """
     before = trace.get_level()
     trace.set_level(level)
@@ -302,9 +272,9 @@ check("TR28 --trace=all prints it, and answers it the same either way",
       "[ffprobe]" in out_all and dur_quiet == dur_all == 201.4,
       "%r / %r" % (out_all[:120], dur_all))
 
-# ------------------------------------------------------------------ installing yt-dlp
-# winget is the one program here that must never be run by a check, so the lookup that finds it is
-# stood in for: one line that prints and exits, and a lookup that finds nothing at all.
+# ------------------------------------------------------------------ installing yt-dlp winget is the one
+# program here that must never be run by a check, so the lookup that finds it is stood in for: one line
+# that prints and exits, and a lookup that finds nothing at all.
 FAKE_WINGET = write("fake_winget.cmd", HELPER % (sys.executable, write("fake_winget.py", r'''
 import sys
 
@@ -418,9 +388,7 @@ check("TR38 and the same launcher takes the renamer from every dash-shape of the
 
 # The handoff between the two halves, which is where a person meets them both at once: the window
 # presses a button, a console appears, and the only question left is who is left holding the program
-# when the console goes. Two copies of one program standing on one download folder - one re-tagging
-# and re-encoding it, one watching it and serving it to phones - is the thing that cannot be allowed
-# to be true at the same time, so the window goes out of the way and asks to be put back.
+# when the console goes.
 check("TR41 the copy the window starts is told to bring the window back, and the window closes itself on the way out rather than waiting beside the run",
       'args.append("--gui")' in launch and "self.close()" in launch
       and "renamer_finished_signal" not in pyw
@@ -452,10 +420,7 @@ check("TR38 the trace opens no file, holds nothing back and touches no Qt object
       "open(" not in trace_src and "PySide6" not in trace_src
       and "QApplication" not in trace_src and "deque" not in trace_src, "")
 
-# A link that resolves is not a stream. When the one header the player is given is refused, the
-# account has to say which ask brought the bad link, that it is the link rather than the track that
-# failed, and that another ask is coming - that is the difference between this failure and a wire
-# one, and it is the difference the listener used to have to guess at.
+# A link that resolves is not a stream.
 _saved_check, _saved_wait = runner_mod.stream_url_answers, runner_mod.STREAM_REASK_SECONDS
 runner_mod.stream_url_answers = lambda url, user_agent, timeout=None: False
 runner_mod.STREAM_REASK_SECONDS = 0.01
@@ -473,11 +438,7 @@ check("TR40 and a resolution with nothing left to ask says it stopped, with the 
 
 # The signals are the last place the window is still one class written in two files: MainApp declares
 # them in its class body here and the connections live in the bootstrap mixin whose __init__ the window
-# inherits. Nothing in this suite ever runs that constructor - every probe drives methods on an instance
-# made with __new__, because a real one would open a window and start VLC - so a name kept on one side of
-# that seam and not the other is an AttributeError on the first line of __init__: a crash on launch, in
-# the one place no probe reaches. This is the check that would have caught the renamer handoff's signal
-# being deleted from the class body while bootstrap was still connecting it.
+# inherits.
 _ui_dir = os.path.join(SRC_DIR, "yt_msd", "ui")
 _window_files = [("yt-msd-gui.pyw", pyw)] + [
     (_name, open(os.path.join(_ui_dir, _name), encoding="utf-8").read())
@@ -502,10 +463,7 @@ check("TR45b and the wiring question is asked of the files that hold the window,
       [name for name, _ in _window_files])
 
 # The relaunch is the other way a person closes the window on purpose: Settings' "Relaunch Now" hands a
-# word to the next copy and steps aside. Some words end that next copy with nothing in front of the
-# screen - a flag list printed, a renamer console closed - and a program that shut itself down to do one
-# of those and then stayed shut has taken itself away. So the promise the MP3 Renamer button makes is
-# made here too, and kept by whichever half of the program is the one that prints.
+# word to the next copy and steps aside.
 _relaunch_src = pyw.split("def relaunch_with_tags(self, tags=None):")[1] \
                    .split("def _launch_relaunch_helper")[0]
 check("TR46 a relaunch whose words end with no window in front of them carries `--gui` for the next copy, and carries it before the helper that starts that copy is written, because a promise made after the starting is a promise nothing carries",

@@ -1,14 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// The same session, against a host that is not a recording. Name a host on the command line -
-//
-//   gradlew :protocol:test --tests dev.ytmsd.protocol.LiveHostTest -Pytmsd.host=192.168.1.20 -Pytmsd.port=63350 -Pytmsd.chain=7301
-//
-// - and this runs the phone's opening moves against the yt-msd on this machine, the way a phone runs them.
-// Name nothing and the checks skip themselves, which is what keeps a plain `gradlew test` runnable with no
-// host running. The golden fixture stays the contract; a live host is what proves the fixture is a real
-// exchange and not a story about one.
+// The same session, against a host that is not a recording.
 package dev.ytmsd.protocol
 
 import java.io.File
@@ -69,8 +62,8 @@ class LiveHostTest {
     @Test
     fun `a host that is not there is said to be not there`() {
         assumeTrue("no host named - run with -Pytmsd.host=<ip>", host.isNotEmpty())
-        // Port 1 is a port nothing on a network is hosting, and a phone's answer to it is a sentence, not a
-        // stack trace - the sentence the window shows.
+        // Port 1 is a port nothing on a network is hosting, and a phone's answer to it is a sentence,
+        // not a stack trace - the sentence the window shows.
         val phone = WireClient(host, 1, chain, clientIp = Lan.localIp())
         val problem = runCatching { phone.connect() }.exceptionOrNull()
         assertTrue("a closed port produced no complaint", problem != null)

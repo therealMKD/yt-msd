@@ -41,15 +41,9 @@ def filter_audio_files(folder_path: Path) -> List[Path]:
 
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Slow-device helpers
-#
-# A sluggish USB stick or MP3 player can stall a single directory call for
-# several seconds while it is busy. Anything running on the GUI thread must
-# therefore never touch one of those devices directly - it reads the cached
-# results produced by the background probe instead, and every real file
-# operation happens inside a worker thread.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 _DRIVE_IO_LOCKS: Dict[str, threading.RLock] = {}
 
@@ -59,9 +53,8 @@ _DRIVE_IO_LOCKS_GUARD = threading.Lock()
 
 def get_drive_io_lock(path: Union[str, Path]) -> threading.RLock:
     """Per-drive lock so only one sync ever hammers a given device at a time.
-
-    Reentrant: a removable chain may sync a client folder that lives on the
-    very same device, and nested acquisition must not deadlock.
+    Reentrant: a removable chain may sync a client folder that lives on the very same device, and
+    nested acquisition must not deadlock.
     """
     try:
         anchor = str(Path(path).anchor) or str(path)

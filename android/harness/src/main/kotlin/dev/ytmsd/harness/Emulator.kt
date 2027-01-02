@@ -2,21 +2,6 @@
 // Part of the yt-msd desktop system (dev.ytmsd.desktop).
 //
 // The Android emulator, as the harness knows it.
-//
-// Testing the phone app needs a phone, and a phone is an emulator, and an emulator is a machine with a life of
-// its own: it is asked to boot, its boot is a log to read, it is asked to stop, and it refuses - because the
-// AVD has an emulator process attached to it that a harness cannot kill. That is all in one place here, so the
-// commands that use it - `emulator`, `emulator stop`, `emulator status`, and the gates that need a phone - ask
-// one question and get an answer.
-//
-// The AVD and its system image are this project's own, built by `avd.ps1`; the emulator answers only to that
-// name, so the harness cannot reach a device belonging to something else.
-// NOTE ON PROVENANCE: this file was written on 2026-11-28. The harness folder it belongs to was lost from
-// disk that day - untracked in git, with no copy to restore - so what is here is written again from the work
-// the original did, not recovered. The missing half - launching it, telling whether it is alive, finding its
-// pid, putting it down, and the record file that carries the pid across harness runs - is written below, and
-// the run that measured this file is the 28 November section of
-// `docs/voice-2026-11-26-android-client.md`.
 
 package dev.ytmsd.harness
 
@@ -38,9 +23,10 @@ class EmulatorConfig(
 )
 
 /**
- * The state of one AVD, read from the harness record the phone build wrote when it launched the emulator.
- *
- * `use` of this stops the emulator when the block ends, which is what a gate that started an emulator owes it.
+ * The state of one AVD, read from the harness record the phone build wrote when it launched the
+ * emulator.
+ * `use` of this stops the emulator when the block ends, which is what a gate that started an emulator
+ * owes it.
  */
 class EmulatorState(
     private val record: JsonObject?,
@@ -130,9 +116,9 @@ class EmulatorState(
 
     /**
      * Put the emulator down when this harness run is the one that started it.
-     *
-     * A gate that found the emulator already running started nothing, and owes nothing: stopping a device a
-     * person launched by hand, in the middle of their own session, is the harness reaching past its work.
+     * A gate that found the emulator already running started nothing, and owes nothing: stopping a
+     * device a person launched by hand, in the middle of their own session, is the harness reaching
+     * past its work.
      */
     override fun close() {
         if (launchedByUs) {
@@ -146,15 +132,9 @@ private class Launch(val logFile: File)
 
 /**
  * Start the emulator detached, and record its pid.
- *
- * The emulator is launched from a process the harness does not wait for and does not own: the harness command
- * answers in seconds, the emulator boots for a minute, and the process outlives the JVM that started it. That
- * is why the pid is written to [EmulatorConfig.recordFile] the moment it is known - a harness run that cannot
- * find its own emulator process cannot put it down, and an AVD with an emulator process attached to it refuses
- * to be started again.
- *
- * `-show-kernel` is in the windowed run because an AVD boots in seconds and dies with no sentence; with
- * `-no-window` there is no window to read, so the log file is the same witness.
+ * The emulator is launched from a process the harness does not wait for and does not own: the harness
+ * command answers in seconds, the emulator boots for a minute, and the process outlives the JVM that
+ * started it.
  */
 private fun launch(config: EmulatorConfig): Launch {
     val emulator = sdkBin("emulator") ?: "emulator"
@@ -189,13 +169,7 @@ private fun launch(config: EmulatorConfig): Launch {
 /** A device attached and answering on `adb` is an emulator that is alive. */
 private fun emulatorAlive(): Boolean = adbDevices().isNotEmpty()
 
-/**
- * The emulator's process id, as the machine knows it.
- *
- * First the harness record, when that pid is still a live process; then the process list, for an emulator
- * started by `avd.ps1`, a VS Code task, or a person at a terminal - an emulator the harness has no record of
- * is still the emulator of this AVD, and `stop` has to be able to reach it.
- */
+/** The emulator's process id, as the machine knows it. */
 private fun emulatorPid(): String? {
     val recorded = JsonObject.read(EmulatorConfig().recordFile)?.string("pid")
         ?.toLongOrNull()
@@ -207,8 +181,8 @@ private fun emulatorPid(): String? {
 /** Every `emulator` process whose own command line names this AVD. */
 private fun emulatorPids(): List<String> =
     if (isWindows()) {
-        // Only single quotes in this line. A double quote inside a `-Command` string arriving from a JVM is
-        // eaten by the command-line parser, and what is left is not a line PowerShell can read.
+        // Only single quotes in this line. A double quote inside a `-Command` string arriving from a
+        // JVM is eaten by the command-line parser, and what is left is not a line PowerShell can read.
         powershell(
             "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'emulator.exe' " +
                 "-and \$_.CommandLine -like '*-avd*' -and \$_.CommandLine -like '*${avdName()}*' } " +
@@ -220,10 +194,7 @@ private fun emulatorPids(): List<String> =
 
 /**
  * Put the emulator down: the recorded pid first, then every emulator process that names this AVD.
- *
- * `/T` takes the qemu children with the launcher. The settle at the end is the seconds `adb` needs to drop
- * the device: `stop` answers "stopped" or "still running" off `adb`, and a report read before the device is
- * gone is a report about a device that is not there.
+ * `/T` takes the qemu children with the launcher.
  */
 private fun killEmulatorProcesses(pid: String): Int {
     val recorded = pid.toLongOrNull()
@@ -252,11 +223,7 @@ private fun killProcess(pid: Long): Boolean =
 
 /**
  * The harness record, as the harness reads and writes it.
- *
- * A record is a handful of strings in a JSON object - the AVD, the pid, the log, the stamp. It is read with
- * kotlinx-serialization, the library `:protocol` frames with, and written by hand: the harness keeps no data
- * classes, and a record written by a generated serializer is a record that can drift from the file a person
- * opens to see what is holding their AVD.
+ * A record is a handful of strings in a JSON object - the AVD, the pid, the log, the stamp.
  */
 class JsonObject(private val values: Map<String, String>) {
 
@@ -304,4 +271,3 @@ private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHm
 
 private fun processAlive(pid: Long): Boolean =
     powershell("(Get-Process -Id $pid -ErrorAction SilentlyContinue) -ne \$null").trim().endsWith("True")
-

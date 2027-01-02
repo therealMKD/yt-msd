@@ -2,8 +2,7 @@
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
 // Reading a frame's facts the way the Python host reads them: with a fallback, because a frame from a
-// machine this program has never talked to is a frame that can hold anything, and a phone that throws when
-// a host puts text where a size belongs is a phone that crashes on a machine it was meant to report on.
+// machine this program has never talked to is a frame that can hold anything, and a phone that throws
 package dev.ytmsd.protocol
 
 import kotlinx.serialization.json.Json
@@ -27,8 +26,11 @@ val PhoneJson: Json = Json {
 
 object NumberRead {
 
-    /** A whole number, or null when this is not one. A boolean is not a number, which is what the Python
-     *  host does with `True` where a version belongs, and this agrees with it. */
+    /**
+     * A whole number, or null when this is not one.
+     * A boolean is not a number, which is what the Python host does with `True` where a version
+     * belongs, and this agrees with it.
+     */
     fun whole(element: JsonElement?): Int? = real(element)?.let {
         if (it.isNaN() || it.isInfinite()) null else it.toInt()
     }
@@ -84,11 +86,8 @@ object FrameRead {
     fun obj(frame: JsonElement?, key: String): JsonObject? = (frame as? JsonObject)?.get(key) as? JsonObject
 
     /**
-     * A truth under a key: a chain's `visible`, an offer's state. Absent is [fallback].
-     *
-     * A host writes these as JSON booleans, which is what `hello_reply` does with `visible`; a frame
-     * that writes text where a truth belongs is read as [fallback], the same way the Python host's
-     * `.get(key, default)` reads a key it does not have.
+     * A truth under a key: a chain's `visible`, an offer's state.
+     * Absent is [fallback].
      */
     fun flag(frame: JsonElement?, key: String, fallback: Boolean = false): Boolean =
         ((frame as? JsonObject)?.get(key) as? JsonPrimitive)?.booleanOrNull ?: fallback
@@ -119,12 +118,8 @@ object FrameWrite {
 }
 
 /**
- * Comparing two parsed frames the way Python compares the dicts it parsed: same keys, same values, in any
- * order, and a number equal to the same number written a different way.
- *
- * kotlinx-serialization compares the *text* of a number, so `1.7E9` - how a JVM prints it - and
- * `1700000000.0` - how Python prints it - are the same value and compare unequal. [equal] is the comparison
- * the acceptance checks use, and [describe] is how a failing check prints what it found.
+ * Comparing two parsed frames the way Python compares the dicts it parsed: same keys, same values, in
+ * any order, and a number equal to the same number written a different way.
  */
 object JsonCompat {
 
@@ -209,4 +204,3 @@ object JsonCompat {
         }
     }
 }
-

@@ -14,21 +14,7 @@ from yt_msd.util.yaml import yaml_dump, yaml_load
 
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# EXPORT / IMPORT PACKAGES
-#
-# An export package is a single .zip containing:
-#   export.yaml             manifest describing everything inside the package
-#   config/gui-config.json  GUI settings (never contains sync chain keys unless
-#                           "Sync Chains" was checked when exporting)
-#   sync/sync-chains.json   hosted chains, client chains and sync settings
-#   music/<folder>/...      copies of the music folders that were selected
-#
-# PyYAML is not a dependency of this app (TAG.yaml is hand-formatted too), so
-# the manifest is written and read by the small YAML helpers below. They cover
-# exactly the shapes export.yaml needs: nested mappings, lists of scalars, and
-# lists of flat mappings.
-# ═════════════════════════════════════════════════════════════════════════════
+# ═════════════════════════════════════════════════════════════════════════════ EXPORT / IMPORT PACKAGES
 
 EXPORT_MANIFEST_NAME = "export.yaml"
 
@@ -58,11 +44,9 @@ def default_export_config() -> dict:
         'local_current_path': '',
         'show_local_metadata': False,
         'minimize_to_tray': False,
-        # The startup tags a "Relaunch Now" carries. Empty like the app itself starts: a tag is a
-        # word about how this copy should open, and a starter pack that opened it differently from
-        # how it opens with nothing written in it would be a surprise sitting in the first line of
-        # the file. `relaunch_tags` is written here for the same reason the other keys are - a
-        # package that exports only sync chains still hands over a whole, current config.
+        # The startup tags a "Relaunch Now" carries. Empty like the app itself starts: a tag is a word
+        # about how this copy should open, and a starter pack that opened it differently from how it
+        # opens with nothing written in it would be a surprise sitting in the first line of the file.
         'relaunch_tags': '',
         'recent_playlists': [],
         'splitter_sizes': [300, 800, 300],
@@ -93,10 +77,7 @@ def default_export_config() -> dict:
 def build_exported_config(current_config: dict, include_config: bool,
                           include_chains: bool, sync_payload: dict) -> dict:
     """Build the gui-config.json copy that goes inside the package.
-
-    Config only   -> the live settings, with every sync chain key removed.
-    Chains only   -> a default config with the current sync chains added to it.
-    Both          -> the live settings, including the current sync chains.
+    Config only -> the live settings, with every sync chain key removed.
     """
     base = dict(current_config) if include_config else default_export_config()
     for key in SYNC_ONLY_CONFIG_KEYS:
@@ -106,45 +87,25 @@ def build_exported_config(current_config: dict, include_config: bool,
     return base
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# WHOLE-CONFIG IMPORT
-#
-# Two ways a settings file written by another copy of this program arrives on this
-# one: picked out of a folder by the Import button, or fetched off the host of a
-# client chain over the sync link. The picked file replaces this machine's settings
-# outright - the file chosen becomes this machine's settings file, everything in it
-# included - and the fetched one is the same arrival with the parts that belong to
-# the machine holding them left behind. Both produce one whole file rather than a
-# patch of one: a key the incoming settings do not name is missing from the result
-# instead of carried over from the file it replaces, which is how this program reads
-# a settings file in the first place - load_config() takes a key it cannot find as
-# the value it would have started with. Carrying the old value behind an imported
-# config would leave a setting from before the import standing in a file that claims
-# to be another machine's.
-# ═════════════════════════════════════════════════════════════════════════════
+# ═════════════════════════════════════════════════════════════════════════════ WHOLE-CONFIG IMPORT Two
+# ways a settings file written by another copy of this program arrives on this one: picked out of a
+# folder by the Import button, or fetched off the host of a client chain over the sync link.
 
-# The keys of a settings file that belong to the machine holding it rather than to
-# the settings themselves: which chains this machine hosts and follows and how it
-# syncs them, the folders its download bar and its file browser are pointed at, the
-# script its renamer and its custom script run, and the record of which version this
-# copy has already told its user it is on. A copy of another machine's settings
-# arrives carrying that machine's answer to each of them, and not one of those
-# answers describes this one.
+# The keys of a settings file that belong to the machine holding it rather than to the settings
+# themselves: which chains this machine hosts and follows and how it syncs them, the folders its
+# download bar and its file browser are pointed at, the script its renamer and its custom script run,
+# and the record of which version this copy has already told its user it is on.
 MACHINE_OWN_CONFIG_KEYS = SYNC_ONLY_CONFIG_KEYS + (
     'folders', 'local_folders', 'local_current_path',
     'renamer_path', 'custom_script_path', 'last_seen_version',
 )
 
-# The part of a saved session that names a place on the machine holding it rather
-# than a place in its results list. A session imported from another machine keeps its
-# search results and where in them it stopped, and leaves this machine's own local
-# folder and the track it stopped on where they are.
+# The part of a saved session that names a place on the machine holding it rather than a place in its
+# results list. A session imported from another machine keeps its search results and where in them it
+# stopped, and leaves this machine's own local folder and the track it stopped on where they are.
 SESSION_LOCAL_PATH_KEYS = ('local_current_path', 'local_playback_index')
 
-# What a file has to name before it is taken for a yt-msd settings file at all. An
-# import throws away every setting this machine has, so a file that is not one - a
-# manifest, somebody's data pasted into JSON, an object that names nothing this
-# program knows - is refused here instead of being allowed to blank the settings out.
+# What a file has to name before it is taken for a yt-msd settings file at all.
 SETTINGS_FILE_MARKERS = ('format', 'bitrate', 'folders', 'mode', 'accent', 'volume',
                          'local_folders', 'local_current_path', 'last_search',
                          'recent_playlists', 'normalization_mode', 'download_threads',
@@ -154,9 +115,8 @@ SETTINGS_FILE_MARKERS = ('format', 'bitrate', 'folders', 'mode', 'accent', 'volu
 
 def read_settings_file(path) -> dict:
     """Read a settings file written by yt-msd, or say what it is that makes this one not that.
-
-    Raises ValueError with the reason in it, because the caller is a confirmation box about to offer a
-    destructive overwrite and the reason is what the user is told.
+    Raises ValueError with the reason in it, because the caller is a confirmation box about to offer
+    a destructive overwrite and the reason is what the user is told.
     """
     try:
         with open(path, 'r', encoding='utf-8') as handle:
@@ -176,12 +136,8 @@ def read_settings_file(path) -> dict:
 
 def build_host_config_import(current_config: dict, host_config: dict) -> dict:
     """The settings file a host's settings produce when they are put onto this machine.
-
     `current_config` is this machine's own settings as they stand right now - read from its file and
-    topped up with what its windows are holding live - and `host_config` is what the host sent. Every
-    key the host names lands here except the ones that belong to the machine holding them, and those
-    come back out of `current_config` untouched. The host's saved session keeps its results and loses
-    the two entries in it that name a place on the host's own disk.
+    topped up with what its windows are holding live - and `host_config` is what the host sent.
     """
     imported: dict = {}
     for key, value in (host_config or {}).items():
@@ -310,10 +266,8 @@ def read_import_package(zip_path: str) -> dict:
 
 def music_import_destination(source_path: str, folder_name: str) -> str:
     """Where a packaged music folder should be restored to.
-
-    The original location is used when its parent folder still exists (same
-    machine, or the same share on a new one). Otherwise the folder lands in
-    Downloads/yt-msd Import.
+    The original location is used when its parent folder still exists (same machine, or the same
+    share on a new one).
     """
     source_path = str(source_path or "").strip()
     if source_path:
@@ -375,14 +329,14 @@ class ExportDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        # Named main_app and not parent, for the reason spelled out in SettingsDialog:
-        # self.parent would replace the Qt method of the same name on this dialog.
+        # Named main_app and not parent, for the reason spelled out in SettingsDialog: self.parent would
+        # replace the Qt method of the same name on this dialog.
         self.main_app = parent
         self.setWindowTitle("Export Package")
         self.setMinimumWidth(620)
         self.music_rows: List[dict] = []      # {'path': str, 'check': QCheckBox, 'row': QWidget}
-        # How small the window was before the Music section first grew it, so
-        # unchecking Music can put the dialog back to that size.
+        # How small the window was before the Music section first grew it, so unchecking Music can put
+        # the dialog back to that size.
         self._collapsed_size = None
 
         layout = QVBoxLayout(self)
@@ -469,14 +423,14 @@ class ExportDialog(QDialog):
     def _toggle_music_section(self, state: bool):
         state = bool(state)
         if state and self._collapsed_size is None:
-            # The checkbox changes before the section is shown, so this is still
-            # the size the window had without the Music rows.
+            # The checkbox changes before the section is shown, so this is still the size the window had
+            # without the Music rows.
             self._collapsed_size = self.size()
         self.music_widget.setVisible(state)
         if not state and self._collapsed_size is not None:
-            # Hiding a section never shrinks a Qt window by itself, and the layout
-            # keeps reporting the expanded minimum size until it is recomputed, so
-            # recompute it first and then go back to the size Music was added at.
+            # Hiding a section never shrinks a Qt window by itself, and the layout keeps reporting the
+            # expanded minimum size until it is recomputed, so recompute it first and then go back to
+            # the size Music was added at.
             dialog_layout = self.layout()
             if dialog_layout is not None:
                 dialog_layout.invalidate()
@@ -484,8 +438,8 @@ class ExportDialog(QDialog):
             if self.size() != self._collapsed_size:
                 self.resize(self._collapsed_size)
             if self.size() != self._collapsed_size:
-                # A layout pass that was already queued can push the window back
-                # open, so try once more after the event loop has settled.
+                # A layout pass that was already queued can push the window back open, so try once more
+                # after the event loop has settled.
                 QTimer.singleShot(0, lambda: self.resize(self._collapsed_size))
         self._update_state()
 

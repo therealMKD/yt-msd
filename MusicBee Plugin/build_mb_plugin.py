@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""Build (and optionally install) the yt-msd MusicBee plugin.
-
-The plugin is a thin shim: it puts "Tools > yt-msd" inside MusicBee so the yt-msd
-program can be opened from there, and when yt-msd is closed it hands any file
-MusicBee does not already know about to MusicBee's library, so new downloads and
-renamed files show up without a manual import.
-
-No .NET SDK is needed. The plugin is compiled with a C# compiler that is already on
-this machine - Roslyn from Visual Studio / Build Tools if present, otherwise the
-.NET Framework's own csc.exe. The plugin targets .NET Framework 4.x, which is what
-MusicBee itself runs on.
-
-    python "MusicBee Plugin/build_mb_plugin.py"              compile into MusicBee Plugin\release\
-    python "MusicBee Plugin/build_mb_plugin.py" --install    compile and copy into MusicBee's plugin folder
-    python "MusicBee Plugin/build_mb_plugin.py" --clean      delete the release folder and stop
-    python "MusicBee Plugin/build_mb_plugin.py" --exe PATH   which yt-msd program the menu entry opens
-    python "MusicBee Plugin/build_mb_plugin.py" --dir PATH   folder the plugin may search for it in (repeat this)
-    python "MusicBee Plugin/build_mb_plugin.py" --folder PATH  folder to rescan (repeat this)
-
-The compiled plugin is committed in MusicBee Plugin\\release\\, so installing on another
-machine is just copying mb_YtMsd.dll into MusicBee's plugin folder. The mb_YtMsd.ini
-committed there is a commented template with no paths in it - the plugin works without
-an ini at all, finding the yt-msd the installer put there and rescanning MusicBee's own
-folders. --install writes an ini with the real paths of the machine it is run on. This
-script is only needed to rebuild after the C# sources change.
-"""
+"""Build (and optionally install) the yt-msd MusicBee plugin."""
 
 import argparse
 import glob
@@ -70,11 +45,9 @@ def find_csc():
 
 
 def default_exe():
-    """The yt-msd program the menu entry should open.
-
-    yt-msd is built as a folder now (an exe plus its _internal folder) and shipped
-    as a single installer, so the two places it is normally found are this repo's
-    GUI Source Code\\yt-msd-gui\\ and the folder yt-msd-setup.exe installs into.
+    """The yt-msd program the menu entry should open. yt-msd is built as a folder now (an exe plus its
+    _internal folder) and shipped as a single installer, so the two places it is normally found are
+    this repo's GUI Source Code\\yt-msd-gui\\ and the folder yt-msd-setup.exe installs into.
     """
     candidates = [
         os.path.join(REPO, "GUI Source Code", "yt-msd-gui", "yt-msd-gui.exe"),
@@ -96,10 +69,9 @@ def default_exe():
 
 def default_search_dirs():
     """Folders the plugin may search for the program when exe= names nothing.
-
-    The plugin looks in each dir= folder and one level below it, so naming the
-    folder above the program survives the layout underneath it changing - a one-file
-    build becoming a folder build, for instance.
+    The plugin looks in each dir= folder and one level below it, so naming the folder above the
+    program survives the layout underneath it changing - a one-file build becoming a folder build,
+    for instance.
     """
     dirs = []
     for candidate in (
@@ -168,10 +140,9 @@ HEADER = [
     "# interval = seconds between scans while yt-msd is open (0 = only after it closes)",
 ]
 
-# The ini committed in MusicBee Plugin\release\: every setting explained, no paths.
-# It is the file that gets copied to other machines, and a path from this one is a
-# dead path on the next, so it stays commented out. --install writes an ini with the
-# real paths of the machine it is run on instead.
+# The ini committed in MusicBee Plugin\release\: every setting explained, no paths. It is the file that
+# gets copied to other machines, and a path from this one is a dead path on the next, so it stays
+# commented out. --install writes an ini with the real paths of the machine it is run on instead.
 TEMPLATE = HEADER + [
     "#",
     "# Nothing here is required when yt-msd was installed with yt-msd-setup.exe",
@@ -223,9 +194,10 @@ def config_lines(exe, search_dirs, folders, max_files, interval):
 
 
 def musicbee_running():
-    """True when MusicBee is up. It holds its loaded plugins open, so a plugin
-    folder cannot be written into while it is - and a plugin that *could* be
-    copied while it runs would not take effect until the next start anyway."""
+    """True when MusicBee is up.
+    It holds its loaded plugins open, so a plugin folder cannot be written into while it is - and a
+    plugin that *could* be copied while it runs would not take effect until the next start anyway.
+    """
     try:
         listing = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq MusicBee.exe", "/NH"],

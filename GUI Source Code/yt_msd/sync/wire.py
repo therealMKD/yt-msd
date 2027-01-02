@@ -1,24 +1,7 @@
 # Open Source Software under the Apache License, Version 2.0
 # Part of the yt-msd GUI package (yt_msd.sync.wire).
 """A sync-chain client that needs nothing but the standard library.
-
-`docs/sync-protocol.md` is what a new endpoint has to speak; `yt_msd.sync.host` is what answers it today;
-this module is what a client looks like when it is written from the document instead of from the GUI - no
-PySide6, no Qt, no window, no signals, nothing that needs a desktop. It exists for two reasons.
-
-  - It is the reference a phone is written against. Kotlin reading a Python module is easier than Kotlin
-    reading prose, and a phone's every move is here in the order it is allowed to be made: find a host,
-    say which chain, ask for its list, take a file, ask for its settings, keep a connection warm while a
-    person reads a code off a screen, rebuild a host, push a handful of new files.
-  - It is testable today. `GUI Test Suite/probe_phone_wire.py` drives this module against a real
-    `SyncHostServer` over loopback and records every frame both ends exchange, so the exchange a phone
-    will have is fixed by checks before a phone exists. When the app is written, the frames it sends are
-    compared with the recorded ones - the same frames, byte for byte, are the contract.
-
-It is not what the desktop app runs. The app's client half is `yt_msd.sync.client`, which owns the
-decisions this module leaves to whoever calls it: what to download, what to delete, which question to ask
-a person and what to do with the answer. A phone makes those decisions in its own windows, so this module
-moves files and asks questions and answers with what the host said, and nothing else.
+`docs/sync-protocol.md` is what a new endpoint has to speak;
 """
 import socket
 import threading
@@ -40,15 +23,8 @@ def probe_host(host_ip: str, port: int, sync_code: str = "",
                timeout: float = SCAN_CONNECT_TIMEOUT + 0.5,
                protocol_version: Optional[int] = None) -> Optional[dict]:
     """Ask one address on one port "are you a yt-msd, and what do you host there?".
-
-    A `HELLO` names no chain and asks for nothing, and a host answers it and lets the connection go: it is
-    the only thing the program says about a chain to a machine it has not authenticated. Ask it with a sync
-    code and a private chain answers too, because a machine holding the code is a machine that can sync it
-    anyway.
-
-    Returns the host's own answer, or nothing at all when there is no yt-msd on that address - a closed
-    port, a port that answers with something that is not JSON, and a port that says nothing are the same
-    answer as far as a search is concerned, and are the common case on a network of any size.
+    A `HELLO` names no chain and asks for nothing, and a host answers it and lets the connection go:
+    it is the only thing the program says about a chain to a machine it has not authenticated.
     """
     frame: Dict[str, Any] = {"cmd": protocol.CMD_HELLO}
     if sync_code:
@@ -75,18 +51,7 @@ def probe_host(host_ip: str, port: int, sync_code: str = "",
 def scan_for_hosts(targets: List[str], ports: List[int], sync_code: str = "",
                    max_workers: int = SCAN_MAX_CONCURRENCY, budget: float = 14.0,
                    on_reply: Optional[Callable[[str, int, dict], None]] = None) -> List[dict]:
-    """Ask a list of addresses on a list of ports for their `HELLO` answers, in port order.
-
-    Port order is not a detail and this keeps the rule the desktop search keeps: the host server takes the
-    first free port upward from `SYNC_PORT_START`, so almost every host answers on 63350, and asking that
-    one port across the whole network first is what puts an answer on a screen in the first second rather
-    than the last.
-
-    Returns one record per answer - the address, the port and what the host said - and hands each one to
-    `on_reply` as it arrives, which is what lets a phone put a host on its list while the rest of the
-    network is still being asked. `SCAN_MAX_TARGETS` is the same budget the desktop search spends, and it
-    is what stops a phone with a wide idea of its subnet from spending the afternoon on it.
-    """
+    """Ask a list of addresses on a list of ports for their `HELLO` answers, in port order."""
     targets = [str(target) for target in targets][:SCAN_MAX_TARGETS]
     ordered_ports = sorted(int(port) for port in ports)
     pairs = [(target, port) for port in ordered_ports for target in targets]
@@ -117,11 +82,8 @@ def scan_for_hosts(targets: List[str], ports: List[int], sync_code: str = "",
 
 def library_index(folder) -> List[dict]:
     """The index a client sends when it is asked what its own folder holds.
-
-    The same six facts a host sends about its own folder, measured the same way: name, size, mtime, sha256,
-    and the artist and title the file carries inside it. A file that cannot be measured is left out rather
-    than listed with a guess in it, because a listing is what the other end of a chain decides from, and a
-    row of a listing that is wrong is a row that gets downloaded, deleted or rebuilt.
+    The same six facts a host sends about its own folder, measured the same way: name, size, mtime,
+    sha256, and the artist and title the file carries inside it.
     """
     folder = Path(folder)
     rows: List[dict] = []
@@ -137,20 +99,7 @@ def library_index(folder) -> List[dict]:
 
 
 class Keepalive:
-    """Pings a host while the machine on the other end of this socket has stopped to ask a question.
-
-    A host reads the next command with a 30-second timeout, so a client that parks to show a box - a phone
-    waiting for somebody to read a four-character code off another screen - would find its connection
-    closed and its exchange reported as a failure before anybody had answered. This sends `PING` often
-    enough that the host's read never times out, and throws the answer away.
-
-    It is the same trick `yt_msd.sync.client._HostKeepalive` runs on a desktop, written without Qt. It runs
-    for the length of one question and nothing else, and nothing else may touch the socket while it runs: a
-    `PING` sent in the middle of a file transfer is bytes the host reads as its next frame.
-
-    `sent` counts the pings that went out, which is what a check reads - a keepalive that ran and sent
-    nothing is a keepalive that only looks like it is working.
-    """
+    """Pings a host while the machine on the other end of this socket has stopped to ask a question."""
 
     def __init__(self, sock: socket.socket, interval: Optional[float] = None,
                  trace: Optional[List[dict]] = None):
@@ -174,8 +123,8 @@ class Keepalive:
                 if self.trace is not None:
                     self.trace.append({"dir": "recv", "frame": answer or {}})
             except Exception:
-                # The host has stopped answering. Stop rather than keep writing into a connection nobody is
-                # reading; the exchange that resumes finds out the way it always has.
+                # The host has stopped answering. Stop rather than keep writing into a connection nobody
+                # is reading; the exchange that resumes finds out the way it always has.
                 return
 
     def start(self):
@@ -187,22 +136,16 @@ class Keepalive:
         self._stop.set()
         if self._thread:
             # Long enough that the thread has finished whatever send/read pair it was in. Joining short
-            # leaves a PONG unread on a socket the exchange is about to read its next answer from, and the
-            # exchange then mistakes the answer to its PING for the answer to its request.
+            # leaves a PONG unread on a socket the exchange is about to read its next answer from, and
+            # the exchange then mistakes the answer to its PING for the answer to its request.
             self._thread.join(timeout=self.interval + 1.0)
 
 
 class WireClient:
     """One connection to one host, speaking the protocol as `docs/sync-protocol.md` describes it.
-
-    Built for a machine that has no chain configuration to read: a phone is handed an address, a port and a
-    sync code - found by a scan, typed in from a card, or remembered from last time - and this is what it
-    does with them. Every method is one exchange, returns what the host answered, and leaves the decisions
-    about what to do next to the caller.
-
-    `trace` is a list this client writes every frame into, in the order they go and come back, marked `send`
-    or `recv`. That is what makes a phone's exchange testable before a phone exists: a probe records a whole
-    session, and a later machine that claims to speak this protocol is compared against the recording.
+    Built for a machine that has no chain configuration to read: a phone is handed an address, a
+    port and a sync code - found by a scan, typed in from a card, or remembered from last time - and
+    this is what it does with them.
     """
 
     def __init__(self, host_ip: str, port: int, sync_code: str, client_ip: Optional[str] = None,
@@ -221,8 +164,8 @@ class WireClient:
         self.trace = trace
         self.sock: Optional[socket.socket] = None
         self.chain_name = ""
-        # The protocol version the host named in its answer to AUTH. None means it named none, which says a
-        # 3.0-to-3.5 host - worth knowing before sending it a command only newer hosts answer.
+        # The protocol version the host named in its answer to AUTH. None means it named none, which
+        # says a 3.0-to-3.5 host - worth knowing before sending it a command only newer hosts answer.
         self.host_protocol_version: Optional[int] = None
 
     # -- the wire, and the recording of it ---------------------------------------------------------
@@ -245,11 +188,11 @@ class WireClient:
         return answer
 
     def connect(self) -> socket.socket:
-        """Open the connection. It says nothing; `authenticate` is what says anything.
-
-        The connect timeout is short on purpose and is the 3.0 seconds the desktop client uses: a phone
-        looking for a host that is asleep wants the answer in seconds, and the address it tries first is the
-        one the host last answered from.
+        """Open the connection.
+        It says nothing; `authenticate` is what says anything. The connect timeout is short on
+        purpose and is the 3.0 seconds the desktop client uses: a phone looking for a host that is
+        asleep wants the answer in seconds, and the address it tries first is the one the host last
+        answered from.
         """
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(self.connect_timeout)
@@ -277,15 +220,7 @@ class WireClient:
     # -- the door, and the questions every exchange starts with ------------------------------------
 
     def authenticate(self) -> dict:
-        """Say which chain this is, and learn what the host calls it.
-
-        `AUTH` is the first thing a client that wants anything says, and this names the protocol version in
-        the same breath - the only place in the exchange a version is named, and enough for both ends to know
-        what the other speaks before a single file is offered.
-
-        A host that turns this away answers once and lets the connection go, so the answer is read once and
-        nothing after it is attempted.
-        """
+        """Say which chain this is, and learn what the host calls it."""
         self._send(protocol.with_protocol_version({"cmd": protocol.CMD_AUTH,
                                                    "sync_code": self.sync_code,
                                                    "client_ip": self.client_ip}))
@@ -296,12 +231,7 @@ class WireClient:
         return answer
 
     def index(self, timeout: float = 25.0) -> Tuple[List[dict], str]:
-        """Ask for the host's file list, and say what went wrong when there is no list.
-
-        The longer timeout is the desktop client's, for the same reason: answering this means hashing the
-        whole hosted folder, which is a slow drive doing a lot of work rather than a dead connection, and a
-        client that gave up after twelve seconds would be a client that cannot use a big library.
-        """
+        """Ask for the host's file list, and say what went wrong when there is no list."""
         self._send({"cmd": protocol.CMD_GET_INDEX})
         answer = self._recv(timeout) or {}
         if answer.get("status") != protocol.STATUS_OK:
@@ -310,24 +240,13 @@ class WireClient:
 
     def ping(self) -> dict:
         """Keep this connection warm once, and report the answer.
-
-        A host answers `PONG`. The two answers that are not `PONG` are the ones a phone has to act on:
-        `RESTORE_CLOSED` and `PUSH_CLOSED` say the offer this machine was waiting on has come off the host's
-        screen - cancelled, replaced by another client, or out of time - and a client that keeps waiting for
-        a code that is never coming back is a phone sitting on a dead exchange.
+        A host answers `PONG`.
         """
         self._send({"cmd": protocol.CMD_PING})
         return self._recv(self.socket_timeout) or {}
 
     def fetch_config(self) -> Tuple[bool, str, Optional[dict]]:
-        """Ask the host for its settings, and bring back what it answers.
-
-        The shortest exchange a chain has, and the only one that moves no audio: a host that has agreed this
-        machine belongs to one of its chains sends its own settings file whole, and which of those settings
-        describe the machine that asked is decided here, at the receiving end, and not by the host.
-
-        Returns (ok, what to report, what arrived).
-        """
+        """Ask the host for its settings, and bring back what it answers."""
         self._send({"cmd": protocol.CMD_GET_CONFIG, "sync_code": self.sync_code,
                     "client_ip": self.client_ip})
         answer = self._recv(self.socket_timeout) or {}
@@ -343,27 +262,7 @@ class WireClient:
 
     def pull(self, filename: str, target_path, progress_cb: Optional[Callable[[int, int], None]] = None,
              profile: str = "") -> Tuple[bool, str]:
-        """Ask for one file from the host's folder, and write it here.
-
-        The host answers `SENDING` with the size and the checksum it is about to send, and the bytes follow
-        that answer on the same socket - so the size and checksum that decide whether the file arrived come
-        from the host's answer and not from the index that named the file. A host is reading its own disk at
-        the moment it answers, and a file can have changed between the two.
-
-        Nothing is written at `target_path` until every byte is down and the checksum matches: the bytes land
-        in a `.tmp_sync` beside it, and only a file that hashes to what was promised takes the name. A phone
-        that ends up with a half file with a track's name on it is a phone whose library lies to it, and the
-        receiver below is what stops that.
-
-        `profile` is the shape asked for - `""`, `"128k"`, `"96k"` - and it changes the request in one
-        direction only. A client that names none sends the frame every host has always been sent, key for
-        key, so a desktop pulling a full copy and a phone built before small copies existed are unaffected;
-        a client that names one sends the key, and the host answers with the small copy's own filename,
-        size and checksum. The name the host answers with is the name the bytes are, which is why it is the
-        name written in the note - the file that landed is that file and not the one that was asked for.
-        Callers name the target themselves (`protocol.transcoded_filename` is the one place the shape is
-        spelled), so nothing here has to guess where the bytes belong.
-        """
+        """Ask for one file from the host's folder, and write it here."""
         request = {"cmd": protocol.CMD_PULL_FILE, "filename": str(filename)}
         wanted = protocol.normalize_pull_profile(profile)
         if wanted:
@@ -388,15 +287,9 @@ class WireClient:
                     progress_cb: Optional[Callable[[int, int, str, int, int], None]] = None
                     ) -> Tuple[int, List[str]]:
         """Offer the files this host agreed to take, one at a time, and count what it accepted.
-
-        `PUSH_FILE` names the file, its size, its checksum and the date it was made; the host answers
-        `RECEIVING` and the bytes follow on the same socket; the host answers `OK` once it has hashed them.
-        The file is re-measured on the way out when it has changed since it was listed, because what the host
-        is given has to be what is here now and not what was measured before a code was typed.
-
-        A file the host asked for that this machine no longer has is skipped and named in the return - the
-        host's own `PUSH_DONE` answer lists it as missing, and a client that invented a reason for its own
-        empty folder would be a client reporting something the other end has not agreed to.
+        `PUSH_FILE` names the file, its size, its checksum and the date it was made; the host
+        answers `RECEIVING` and the bytes follow on the same socket; the host answers `OK` once it
+        has hashed them.
         """
         sent = 0
         skipped: List[str] = []
@@ -429,12 +322,8 @@ class WireClient:
 
     def restore_request(self) -> dict:
         """Ask the host to put a rebuild code on its screen.
-
-        The code never travels on this socket and that is the whole design: it appears on the host's own
-        screen, and the only way this machine learns it is a person reading it out. The answer is
-        `WAITING_FOR_CODE` with the chain's name and how long the offer lives, and it is the moment a
-        keepalive starts - somebody is about to be asked to type four characters on a phone, and a host that
-        reads the next command with a 30-second timeout must not be the thing that ends this.
+        The code never travels on this socket and that is the whole design: it appears on the host's
+        own screen, and the only way this machine learns it is a person reading it out.
         """
         self._send({"cmd": protocol.CMD_RESTORE_REQUEST, "sync_code": self.sync_code,
                     "client_ip": self.client_ip})
@@ -449,13 +338,9 @@ class WireClient:
                 progress_cb: Optional[Callable[[int, int, str, int, int], None]] = None
                 ) -> Tuple[bool, str, int]:
         """Name the code and rebuild the host from this machine's copy.
-
-        The exchange is the rebuild's own, and the rule inside it is what keeps a rebuild safe: the client
-        lists its whole folder, the host answers with the part of it it still needs, and only those files are
-        sent. A file the host already holds byte for byte is not sent twice, nothing the host holds is
-        deleted, and a code typed wrong closes the offer rather than leaving it open to be guessed at.
-
-        Returns (ok, what to report, how many files the host wrote).
+        The exchange is the rebuild's own, and the rule inside it is what keeps a rebuild safe: the
+        client lists its whole folder, the host answers with the part of it it still needs, and only
+        those files are sent.
         """
         self._send({"cmd": protocol.CMD_RESTORE_CONFIRM, "sync_code": self.sync_code, "code": str(code)})
         accepted = self._recv(self.socket_timeout) or {}
@@ -490,12 +375,9 @@ class WireClient:
 
     def push_request(self) -> dict:
         """Ask whether this machine may offer its new files to the host.
-
-        Two answers are a yes: `PUSH_ALLOWED` means this address has already been given leave on the host's
-        own screen and needs no code, and `WAITING_FOR_PUSH_CODE` means a code is on that screen now and
-        somebody has to read it out. The rest are refusals, and the fact worth reading out of all of them is
-        the limit - a host takes a handful of files per push and says how many, and a client that measured a
-        whole library before asking is a client that hashed 400 files to be offered five.
+        Two answers are a yes: `PUSH_ALLOWED` means this address has already been given leave on the
+        host's own screen and needs no code, and `WAITING_FOR_PUSH_CODE` means a code is on that
+        screen now and somebody has to read it out.
         """
         self._send({"cmd": protocol.CMD_PUSH_REQUEST, "sync_code": self.sync_code,
                     "client_ip": self.client_ip})
@@ -518,13 +400,8 @@ class WireClient:
              progress_cb: Optional[Callable[[int, int, str, int, int], None]] = None
              ) -> Tuple[bool, str, int, int]:
         """Offer this machine's new files to the host, and report what it took.
-
-        Only the named files are measured: a client that measures its whole library when it was asked about
-        four files is a client doing work nobody asked it for. The host answers with what it will take - a
-        name it already holds stays its own, newest first up to its limit - and the files sent are exactly
-        that list. Nothing here pulls, nothing here deletes, and nothing the host holds is replaced.
-
-        Returns (ok, what to report, how many the host wrote, how many it refused).
+        Only the named files are measured: a client that measures its whole library when it was
+        asked about four files is a client doing work nobody asked it for.
         """
         rows: List[dict] = []
         for name in names:
@@ -561,10 +438,3 @@ class WireClient:
         if missing:
             note += f", {len(missing)} the host agreed to take never arrived"
         return True, note + ". Nothing was deleted here.", sent, refused
-
-
-
-
-
-
-

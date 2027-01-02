@@ -1,21 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The widgets the play bar is built from, each a reading of a desktop rule - or, for the last of them, of a
-// phone's need.
-//
-//   [GlyphButton]     - `QPushButton#playerBtn` / `#playerPlayBtn` / `#stopAfterBtn`: `background-color:
-//                       transparent`, no `border:` line at all, `border-radius: 6px` (8 on the play button),
-//                       `padding: 0`, the glyph in `fg`, and a field of the accent only when the control is in a
-//                       state (`[active="true"]`, `[stop_after_state="once"|"always"]`). An ordinary Android
-//                       `Button` cannot do this - its Material background is a painted field in every state -
-//                       which is the outline this bar does not have.
-//   [BarSlider]       - `QSlider`'s groove, sub-page and handle (`height: 4px`, `16px` round handle, the fill in
-//                       the accent) plus the click-to-seek `ClickableSlider` puts on the progress bar: a press
-//                       puts the value where the pointer landed, before any drag.
-//   [SquareImageView] - the desktop's `QLabel#albumCover`, which is a square: `setPixmap` of a square cover into
-//                       a square label. The phone's sheet gives a picture whatever room the window has left, and
-//                       the room left is a tall one - so this widget is the one that keeps the picture square.
+// The widgets the play bar is built from, each a reading of a desktop rule - or, for the last of them,
+// of a phone's need.
 package mkd.ytmsd.phone
 
 import android.annotation.SuppressLint
@@ -58,9 +45,10 @@ class GlyphButton(
         }
 
     /**
-     * The colour the glyph wears on a field. `[active="true"]` and `[stop_after_state="once"]` say
-     * `color: {accent_fg}`; `[stop_after_state="always"]` says `color: white`, on a red that is not an accent
-     * and does not go through the accent's brightness rule.
+     * The colour the glyph wears on a field.
+     * `[active="true"]` and `[stop_after_state="once"]` say `color: {accent_fg}`;
+     * `[stop_after_state="always"]` says `color: white`, on a red that is not an accent and does not
+     * go through the accent's brightness rule.
      */
     var fieldForeground: Int = DesktopPalette.accentForeground
         set(value) {
@@ -70,14 +58,8 @@ class GlyphButton(
 
     /**
      * How large the ink is drawn, as a fraction of the size the widget was built at.
-     *
-     * A bar's button is two sizes: the box, which the bar lays out in dp, and the glyph inside it, which this
-     * widget draws at the ink size it was constructed with. The now-playing form needs the same controls drawn
-     * larger, in boxes that are larger too (see [Playbar.expanded]) - and a widget that cannot be told how big
-     * to draw its ink is a widget whose enlarged box is a wide field around an unchanged glyph.
-     *
-     * 1f is the size the widget was built at. The collapsed bar never touches this, so its glyphs are the
-     * desktop's sizes with the phone's quarter added, exactly as they were.
+     * A bar's button is two sizes: the box, which the bar lays out in dp, and the glyph inside it,
+     * which this widget draws at the ink size it was constructed with.
      */
     var fraction: Float = 1f
         set(value) {
@@ -86,10 +68,8 @@ class GlyphButton(
         }
 
     /**
-     * The size the glyph is drawn at, in pixels: the ink this widget was built with, at the [fraction] it is
-     * asked to draw it. The field the button paints fills its box, so the room a control leaves between its
-     * glyph and the edge of that field - how tightly the field sits on the glyph, which is what a person reads
-     * as the size of the button - is only knowable from here.
+     * The size the glyph is drawn at, in pixels: the ink this widget was built with, at the [fraction]
+     * it is asked to draw it.
      */
     fun inkPx(): Float = glyphSizePx * fraction
 
@@ -114,8 +94,9 @@ class GlyphButton(
     override fun onDraw(canvas: Canvas) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val box = RectF(0f, 0f, width.toFloat(), height.toFloat())
-        // The field's corners are drawn at the same fraction as the ink, so a button drawn twice as large is a
-        // button drawn twice as large and not a button with a glyph enlarged inside its original field.
+        // The field's corners are drawn at the same fraction as the ink, so a button drawn twice as
+        // large is a button drawn twice as large and not a button with a glyph enlarged inside its
+        // original field.
         val corner = radiusPx * fraction
         if (active) {
             paint.color = fieldColour()
@@ -145,10 +126,7 @@ class GlyphButton(
 
 /**
  * A groove, a fill, and a round handle: the desktop's slider, painted.
- *
- * [seekable] is the `ClickableSlider` half. A seek bar takes its value from where the pointer lands - press,
- * not only drag - because a person aiming at a point in a file wants that point, and a bar that moves only
- * while a finger is dragged along it ignores the press that already named it.
+ * [seekable] is the `ClickableSlider` half.
  */
 @SuppressLint("ViewConstructor")
 class BarSlider(
@@ -157,10 +135,8 @@ class BarSlider(
     val seekable: Boolean = true,
     /**
      * The slider's ink: the groove's thickness and the handle's diameter, both in pixels.
-     *
-     * Settable, because the same dial is drawn at two sizes - the size a 411 dp bar's popup has, and the size a
-     * sheet a person works at arm's length has. The ink is the size of the thing, so a form that is bigger has
-     * to be able to say so about the groove and the handle and not only about the box they are laid out in.
+     * Settable, because the same dial is drawn at two sizes - the size a 411 dp bar's popup has, and
+     * the size a sheet a person works at arm's length has.
      */
     var grooveHeightPx: Int,
     var handlePx: Int,
@@ -183,14 +159,7 @@ class BarSlider(
 
     init { isClickable = true }
 
-    /**
-     * A slider is a groove and a handle, and it is exactly as tall as its handle wants to be.
-     *
-     * A custom view measured WRAP_CONTENT takes the height the parent offers (Android's `getDefaultSize`),
-     * which on a phone means the whole row: the bar's volume dial filled the window's bottom third on the
-     * first run for exactly that reason. The desktop's bar does not have that problem - a `QSlider` knows its
-     * own height - so this widget is told its height is the handle's, and a bar that names a height gets it.
-     */
+    /** A slider is a groove and a handle, and it is exactly as tall as its handle wants to be. */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(
             resolveSize(suggestedMinimumWidth, widthMeasureSpec),
@@ -239,18 +208,10 @@ class BarSlider(
 }
 
 /**
- * An `ImageView` that is a square: of the two edges it is offered it takes the shorter, and uses it for both.
- *
- * An album cover is a square, and the desktop draws it as one - `QLabel#albumCover` is a square label with a
- * square pixmap in it. The phone's now-playing sheet cannot promise a square to a picture: the sheet gives the
- * cover pane whatever height the window has left after the readouts, the controls and the strip have been paid,
- * and on a phone standing up that is a tall rectangle - some 411 dp wide and some 700 dp tall.
- *
- * An ordinary `ImageView` filling that rectangle with `CENTER_CROP` scales the square up until it covers the
- * tall box, and the box's own edges then take the left and right of the cover away: a person sees the middle
- * third of the artwork blown up to the height of the window, which is what they called zooming. So the view
- * keeps itself square, the pane puts it in the middle of the room it is given, and every pixel of the artwork
- * is on the screen - the whole cover, at the largest square the window can pay for.
+ * An `ImageView` that is a square: of the two edges it is offered it takes the shorter, and uses it
+ * for both.
+ * An album cover is a square, and the desktop draws it as one - `QLabel#albumCover` is a square label
+ * with a square pixmap in it.
  */
 class SquareImageView(context: Context) : ImageView(context) {
 
@@ -267,4 +228,3 @@ class SquareImageView(context: Context) : ImageView(context) {
         super.onMeasure(side, side)
     }
 }
-

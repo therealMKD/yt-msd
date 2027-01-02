@@ -1,15 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// What the app does when a car's audio comes up, on a phone that has no car in it. The hearing is the phone's
-// (see [CarAudio]) and is not pretended to here; what is checked is everything the app decides once it has been
-// told - that an app nobody left open plays nothing, that a switch off plays nothing, that earbuds are not a
-// car, that sound already playing is not touched, that a start goes to the chain last played from and starts in
-// shuffle order, that a track ending with no window on the screen plays the next one instead of falling
-// silent, and that the square's state is only borrowed for the length of a drive and handed back after it.
-//
-// Every check drives [PhonePlayback] directly, with no window unless the check is about a window, because the
-// rule the whole feature stands on is that the playing belongs to the process and not to a screen.
+// What the app does when a car's audio comes up, on a phone that has no car in it.
 package mkd.ytmsd.phone
 
 import android.content.Context
@@ -87,10 +79,9 @@ class CarPlayTest {
 
     /**
      * A phone with a player, and the chains written down with their files on the disk under them.
-     *
-     * The files are put where the phone's own sync puts them - one folder per chain, under the app's chains
-     * root - because the car's start finds the chain's folder the same way, off the chain's record and not off a
-     * window.
+     * The files are put where the phone's own sync puts them - one folder per chain, under the app's
+     * chains root - because the car's start finds the chain's folder the same way, off the chain's
+     * record and not off a window.
      */
     private fun phoneWith(vararg chains: Pair<String, List<String>>): Pair<CountingPlayer, ChainStore> {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -121,10 +112,9 @@ class CarPlayTest {
     fun `an app nobody left open plays nothing for a car, however the switch stands`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         ChainStore(context).setCarAutoPlay(true)
-        // No file has ever been asked to play, so the process has no player and no service: the app is not open
-        // in the background, and the rule the person set is that a car cannot start a music player that is not
-        // there. Nothing listens either - the listener lives with the service - but the answer is checked here
-        // as well, so the rule holds even if a broadcast ever reaches it.
+        // No file has ever been asked to play, so the process has no player and no service: the app is
+        // not open in the background, and the rule the person set is that a car cannot start a music
+        // player that is not there.
         PhonePlayback.carAudioConnected(car, 1_000L)
         settle()
         assertNull("the car built a player the person never asked for", PhonePlayback.sessionPlayer())
@@ -170,15 +160,15 @@ class CarPlayTest {
         settle()
         assertEquals("a pair of earbuds is not a car", emptyList<String>(), player.played)
 
-        // The picking is what a bad advertisement is answered with: a person who says which device is their car
-        // is not overruled by that car's own class of device.
+        // The picking is what a bad advertisement is answered with: a person who says which device is
+        // their car is not overruled by that car's own class of device.
         store.setCarDevice(earbuds.address, earbuds.name)
         PhonePlayback.carAudioConnected(earbuds, 2_000L)
         settle()
         assertEquals(listOf("one.mp3"), player.played)
 
-        // And the picking narrows the waiting: a second device that calls itself car audio is not the device the
-        // person stood on, and does not get to start the music either.
+        // And the picking narrows the waiting: a second device that calls itself car audio is not the
+        // device the person stood on, and does not get to start the music either.
         PhonePlayback.carAudioConnected(car, 3_000L)
         settle()
         assertEquals(listOf("one.mp3"), player.played)
@@ -225,8 +215,8 @@ class CarPlayTest {
         PhonePlayback.stage = window
         PhonePlayback.queue.reseed(listOf("one.mp3", "two.mp3"))
         PhonePlayback.playFile(track("one.mp3"), File(window.folder, "one.mp3"), 0)
-        // The person paused it in the house and the app is still open in the background: the track stands, and
-        // no sound is coming out. That is the case the switch exists for.
+        // The person paused it in the house and the app is still open in the background: the track
+        // stands, and no sound is coming out. That is the case the switch exists for.
         player.sounding = false
 
         PhonePlayback.carAudioConnected(car, 1_000L)
@@ -249,8 +239,9 @@ class CarPlayTest {
         player.sounding = true
         val playedBefore = player.played.toList()
 
-        // The phone moves audio of the media kind onto the car itself. Everything the app could do here is a
-        // hole in a track the person was already hearing, so the whole of the right answer is to do nothing.
+        // The phone moves audio of the media kind onto the car itself. Everything the app could do here
+        // is a hole in a track the person was already hearing, so the whole of the right answer is to
+        // do nothing.
         PhonePlayback.carAudioConnected(car, 1_000L)
         settle()
 
@@ -272,8 +263,8 @@ class CarPlayTest {
         PhonePlayback.carAudioConnected(car, 1_000L)
         settle()
 
-        // The phone said, on the way, that the sound had nowhere to go. It was the car arriving, and the app was
-        // the one making the sound - so the app asks for the stream back.
+        // The phone said, on the way, that the sound had nowhere to go. It was the car arriving, and
+        // the app was the one making the sound - so the app asks for the stream back.
         PhonePlayback.putSoundBackOnForCar(1_200L)
         assertEquals(1, player.resumes)
         PhonePlayback.putSoundBackOnForCar(1_400L)
@@ -287,16 +278,16 @@ class CarPlayTest {
         PhonePlayback.queue.reseed(listOf("one.mp3"))
         PhonePlayback.playFile(track("one.mp3"), File(chainFolder("Front Room"), "one.mp3"), 0)
 
-        // The person paused it in the house: the app was not making sound when the car came up, so a pause the
-        // phone reports afterwards is the person's own pause and not the route.
+        // The person paused it in the house: the app was not making sound when the car came up, so a
+        // pause the phone reports afterwards is the person's own pause and not the route.
         player.sounding = false
         PhonePlayback.carAudioConnected(car, 1_000L)
         settle()
         PhonePlayback.putSoundBackOnForCar(1_200L)
         assertEquals("the app put the sound back over a pause the person made", 0, player.resumes)
 
-        // A minute on, with the car up and the sound going: the moment the route is worth arguing about has
-        // passed, and a pause now is a press of a button.
+        // A minute on, with the car up and the sound going: the moment the route is worth arguing about
+        // has passed, and a pause now is a press of a button.
         player.sounding = true
         PhonePlayback.carAudioConnected(car, 2_000L)
         settle()
@@ -311,8 +302,8 @@ class CarPlayTest {
         PhonePlayback.queue.reseed(listOf("one.mp3", "two.mp3"))
         PhonePlayback.playFile(track("one.mp3"), File(chainFolder("Front Room"), "one.mp3"), 0)
 
-        // The screen is gone and the shade is not open: the session is the process's, and a folder played in a
-        // car with the screen off is the same folder played anywhere else.
+        // The screen is gone and the shade is not open: the session is the process's, and a folder
+        // played in a car with the screen off is the same folder played anywhere else.
         PhonePlayback.trackFinished()
         settle()
 
@@ -357,9 +348,9 @@ class CarPlayTest {
         PhonePlayback.carAudioConnected(car, 1_000L)
         settle()
 
-        // "Shuffle across tabs" is the person's answer about what a shuffle draws out of, and the car is
-        // shuffling - so the drive shuffles out of every chain, with the chain last played from at the front of
-        // the pool so the first track lies in the folder the session was stood on.
+        // "Shuffle across tabs" is the person's answer about what a shuffle draws out of, and the car
+        // is shuffling - so the drive shuffles out of every chain, with the chain last played from at
+        // the front of the pool so the first track lies in the folder the session was stood on.
         assertEquals(listOf("f-one.mp3"), player.played)
         assertTrue(PhonePlayback.queue.shuffled)
         assertEquals(3, PhonePlayback.queue.names.size)
@@ -377,15 +368,15 @@ class CarPlayTest {
 
         store.setCarAutoPlay(true)
         store.setCarDevice(earbuds.address, earbuds.name)
-        // Read back out of a fresh store: the answer is the phone's and not this window's, and the car's arrival
-        // is answered by the process - which may not have a window at all.
+        // Read back out of a fresh store: the answer is the phone's and not this window's, and the
+        // car's arrival is answered by the process - which may not have a window at all.
         val again = ChainStore(context)
         assertTrue(again.carAutoPlay())
         assertEquals(earbuds.address, again.carDevice())
         assertEquals(earbuds.name, again.carDeviceName())
 
-        // "Any car audio" puts the picking back, and takes the remembered name with it - so the Settings page's
-        // line cannot say it waits for a car the person has just stopped naming.
+        // "Any car audio" puts the picking back, and takes the remembered name with it - so the
+        // Settings page's line cannot say it waits for a car the person has just stopped naming.
         again.setCarDevice(CarAutoPlay.ANY_CAR, "Front Room")
         assertEquals(CarAutoPlay.ANY_CAR, ChainStore(context).carDevice())
         assertEquals("", ChainStore(context).carDeviceName())
@@ -411,8 +402,8 @@ class CarPlayTest {
             StopAfter.OFF, PhonePlayback.queue.stopAfter,
         )
 
-        // A track ends in the drive. A "once" armed before the person left the house is not what ends a folder
-        // in a car, and a "once" that was never spent is still there to be given back.
+        // A track ends in the drive. A "once" armed before the person left the house is not what ends a
+        // folder in a car, and a "once" that was never spent is still there to be given back.
         PhonePlayback.trackFinished()
         settle()
         assertEquals("the drive stopped after one track", listOf(1), window.rows)
@@ -440,9 +431,9 @@ class CarPlayTest {
         PhonePlayback.carAudioConnected(car, 1_000L)
         settle()
 
-        // The phone moved the sound onto the car and the app left the player alone - but the square is the
-        // drive's from now, because an "always" armed at the end of last evening is not a person asking for
-        // one track and silence half way into the drive.
+        // The phone moved the sound onto the car and the app left the player alone - but the square is
+        // the drive's from now, because an "always" armed at the end of last evening is not a person
+        // asking for one track and silence half way into the drive.
         assertFalse("the car turned a re-route into a shuffle", PhonePlayback.queue.shuffled)
         assertEquals(StopAfter.OFF, PhonePlayback.queue.stopAfter)
 
@@ -453,8 +444,8 @@ class CarPlayTest {
             listOf("one.mp3", "two.mp3"), player.played,
         )
 
-        // The last track ends with nothing after it, and nobody presses Stop: the drive is over all the same,
-        // and so is the car's claim on the square.
+        // The last track ends with nothing after it, and nobody presses Stop: the drive is over all the
+        // same, and so is the car's claim on the square.
         PhonePlayback.trackFinished()
         settle()
         assertEquals(
@@ -477,8 +468,8 @@ class CarPlayTest {
         settle()
         assertEquals(StopAfter.OFF, PhonePlayback.queue.stopAfter)
 
-        // The person stops at the shops and takes the square in hand. The drive does not get to put its own
-        // "always" back over the press they have just made.
+        // The person stops at the shops and takes the square in hand. The drive does not get to put its
+        // own "always" back over the press they have just made.
         assertEquals(StopAfter.ONCE, PhonePlayback.pressStopAfter())
         PhonePlayback.stopSound()
         settle()
@@ -499,8 +490,9 @@ class CarPlayTest {
         settle()
         assertEquals(StopAfter.OFF, PhonePlayback.queue.stopAfter)
 
-        // The task is gone, and with it the window, the sound and the drive. The queue is the process's and
-        // outlives them, so it goes back to what the person had it on rather than to what the drive borrowed.
+        // The task is gone, and with it the window, the sound and the drive. The queue is the process's
+        // and outlives them, so it goes back to what the person had it on rather than to what the drive
+        // borrowed.
         PhonePlayback.swipedAway()
         assertEquals(
             "the session outlived the task standing on a state a drive had borrowed",
@@ -522,8 +514,8 @@ class CarPlayTest {
         settle()
         assertEquals(StopAfter.OFF, PhonePlayback.queue.stopAfter)
 
-        // The notification's switch is one of the ways the sound is put away, and the phone stops the audio of
-        // an app that has taken its claim down - so this ends the drive too, square and all.
+        // The notification's switch is one of the ways the sound is put away, and the phone stops the
+        // audio of an app that has taken its claim down - so this ends the drive too, square and all.
         PhonePlayback.setNotificationWanted(null, false)
         assertEquals(StopAfter.ALWAYS, PhonePlayback.queue.stopAfter)
     }
@@ -535,8 +527,8 @@ class CarPlayTest {
         PhonePlayback.stage = null
         PhonePlayback.queue.reseed(listOf("one.mp3", "two.mp3"))
         PhonePlayback.queue.restoreStopAfter(StopAfter.ONCE)
-        // Nothing is standing and no sound is coming out, but the list is where the person left it: the car
-        // sets that list walking again, and a walk is a drive.
+        // Nothing is standing and no sound is coming out, but the list is where the person left it: the
+        // car sets that list walking again, and a walk is a drive.
         PhonePlayback.carAudioConnected(car, 1_000L)
         settle()
 

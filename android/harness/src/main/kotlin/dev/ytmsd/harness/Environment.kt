@@ -2,29 +2,12 @@
 // Part of the yt-msd desktop system (dev.ytmsd.desktop).
 //
 // Where this project's toolchain lives, read off the machine that is running the harness.
-//
-// The commands in `Main.kt` and the emulator in `Emulator.kt` both need the same facts - the repo root, the
-// Android SDK, the AVD this project owns, the python the desktop gate runs on, one way to run a program and
-// read what it said. They are here, `internal` and not `private`, because `private` in Kotlin is file-wide:
-// a helper written `private` in `Main.kt` is invisible to `Emulator.kt`, which is how the rebuilt harness
-// lost its emulator half.
-//
-// Nothing in this file invents a path. Every fact is read from an environment variable, from
-// `android/local.properties`, or from a file that exists; when a fact is not there the answer is `null` and
-// the command that needed it says so, which is the voice the harness keeps everywhere else.
 package dev.ytmsd.harness
 
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/**
- * The repository root: the folder with `android/settings.gradle.kts` and `GUI Source Code` in it.
- *
- * The harness is run from `android/harness` (Gradle's `run` task works in the project dir), so the root is
- * found by walking up from the working directory and not by counting `../` - a build file that guesses the
- * depth of the module it sits in breaks the first time the module moves. `-Dytmsd.repo=<path>` names the
- * root outright on a machine that keeps the pieces further apart.
- */
+/** The repository root: the folder with `android/settings.gradle.kts` and `GUI Source Code` in it. */
 internal fun rootDir(): File {
     val named = System.getProperty("ytmsd.repo")?.takeIf { it.isNotBlank() }
     if (named != null) return File(named).absoluteFile
@@ -52,13 +35,10 @@ internal fun phoneFixture(): File =
 internal fun appApk(): File = File(buildDir("app"), "outputs/apk/debug/app-debug.apk")
 
 /**
- * The external build directory for a module. Build output is redirected outside OneDrive
- * (see app/build.gradle.kts) to %LOCALAPPDATA%\yt-msd-build\{module}. The harness reads
- * test results, APKs, and class files from here — not from the in-tree build/ directory.
- *
- * On a non-Windows machine (CI, a Linux dev box), the redirect in build.gradle.kts uses
- * LOCALAPPDATA which does not exist; Gradle will use the default in-tree build/ directory.
- * In that case, buildDir() falls back to the in-tree path.
+ * The external build directory for a module.
+ * Build output is redirected outside OneDrive (see app/build.gradle.kts) to
+ * %LOCALAPPDATA%\yt-msd-build\{module}. The harness reads test results, APKs, and class files from
+ * here — not from the in-tree build/ directory.
  */
 internal fun buildDir(module: String): File {
     val localAppData = System.getenv("LOCALAPPDATA")
@@ -109,9 +89,7 @@ private fun localPropertiesSdkDir(): File? =
 
 /**
  * One SDK tool, by the short name a command uses: `adb`, `emulator`, `sdkmanager`, `avdmanager`.
- *
- * `null` when the tool is not installed. A command that cannot find its tool says so in its own voice
- * instead of running the name off `PATH` and reading whatever answered.
+ * `null` when the tool is not installed.
  */
 internal fun sdkBin(name: String): String? {
     val sdk = sdkDir() ?: return null
@@ -135,10 +113,8 @@ internal fun sdkBin(name: String): String? {
 
 /**
  * The AVD this project owns.
- *
- * The emulator answers only to this name, so a harness run cannot reach a device belonging to something
- * else. `YTMSD_AVD` moves it on a machine that keeps more than one; `avd.ps1` and the VS Code tasks use the
- * same name for the same reason.
+ * The emulator answers only to this name, so a harness run cannot reach a device belonging to
+ * something else.
  */
 internal fun avdName(): String = System.getenv("YTMSD_AVD")?.takeIf { it.isNotBlank() } ?: "ytmsd_mvp"
 
@@ -175,9 +151,8 @@ internal fun avdConfigFile(): File? {
 
 /**
  * The system image folder named by the AVD's own `image.sysdir.1`, when the image is on disk.
- *
- * An AVD whose image is missing boots as "the emulator process has crashed" with no sentence saying the
- * image is not installed, so this is worth a line in `doctor`.
+ * An AVD whose image is missing boots as "the emulator process has crashed" with no sentence saying
+ * the image is not installed, so this is worth a line in `doctor`.
  */
 internal fun avdSystemImage(): File? {
     val sysdir = avdConfigFile()?.let { config ->
@@ -209,17 +184,10 @@ internal fun adbLines(): List<String> =
 internal fun adbBin(): String = sdkBin("adb") ?: "adb"
 
 /**
- * Run one program, read everything it said, and answer with the text. Empty text when it could not start.
- *
- * stdout and stderr are merged on purpose: the Android tools write their complaints to stderr, and a
- * harness that reads only stdout reports a silent success where a tool said "Package not found".
- *
- * The reading runs on its own thread and the waiting runs after it, in that order. `waitFor` first and the
- * pipe drained after is a deadlock the moment a tool prints more than the OS pipe buffer holds - measured on
- * 2026-11-28 with `adb logcat -d -v brief -s ytmsd:V ActivityTaskManager:V`, which answers in 80 ms with a
- * console on its stdout and never exits with a pipe on its stdout while its parent waits: the child blocks
- * writing, the parent blocks waiting for the child, and only a harness that reads while it waits comes back.
- * The timeout is the thread's, so a tool that never closes its output is given up on and named.
+ * Run one program, read everything it said, and answer with the text.
+ * Empty text when it could not start. stdout and stderr are merged on purpose: the Android tools write
+ * their complaints to stderr, and a harness that reads only stdout reports a silent success where a
+ * tool said "Package not found".
  */
 internal fun sh(vararg command: String): String = readProcess(command.toList(), 3L)
 
@@ -250,18 +218,16 @@ internal fun shQuiet(vararg command: String): Boolean =
     }.getOrDefault(false)
 
 /**
- * One PowerShell line, for the two things only the OS can answer: is this pid alive, and what command line
- * is this process running.
- *
- * Only single quotes in the line, and the output drained by [readProcess]: see [emulatorPids] for what a
- * double quote does to a `-Command` string arriving from a JVM.
+ * One PowerShell line, for the two things only the OS can answer: is this pid alive, and what command
+ * line is this process running.
+ * Only single quotes in the line, and the output drained by [readProcess]: see [emulatorPids] for what
+ * a double quote does to a `-Command` string arriving from a JVM.
  */
 internal fun powershell(command: String): String =
     readProcess(listOf("powershell", "-NoProfile", "-NonInteractive", "-Command", command), 1L)
 
 /**
  * The python to run the desktop gate with, as a command name, when one answers.
- *
  * `null` means there is no python on PATH; the gate is python, and the command that needs it says so.
  */
 internal fun pythonCommand(): String {

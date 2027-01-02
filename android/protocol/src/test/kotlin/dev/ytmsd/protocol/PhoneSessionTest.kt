@@ -1,13 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// The acceptance check. It runs the exchange a phone will have - pair, list, pull, pull, pull the same file
-// again, settings, keepalive - against a host that answers out of
-// `GUI Test Suite/fixtures/protocol/phone_session.json`, and compares what this client spoke and heard with
-// the recording, frame for frame.
-//
-// This is the same contract `PW37` in `probe_phone_wire.py` keeps on the Python side. A Kotlin client that
-// passes this is a client that speaks the protocol the desktop suite has already agreed to answer.
+// The acceptance check.
 package dev.ytmsd.protocol
 
 import dev.ytmsd.protocol.testing.FixtureLibrary
@@ -73,10 +67,7 @@ class PhoneSessionTest {
                 host.mismatches.toList(),
             )
 
-            // The frames, in order, frame for frame. The recording's `recv_bytes` entries are the bodies the
-            // desktop probe chose to hash (PW17 hashes the two files it pulls in its loop and PW18 re-pulls
-            // one without hashing), while a client reads a body for every file the host sends - so the frames
-            // are compared exactly, and the bodies are compared as the recording being inside the trace.
+            // The frames, in order, frame for frame.
             val recordedFrames = session.frames.filter { FrameRead.text(it, "dir") != "recv_bytes" }
             val spokenFrames = trace.frames().filter { FrameRead.text(it, "dir") != "recv_bytes" }
             val difference = JsonCompat.firstDifference(recordedFrames, spokenFrames)

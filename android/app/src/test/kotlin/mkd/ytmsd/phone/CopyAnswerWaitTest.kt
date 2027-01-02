@@ -1,21 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone, checks).
 //
-// How long a phone waits for the answer to a small-copy ask, and what it does with a socket whose ask was
-// never answered.
-//
-// A host that makes a small copy makes it before it can honestly answer: the `SENDING` frame promises a
-// size and a checksum, and both belong to the finished file. Measured on the PC these copies were first
-// made on, an hour-long recording takes about eighteen seconds to convert - three times the twelve seconds
-// every other exchange is given. A phone that called that conversion a refusal was the phone that could
-// not get a chain onto its PC: it dropped the sync, reconnected, and asked the host to start the next
-// library of conversions behind the ones it was already late for.
-//
-// So two things have to be true, and they are checked here against a host that is slow on purpose. The
-// wait for a small copy outlasts a real conversion. And when a phone does run out of patience it puts the
-// connection away rather than keeping it - because the `SENDING` that arrives late is still on its way,
-// and a socket that hands it over between two other asks answers every file after it one ask behind, with
-// the bytes of one recording filed under the name of another and every checksum passing.
+// How long a phone waits for the answer to a small-copy ask, and what it does with a socket whose ask
+// was never answered.
 package mkd.ytmsd.phone
 
 import dev.ytmsd.protocol.Protocol
@@ -44,10 +31,7 @@ class CopyAnswerWaitTest {
                 Protocol.COPY_ANSWER_TIMEOUT_MS + " SOCKET_TIMEOUT_MS=" + Protocol.SOCKET_TIMEOUT_MS,
             Protocol.COPY_ANSWER_TIMEOUT_MS > Protocol.SOCKET_TIMEOUT_MS,
         )
-        // Eighteen seconds is the measured conversion of an hour-long recording. A phone that cannot wait
-        // out a slow drive and a cold cache is a phone that reports a working PC as a PC that will not
-        // send a file; a phone that waits an age is a phone that never tells anybody the PC has gone, and
-        // a person who pressed Cancel Sync is waiting on the same number.
+        // Eighteen seconds is the measured conversion of an hour-long recording.
         assertTrue(
             "the wait has to outlast the measured conversion by a wide margin, and still notice a " +
                 "machine that has stopped: COPY_ANSWER_TIMEOUT_MS=" + Protocol.COPY_ANSWER_TIMEOUT_MS,
@@ -92,8 +76,8 @@ class CopyAnswerWaitTest {
             assertTrue("running out of patience is the wire giving out, and worth asking again: " +
                 gaveUp.note, SyncFault.connectionDropped(gaveUp.note))
             // The socket goes with it. Keeping it would leave the host's `SENDING` - still on its way -
-            // to be read as the answer to the next ask, so every file after that would be checked against
-            // the promise made for the file before it.
+            // to be read as the answer to the next ask, so every file after that would be checked
+            // against the promise made for the file before it.
             assertFalse("a pull that timed out left its socket open to be answered one ask behind",
                 impatient.isConnected)
             assertFalse(File(root, "late.mp3").exists())
@@ -126,11 +110,8 @@ class CopyAnswerWaitTest {
         try {
             phone.connect()
             phone.authenticate()
-            // The half minute a person spends reading a list is the half minute a host's command read times
-            // out in, and the phone cannot see the host close its side. `PhoneSync.take` turns these words
-            // into a reopen, and the reopen into "Check that the PC is hosting" - which only happens if the
-            // failure comes back as an answer. A socket question asked of a dead connection throws, and a
-            // throw is reported as a socket rather than as a chain that has to be opened again.
+            // The half minute a person spends reading a list is the half minute a host's command read
+            // times out in, and the phone cannot see the host close its side.
             host.hangUp()
             host.stop()
             val result = phone.pull("one.mp3", File(root, "one.mp3"), Protocol.PULL_PROFILE_96K)

@@ -47,7 +47,7 @@ def measure_loudness(filepath):
             trace.result("ffmpeg exited with code %d: %s"
                          % (result.returncode, trace.tail(result.stderr)))
             return None, None, f"FFmpeg exited with code {result.returncode}"
-            
+
         stderr_output = result.stderr
         json_match = re.search(r'\{\s*"input_i".*?\}', stderr_output, re.DOTALL)
         if json_match:
@@ -65,8 +65,9 @@ def measure_loudness(filepath):
 
 
 def _ffprobe_binary():
-    """The ffprobe to run: the one bundled with the frozen exe when this program is
-    packaged, otherwise whatever is on PATH."""
+    """The ffprobe to run: the one bundled with the frozen exe when this program is packaged, otherwise
+    whatever is on PATH.
+    """
     if getattr(sys, 'frozen', False):
         base_dir = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
         bundled = os.path.join(base_dir, 'ffprobe.exe')
@@ -77,12 +78,12 @@ def _ffprobe_binary():
 
 
 def _ffmpeg_binary():
-    """The ffmpeg to run: the one bundled with the frozen exe when this program is
-    packaged, otherwise whatever is on PATH. yt-dlp is already pointed at that copy
-    with --ffmpeg-location, but the loudness and silence-trim passes call ffmpeg
-    directly and had no equivalent, so a packaged build that carries ffmpeg.exe and
-    does not have it on PATH reported ffmpeg as unavailable and never normalized or
-    trimmed anything."""
+    """The ffmpeg to run: the one bundled with the frozen exe when this program is packaged, otherwise
+    whatever is on PATH. yt-dlp is already pointed at that copy with --ffmpeg-location, but the
+    loudness and silence-trim passes call ffmpeg directly and had no equivalent, so a packaged build
+    that carries ffmpeg.exe and does not have it on PATH reported ffmpeg as unavailable and never
+    normalized or trimmed anything.
+    """
     if getattr(sys, 'frozen', False):
         base_dir = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
         bundled = os.path.join(base_dir, 'ffmpeg.exe')
@@ -93,18 +94,14 @@ def _ffmpeg_binary():
 
 
 def _probe_format_block(filepath):
-    """Run ffprobe over one file and return the "format" block of its JSON output,
-    or None when ffprobe could not read it.
-
-    '-nostdin' is deliberately not used: this build of ffprobe treats it as an option
-    that takes a value, so every call that had it failed with "Failed to set value
-    '-v' for option 'nostdin'" and no duration was ever returned. Closing stdin with
-    DEVNULL, as this does, is what that switch was for."""
+    """Run ffprobe over one file and return the "format" block of its JSON output, or None when ffprobe
+    could not read it.
+    """
     try:
         cmd = [_ffprobe_binary(), "-v", "quiet", "-print_format", "json", "-show_format", str(filepath)]
         # Level 2 (--trace=all) only. This is called once per local file while a library folder is
-        # listed (yt_msd.audio.localmeta), so plain --trace would spend a thousand lines answering
-        # a question nobody asked. --trace=all is for when that question is the one in trouble.
+        # listed (yt_msd.audio.localmeta), so plain --trace would spend a thousand lines answering a
+        # question nobody asked. --trace=all is for when that question is the one in trouble.
         if trace.tracing_all():
             trace.command("ffprobe", cmd)
         result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

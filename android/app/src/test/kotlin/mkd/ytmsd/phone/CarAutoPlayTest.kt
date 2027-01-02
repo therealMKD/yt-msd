@@ -1,10 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// What the app decides about a car, checked on this machine: which device is the car, what its arrival means
-// for the playing, and what the Settings page says about the setting. All three are answers the app has to give
-// in the moment a car comes up, with no screen looking on and no way to ask a person - so they are checked here
-// as plain answers, and the phone's Bluetooth is left being read where it is read.
+// What the app decides about a car, checked on this machine: which device is the car, what its arrival
+// means for the playing, and what the Settings page says about the setting.
 package mkd.ytmsd.phone
 
 import org.junit.Assert.assertEquals
@@ -32,9 +30,10 @@ class CarAutoPlayTest {
 
     @Test
     fun `the car a person picked is the only car the phone waits for`() {
-        // The class of device is the answer of a phone that has never been told which of its devices is its car.
-        // A person who has picked one is not answered by any other device, however it advertises itself: the row
-        // they pressed is the car they meant, and "Any car audio" is the row for a person who did not mean one.
+        // The class of device is the answer of a phone that has never been told which of its devices is
+        // its car. A person who has picked one is not answered by any other device, however it
+        // advertises itself: the row they pressed is the car they meant, and "Any car audio" is the row
+        // for a person who did not mean one.
         assertTrue(CarAutoPlay.isCarAudio(earbuds, earbuds.address))
         assertTrue(CarAutoPlay.isCarAudio(kit, kit.address))
         assertFalse("a second car audio device is not the car they picked", CarAutoPlay.isCarAudio(car, earbuds.address))
@@ -49,8 +48,8 @@ class CarAutoPlayTest {
 
     @Test
     fun `sound already playing is left to the phone, and every other case is a start`() {
-        // The order the starts are in is the order a person would name them: the track on hold, then the list
-        // the session was walking, then the chain they last played from.
+        // The order the starts are in is the order a person would name them: the track on hold, then
+        // the list the session was walking, then the chain they last played from.
         assertEquals(CarMove.KEEP_PLAYING, CarAutoPlay.decide(makingSound = true, standingOnTrack = true, queueSize = 3))
         assertEquals(CarMove.KEEP_PLAYING, CarAutoPlay.decide(makingSound = true, standingOnTrack = false, queueSize = 0))
         assertEquals(CarMove.RESUME_STANDING, CarAutoPlay.decide(makingSound = false, standingOnTrack = true, queueSize = 0))
@@ -66,9 +65,9 @@ class CarAutoPlayTest {
             "on - needs the Bluetooth permission to hear the car",
             CarAutoPlay.settingsWords(on = true, deviceName = "Front Room", permitted = false),
         )
-        // And the line says what the drive does with the square, because that is the thing a person is trusting
-        // when they hand the phone to a car: a folder left "stop after current" on must not go silent half way
-        // into the drive.
+        // And the line says what the drive does with the square, because that is the thing a person is
+        // trusting when they hand the phone to a car: a folder left "stop after current" on must not go
+        // silent half way into the drive.
         val drive = "It starts in shuffle order, and plays through whatever \"stop after current\" is set to."
         assertEquals(
             "on - waiting for a car to connect. $drive",

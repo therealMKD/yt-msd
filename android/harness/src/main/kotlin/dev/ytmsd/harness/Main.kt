@@ -1,25 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd desktop system (dev.ytmsd.desktop).
 //
-// The harness: the commands a desktop run of the phone client goes through, in one place.
-//
-// A gate, a voice run, a doctor line, an emulator, an AVD. Each command does its work, prints what it found
-// in a fixed voice, and ends with the `RESULT: pass|fail - what ran` line a caller parses.
-//
-// NOTE ON PROVENANCE: this file was written again on 2026-11-28 after the original `Main.kt` was lost from
-// disk with the rest of this folder (it was untracked in git, and nothing in the repo is tracked that calls
-// it, so there was nothing to restore it from). The command surface, the RESULT line and the checks are the
-// same work the original did; the comments here are written again, not recovered. The rebuild names the
-// tasks this build really has (`:protocol:test`, not a `testDebugUnitTest` on a plain Kotlin/JVM module;
-// `mkd.ytmsd.phone`, the app's own package) and runs the desktop gate the desktop suite really has - the ten
-// probes in `GUI Source Code/GUI Test Suite`, the same list `build_dir_cython/android_desktop_suite.ps1`
-// runs. That script is and stays ground truth over this work; where the two disagree, it is right. The run
-// that measured this file is the 28 November section of `docs/voice-2026-11-26-android-client.md`.
-//
-// It is compiled and measured now, not written and left: `:harness` is in `android/settings.gradle.kts`,
-// `:harness:compileKotlin` is BUILD SUCCESSFUL on the JDK 21 this machine has, every command in `help` was run
-// here on 2026-11-28, and the counts each one reported - 45 protocol and app tests, 2 handshake tests, 29 app
-// checks, 1454 gate checks - are the counts in that 28 November section.
+// The harness: the commands a desktop run of the phone client goes through, in one place. A gate, a
+// voice run, a doctor line, an emulator, an AVD.
 package dev.ytmsd.harness
 
 import java.io.File
@@ -65,9 +48,9 @@ fun main(args: Array<String>) {
 }
 
 /**
- * `:protocol` is plain Kotlin/JVM, so its tests are `:protocol:test`; `:app` is an Android module, so its
- * unit checks are `:app:testDebugUnitTest`. A harness that names one task for both modules reports a test
- * run that Gradle refused to start.
+ * `:protocol` is plain Kotlin/JVM, so its tests are `:protocol:test`;
+ * `:app` is an Android module, so its unit checks are `:app:testDebugUnitTest`. A harness that names
+ * one task for both modules reports a test run that Gradle refused to start.
  */
 private fun wire() =
     report(
@@ -90,16 +73,8 @@ private fun check() =
 
 /**
  * The voice every test command ends with: what ran, how many tests, and the line a caller parses.
- *
- * `ran == null` means the build itself never ran, which is a failure of its own kind - the tests were not
- * run, so nothing was learned.
- *
- * A non-zero exit is the same failure and must be answered as one, and this is the reason: the report folders
- * Gradle writes are left behind by an earlier run, so a `:app:testDebugUnitTest` that died - a locked
- * `test-results/.../binary/output.bin`, a compile error, a device that went away - leaves last run's XML
- * files exactly where they were. Counting them answers `RESULT: pass - android unit tests, 41 test(s)` about
- * a run that did not happen, which is the green this project cannot use. The exit code is read first, and the
- * counting is only trusted when the build said it finished.
+ * `ran == null` means the build itself never ran, which is a failure of its own kind - the tests were
+ * not run, so nothing was learned.
  */
 private fun report(label: String, ran: Int?, vararg reportDirs: File) {
     if (ran != 0) {
@@ -127,9 +102,8 @@ private fun report(label: String, ran: Int?, vararg reportDirs: File) {
 
 /**
  * The test counts Gradle wrote for these report folders.
- *
- * A folder with no XML in it is read as zero tests, which `report` answers as a failure: a test run that
- * reported nothing is a test run that tested nothing, and it is not a pass.
+ * A folder with no XML in it is read as zero tests, which `report` answers as a failure: a test run
+ * that reported nothing is a test run that tested nothing, and it is not a pass.
  */
 private fun countReports(vararg dirs: File): Triple<Int, Int, Int> {
     var tests = 0
@@ -156,12 +130,10 @@ private fun reportDir(module: String, task: String): File =
 // One Gradle run, the shell command, and the desktop gate.
 
 /**
- * Run Gradle over the Android build, answering with its exit code, or `null` when Gradle could not start.
- *
- * `--tests` filters are handed straight to Gradle, so a test class name Gradle does not accept is Gradle's
- * complaint to read, not this harness's guess about it. The SDK is named in the child's environment because
- * the Android Gradle Plugin wants `ANDROID_HOME`, and a harness started from a shell that has it is not the
- * same as a harness started by a scheduled task, an IDE, or a CI runner that does not.
+ * Run Gradle over the Android build, answering with its exit code, or `null` when Gradle could not
+ * start.
+ * `--tests` filters are handed straight to Gradle, so a test class name Gradle does not accept is
+ * Gradle's complaint to read, not this harness's guess about it.
  */
 private fun gradle(vararg tasks: String): Int? {
     val android = androidDir()
@@ -214,8 +186,9 @@ private fun runAndCapture(
         val builder = ProcessBuilder(command).directory(workingDir).redirectErrorStream(true)
         environment?.forEach { (key, value) -> builder.environment()[key] = value }
         val process = builder.start()
-        // Drained on a thread while it runs, and only then waited for. See [sh]: `adb logcat -d` and a long
-        // Gradle report both outwrite a pipe, and a harness that waits before it reads deadlocks on them.
+        // Drained on a thread while it runs, and only then waited for. See [sh]: `adb logcat -d` and a
+        // long Gradle report both outwrite a pipe, and a harness that waits before it reads deadlocks
+        // on them.
         var text = ""
         val reader = Thread { text = String(process.inputStream.readBytes(), Charsets.UTF_8) }
         reader.isDaemon = true
@@ -233,10 +206,8 @@ private fun runAndCapture(
 
 /**
  * Run one command with a typed-in answer, and answer with its exit code.
- *
- * `sdkmanager --licenses` and `avdmanager create avd` are interactive batch files: they sit at a prompt, and
- * the harness is not a terminal. The input is written and then closed, which is the "y" a person would type
- * and the Enter that ends it.
+ * `sdkmanager --licenses` and `avdmanager create avd` are interactive batch files: they sit at a
+ * prompt, and the harness is not a terminal.
  */
 private fun runWithInput(
     command: List<String>,
@@ -259,11 +230,8 @@ private fun runWithInput(
 
 /**
  * A `sdkmanager`/`avdmanager` argument, wrapped in literal quotes.
- *
- * Both tools are `.bat` files, so the harness runs them through `cmd /c`, and `cmd` reads a semicolon as a
- * separator: `system-images;android-35;google_apis;x86_64` reaches the tool as three arguments. The quotes
- * are the only thing between this project and the "Package system-images not found" answer a setup script hit
- * and recorded on 27 Nov 2026.
+ * Both tools are `.bat` files, so the harness runs them through `cmd /c`, and `cmd` reads a semicolon
+ * as a separator: `system-images;android-35;google_apis;x86_64` reaches the tool as three arguments.
  */
 private fun quoted(argument: String): String = "\"$argument\""
 
@@ -273,21 +241,9 @@ private fun batch(tool: String, vararg arguments: String): List<String> = listOf
 
 /**
  * The desktop gate: the eleven probes the desktop suite is made of, run by the runner the suite owns -
- * `python "GUI Test Suite/run_suite.py"` from `GUI Source Code`, which starts all eleven at once and prints
- * one `GATE <probe> exit=<code> checks=<n>` line per probe and a `GATE TOTAL CHECKS = ...` line at the end.
- *
- * The probes are the gate the phone protocol is derived from, so a harness that runs the phone's checks and
- * not them has proved the copy and not the original. `desktop probe_sync.py` runs one probe: the whole gate
- * is 1577 checks (measured 2026-12-08), and a change in one module has one probe that owns it.
- *
- * BUILD PERFORMANCE: one probe per process, eleven processes at once. They touch nothing each other touches -
- * each copies the entry point to a module of its own name (`yt_msd_under_test.py`,
- * `yt_msd_sync_under_test.py`, ...), keeps its fixtures in a folder of its own (`copy/sync_fixture/`, ...),
- * binds loopback sockets on port 0 and stands the registry in with a mock - so the gate takes as long as its
- * slowest probe (measured 2026-11-30: `probe_sync.py` at 28 s) instead of as long as all eleven, which is the
- * several minutes this command used to take. The 2 s settle this function used to sleep between probes - the
- * gap `probe_sync.py`'s `SY-P14` needed while the socket the previous probe opened was being torn down - is
- * gone with the serial loop: nothing is torn down by a probe that ran before, because nothing runs before.
+ * `python "GUI Test Suite/run_suite.py"` from `GUI Source Code`, which starts all eleven at once and
+ * prints one `GATE <probe> exit=<code> checks=<n>` line per probe and a `GATE TOTAL CHECKS =...` line at
+ * the end.
  */
 private val gateProbes = listOf(
     "probe_playback.py",
@@ -325,15 +281,16 @@ private fun desktop(args: Array<String>) {
         println("RESULT: fail - $label")
         return
     }
-    // One run of the runner, the whole gate with it and the named probes alone with it; `--machine` for the
-    // lines this prints, so a gate that started eleven processes reports each one the way the serial loop did.
+    // One run of the runner, the whole gate with it and the named probes alone with it; `--machine` for
+    // the lines this prints, so a gate that started eleven processes reports each one the way the
+    // serial loop did.
     val command = mutableListOf(python, "GUI Test Suite/run_suite.py", "--machine")
     if (named.isNotEmpty()) command.addAll(listOf("--only") + named)
     println("$label - ${(named.ifEmpty { gateProbes }).size} probe(s) at once, " +
         "python ${versionLine(python, "--version")}")
-    // The whole gate on one machine doing other things: the runner caps each probe at 20 minutes, and this
-    // waits over that, because a harness that gives up at 25 minutes on a 20-minute cap reports a timeout
-    // as a gate that passed nothing.
+    // The whole gate on one machine doing other things: the runner caps each probe at 20 minutes, and
+    // this waits over that, because a harness that gives up at 25 minutes on a 20-minute cap reports a
+    // timeout as a gate that passed nothing.
     val out = runAndCapture(command, suite, 25L)
     if (out == null) {
         println("  the python run could not start")
@@ -461,11 +418,9 @@ private fun gradleWrapperVersion(): String =
 
 /**
  * Build this project's AVD: the packages it needs, then the AVD itself.
- *
- * The AVD is named, the image is named, and the device profile is named, all of them this project's own
- * (`avd.ps1` built `ytmsd_mvp` from `system-images;android-35;google_apis;x86_64` as `pixel_6`, and
- * `Emulator.kt` answers only to that name). An AVD a person made by hand in Device Manager is a different
- * machine with a different screen, and a run on it proves a phone this project does not have.
+ * The AVD is named, the image is named, and the device profile is named, all of them this project's
+ * own (`avd.ps1` built `ytmsd_mvp` from `system-images;android-35;google_apis;x86_64` as `pixel_6`,
+ * and `Emulator.kt` answers only to that name).
  */
 private fun avd() {
     val label = "avd ${avdName()}"
@@ -562,10 +517,8 @@ private fun sdkPackageInstalled(sdk: File, spec: String): Boolean {
 
 /**
  * The `N` in the `N / N checks passed` line a gate probe ends with, from the last one printed.
- *
- * `check_glyphs.py` names what it counted in that line - `14 / 14 glyph checks passed` - so the word between
- * the number and `checks` is part of the voice, not something to assume away. A probe read as zero checks is a
- * probe whose work this harness did not see, and the total it reports is a total short of that work.
+ * `check_glyphs.py` names what it counted in that line - `14 / 14 glyph checks passed` - so the word
+ * between the number and `checks` is part of the voice, not something to assume away.
  */
 private fun checksPassed(text: String): Int =
     text.lineSequence().mapNotNull { line ->
@@ -595,10 +548,8 @@ private fun emulator(args: Array<String>) {
 
 /**
  * The rule the two commands that change the emulator answer by.
- *
  * `start` is not done when the process exists; it is done when a device answers on `adb`, which is the
- * difference between "the emulator window opened" and "there is a phone to test on". `stop` is not done when
- * the kill command returned; it is done when the device is gone.
+ * difference between "the emulator window opened" and "there is a phone to test on".
  */
 private fun emulatorDidIt(verb: String, how: String): Boolean = when (verb) {
     "start" -> how == "ready" || how == "already running"
@@ -608,10 +559,9 @@ private fun emulatorDidIt(verb: String, how: String): Boolean = when (verb) {
 
 /**
  * Launch the phone app on the device for a scratch probe.
- *
- * This is the manual pass the voice note records - the app installed, its window opened, its own log lines
- * read back - in one command, because the pass is the same four `adb` calls every time and the last of them
- * is the only evidence.
+ * This is the manual pass the voice note records - the app installed, its window opened, its own log
+ * lines read back - in one command, because the pass is the same four `adb` calls every time and the
+ * last of them is the only evidence.
  */
 private fun phoneScratch() {
     val label = "phone scratch probe"
@@ -640,8 +590,8 @@ private fun phoneScratch() {
     }
     println("apk ${apk.absolutePath} - ${apk.length()} bytes")
     val installed = run(listOf(adb, "-s", device, "install", "-r", "-t", apk.absolutePath), rootDir(), 5L)
-    // The buffer is cleared before the window is opened, so what comes back after it is this launch's, and
-    // not the history of every launch this emulator has made since it booted.
+    // The buffer is cleared before the window is opened, so what comes back after it is this launch's,
+    // and not the history of every launch this emulator has made since it booted.
     sh(adb, "-s", device, "logcat", "-c")
     val started = run(
         listOf(adb, "-s", device, "shell", "am", "start", "-W", "-n", "$PHONE_PACKAGE/$PHONE_ACTIVITY"),
@@ -668,17 +618,7 @@ private fun phoneScratch() {
 
 /**
  * Put the app on every device that is attached, all at once.
- *
- * `phone-scratch` names one device - the first `adb` lists - because a scratch probe reads one window. A
- * phone plugged in beside a running emulator is the second device, and the third, and the fourth, and the
- * same build has to be in front of both hands. `adb` takes one device per command line (`-s <serial>`), so
- * one install per device is what "at once" is made of: a phone whose pairing prompt nobody has tapped is
- * not a reason for the emulator's install to wait, and a device that answers late does not hold back the
- * report of the ones that answered.
- *
- * The APK is built first, because "push the app" is a sentence about the code that is on disk now, and a
- * push that installed the last APK that happened to be built answers with a green line about a build the
- * phone never got. `--no-build` is the short way, for a tree built a moment ago.
+ * `phone-scratch` names one device - the first `adb` lists - because a scratch probe reads one window.
  */
 private fun push(args: Array<String>) {
     val label = "push"
@@ -689,9 +629,9 @@ private fun push(args: Array<String>) {
         return
     }
     val devices = adbDevices().sorted()
-    // A device that is attached and not answering is a device a person has to answer on. A phone shows as
-    // `unauthorized` until "Allow USB debugging" is tapped on its own screen, and a push that named only
-    // the devices it installed on reads as a push that installed on all of them.
+    // A device that is attached and not answering is a device a person has to answer on. A phone shows
+    // as `unauthorized` until "Allow USB debugging" is tapped on its own screen, and a push that named
+    // only the devices it installed on reads as a push that installed on all of them.
     val silent = adbLines()
         .map { it.substringBefore("\t").trim() to it.substringAfter("\t", "no state").trim() }
         .filter { it.first.isNotBlank() && it.second != "device" }
@@ -753,13 +693,10 @@ private fun push(args: Array<String>) {
 private class DeviceRun(var ok: Boolean = false, var note: String = "")
 
 /**
- * Install the debug APK on one device: `adb install -r -t`, the reinstall that keeps the app's own data.
- *
- * A phone that already has this app from somewhere else - the Play Store, a build signed with another key -
- * answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and the answer to that is an uninstall first. This harness
- * prints that command and does not run it: `adb uninstall mkd.ytmsd.phone` takes the app's data with it,
- * which on this app is the saved hosts and the chain it paired with. Taking a phone's pairing down is a
- * person's decision, and not a side effect of a push.
+ * Install the debug APK on one device: `adb install -r -t`, the reinstall that keeps the app's own
+ * data.
+ * A phone that already has this app from somewhere else - the Play Store, a build signed with another
+ * key - answers `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and the answer to that is an uninstall first.
  */
 private fun installOn(adb: String, device: String, apk: File): Pair<Boolean, String> {
     val out = runAndCapture(listOf(adb, "-s", device, "install", "-r", "-t", apk.absolutePath), rootDir(), 5L)
@@ -785,4 +722,3 @@ private fun openWindowOn(adb: String, device: String): Pair<Boolean, String> {
     return (started.second == 0 && pid.isNotBlank()) to
         (if (pid.isNotBlank()) "window opened as pid $pid" else "window did not open - $status")
 }
-

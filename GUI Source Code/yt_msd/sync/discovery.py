@@ -22,10 +22,8 @@ from yt_msd.sync.transfer import recv_json_msg, send_json_msg
 
 def advertised_chains(hosted_chains: List[dict]) -> List[dict]:
     """The hosted chains this machine is willing to name to somebody it has never met.
-
-    The beacon is a broadcast: every machine on the network reads it whether it asked or not, so
-    it carries the visible chains only. A private chain's code has never been broadcast by anything
-    in this program, and this is where that stays true.
+    The beacon is a broadcast: every machine on the network reads it whether it asked or not, so it
+    carries the visible chains only.
     """
     return [{'sync_code': str(chain.get('sync_code')),
              'name': chain.get('name', 'Audio Playlist'),
@@ -35,13 +33,7 @@ def advertised_chains(hosted_chains: List[dict]) -> List[dict]:
 
 
 def probe_replies(hosted_chains: List[dict], tcp_port: int, target_code: str = '') -> List[dict]:
-    """What to answer somebody who asked 'who hosts what here?' without introducing themselves.
-
-    The same rule as the beacon, read the other way round: asked in the general, only the visible
-    chains answer; asked by code, the chain answers even if it is private, because a client holding
-    the code is a client that can sync it anyway, and telling it where the host is is the whole
-    point of a search.
-    """
+    """What to answer somebody who asked 'who hosts what here?' without introducing themselves."""
     wanted = str(target_code or '').strip()
     replies = []
     for chain in hosted_chains:
@@ -68,11 +60,10 @@ class UDPBeaconBroadcaster:
         self.get_hosted_chains_cb = get_hosted_chains_cb
         self.get_tcp_port_cb = get_tcp_port_cb
         self.on_chain_updated_cb = on_chain_updated_cb
-        # A host asking this machine's clients to fetch. Kept apart from the callback above because
-        # the two messages mean different things to the machine that reads them: a chain update says
-        # "the folder you follow has changed", and a sync request says "every chain you follow has a
-        # host that is ready for you now". A broadcaster built without this one simply ignores that
-        # message, which is what every broadcaster built before it does.
+        # A host asking this machine's clients to fetch. Kept apart from the callback above because the
+        # two messages mean different things to the machine that reads them: a chain update says "the
+        # folder you follow has changed", and a sync request says "every chain you follow has a host
+        # that is ready for you now".
         self.on_sync_request_cb = on_sync_request_cb
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -181,14 +172,7 @@ class UDPBeaconBroadcaster:
 
 
 def adapter_addresses() -> List[str]:
-    """Every IPv4 address this machine answers on, read from its own adapters.
-
-    `get_local_ip()` answers "which address would a packet leave by", which is one address and not
-    always the one on the network being searched: a machine with a VPN adapter, a phone-tethered
-    adapter or a virtual adapter answers on several, and a search that only knows the routing-table
-    guess spends its whole budget on the wrong network. `netsh` is the same read the Wi-Fi binding
-    already makes, and the hostname lookup covers the adapters netsh does not list.
-    """
+    """Every IPv4 address this machine answers on, read from its own adapters."""
     found = set()
     try:
         own = get_local_ip()
@@ -222,11 +206,7 @@ def adapter_addresses() -> List[str]:
 
 def local_scan_scope() -> Tuple[List[str], List[str]]:
     """What a search should ask about, and which of those addresses belong to this machine.
-
-    The networks are the /24 of each adapter. That is an assumption, and the honest one: nothing in
-    the standard library reports a netmask without a call per adapter, and a home or office network
-    this program is meant to work on is a /24. Own addresses come back so a search can skip them -
-    a client looking for a host is not looking for the machine it is standing on.
+    The networks are the /24 of each adapter.
     """
     addresses = adapter_addresses()
     bases: List[str] = []
@@ -256,18 +236,9 @@ def subnet_targets(base_addresses: List[str], exclude: Optional[List[str]] = Non
     return targets
 
 class HostScanner:
-    """One pass asking this machine's networks "are you a yt-msd, and what are you hosting?"
-
-    TCP handshakes on the ports the host server listens on, in port order, up to
-    `SCAN_MAX_CONCURRENCY` at a time, for `SCAN_BUDGET_SECONDS` in all. Port order is not a detail:
-    the host server takes the first free port from 63350 upward, so almost every host is on 63350,
-    and asking that one port across the whole network first is what puts an answer on screen in the
-    first second rather than the last.
-
-    A broadcast probe is not used, and that is what the earlier version of this did and why it found
-    nothing: directed broadcasts are dropped by most access points, and Windows authorises the
-    program for the ports it listens on rather than for one it only ever sends from. TCP is the path
-    a working sync has already proved on the network it runs on.
+    """One pass asking this machine's networks "are you a yt-msd, and what are you hosting?" TCP
+    handshakes on the ports the host server listens on, in port order, up to `SCAN_MAX_CONCURRENCY` at
+    a time, for `SCAN_BUDGET_SECONDS` in all.
     """
 
     def __init__(self, requested_code: str = '', targets: Optional[List[str]] = None,
@@ -332,9 +303,7 @@ class HostScanner:
                                 'advertised': True})
             return entries
         if 'Expected AUTH' in str(answer.get('reason', '')):
-            # A yt-msd from before HELLO existed. It will not name its chains, but it answered on a
-            # sync port and it will still take a client that authenticates, and the address is the
-            # half of the answer that used to have to be typed in.
+            # A yt-msd from before HELLO existed.
             return [{'ip': host_ip, 'port': port, 'sync_code': self.requested_code,
                      'chain_name': '', 'visible': True, 'host_name': '', 'advertised': False}]
         return []
@@ -374,15 +343,15 @@ class HostScanner:
                             ended_early = True
                             break
                 except ScanTimeout:
-                    # The budget is what bounds a search, not the number of addresses on it: an
-                    # empty network answers nothing at all and must still finish.
+                    # The budget is what bounds a search, not the number of addresses on it: an empty
+                    # network answers nothing at all and must still finish.
                     self.timed_out = True
                     break
                 if ended_early:
                     break
         finally:
-            # Not `with`: a search the user stopped has to let go of the handshakes it had queued
-            # rather than stand and wait for every one of them to time out.
+            # Not `with`: a search the user stopped has to let go of the handshakes it had queued rather
+            # than stand and wait for every one of them to time out.
             pool.shutdown(wait=False, cancel_futures=True)
         if ended_early:
             self.stopped_early = True
@@ -391,10 +360,8 @@ class HostScanner:
 
 def discover_hosts_on_lan(sync_code: Optional[str] = None, timeout: float = 2.5) -> List[Tuple[str, int, str, str]]:
     """Search the local network for hosts; returns list of (host_ip, tcp_port, sync_code, chain_name).
-
     The shape is the one this function has always had, because it is the shape `SyncClientWorker`
-    reads when the address a chain remembers has stopped answering. What changed is how the answer
-    is got: a TCP search rather than a broadcast probe, for the reasons written on `HostScanner`.
+    reads when the address a chain remembers has stopped answering.
     """
     scanner = HostScanner(requested_code=str(sync_code or ''), budget=timeout)
     return [(entry['ip'], entry['port'], entry['sync_code'], entry['chain_name'])
@@ -414,11 +381,8 @@ def discover_host_on_lan(sync_code: str, timeout: float = 2.5) -> Optional[Tuple
 
 class HostScanThread(QThread):
     """The search behind *Find Hosts On My Network*, off the GUI thread.
-
     A search is a few hundred handshakes and it is meant to be watched while it runs, so it cannot
-    happen on the GUI thread - it would hold the window still for its whole budget. Answers are
-    emitted as they arrive, which is what lets the window name a host the moment it replies rather
-    than after the last address has been asked.
+    happen on the GUI thread - it would hold the window still for its whole budget.
     """
     host_found = Signal(dict)  # one HostScanner entry, exactly as it was found
     scan_finished = Signal(int, str)  # how many there were, and how the search ended
@@ -472,14 +436,7 @@ def send_lan_update_notification(sync_code: str, host_port: int):
 
 def send_lan_sync_request(host_port: int, sync_codes: List[str]):
     """Broadcast to the LAN that every client of these hosted chains should run its normal sync now.
-
-    The neighbour of send_lan_update_notification, and not the same message. A chain update names
-    one chain and says what happened to it, and a client reads it as "re-check that folder". This
-    one names every chain this machine hosts and says nothing about any of their files; it is the
-    host saying it is up and ready, and every machine that follows one of these chains should do
-    what it would have done had its user pressed Force Sync All. The codes are carried rather than
-    left out because a broadcast reaches the whole network, and a machine that follows none of them
-    has no business starting a sync because a stranger came online.
+    The neighbour of send_lan_update_notification, and not the same message.
     """
     named = [str(code).strip() for code in (sync_codes or []) if str(code).strip()]
     if not named or host_port <= 0:
@@ -510,4 +467,3 @@ def send_lan_sync_request(host_port: int, sync_codes: List[str]):
             sock.close()
         except Exception:
             pass
-

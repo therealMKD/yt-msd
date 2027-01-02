@@ -1,18 +1,4 @@
-"""The yt-msd GUI regression harness.
-
-Sections A-Z cover the playback behaviour of `GUI Source Code/yt-msd-gui.pyw`: the read-ahead
-prefetch and what it hands the player, stream resolution, the three "Stop after current" states
-and what a finished track does under each, the results-list scroll reset, the one-shot stop a new
-search arms for the track already playing, the stream-liveness watchdog and its resume grace, and
-what a track that runs to its end is held as - a replay.
-
-Recipe (AI Readme section 20): importlib cannot import a `.pyw`, so the `.pyw` is copied to a
-throwaway `.py` in this folder's `copy/`, imported, and its `MainApp` methods are driven against
-harness objects holding only the attributes the method under test touches. Nothing in this suite
-uses a temp folder outside the repo, shows a window, touches the network, or reads or writes the
-music library. `copy/` is rebuilt on every run and is safe to delete, and the whole folder is
-gitignored.
-"""
+"""The yt-msd GUI regression harness."""
 import ast
 import importlib.util
 import os
@@ -37,10 +23,10 @@ _spec = importlib.util.spec_from_file_location("yt_msd_under_test", TMP_PY)
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
 
-# Every replacement this suite makes goes through the seam below, never by writing
-# into the entry point. Writing there lands on a re-exported copy that nothing
-# calls once a name has moved into yt_msd.*, and the check then passes while
-# testing nothing. harness_seam.py explains it, and refuses a name nothing owns.
+# Every replacement this suite makes goes through the seam below, never by writing into the entry point.
+# Writing there lands on a re-exported copy that nothing calls once a name has moved into yt_msd.*, and
+# the check then passes while testing nothing. harness_seam.py explains it, and refuses a name nothing
+# owns.
 import harness_seam as seam
 
 seam.install(mod, SRC_DIR)
@@ -72,8 +58,10 @@ def wait_for(predicate, timeout=5.0):
 
 
 class Sig:
-    """A Qt signal stand-in. `emit` records the call; a slot put in with `connect` is called
-    back the same way __init__ connects a real signal to its handler."""
+    """A Qt signal stand-in.
+    `emit` records the call; a slot put in with `connect` is called back the same way __init__
+    connects a real signal to its handler.
+    """
 
     def __init__(self):
         self.calls = []
@@ -229,8 +217,8 @@ class FakePlayer:
         self.played += 1
 
     def pause(self):
-        # toggle_playback() calls this. The fake reports the state libVLC reports for a paused
-        # media, which is what the stream watchdog is read against.
+        # toggle_playback() calls this. The fake reports the state libVLC reports for a paused media,
+        # which is what the stream watchdog is read against.
         self.paused = True
         self.state = mod.vlc.State.Paused
         return 0
@@ -302,11 +290,9 @@ def make_app(res=None, index=0, vid="vid0", shuffled=False, history=None, mode=0
     app.stream_refreshed_signal = Sig()
     app.stream_fetch_failed_signal = Sig()
     app._stream_skip_streak = 0
-    # __init__ connects stream_fetch_failed_signal to _on_stream_fetch_failed. A section that
-    # wants that step to actually happen - AH - connects it on its own fixture; the sections
-    # written before it only ask what bg_fetch emitted.
-    # The stream-liveness watchdog state, as __init__ sets it. Nothing is loaded on a fresh
-    # harness, which is also how the app starts.
+    # __init__ connects stream_fetch_failed_signal to _on_stream_fetch_failed. A section that wants that
+    # step to actually happen - AH - connects it on its own fixture; the sections written before it only
+    # ask what bg_fetch emitted. The stream-liveness watchdog state, as __init__ sets it.
     app._loaded_stream = None
     app._loaded_stream_at = None
     app._stream_seen_ms = -1
@@ -334,8 +320,10 @@ RESOLVE_HOLD = [0.0]      # seconds a fake resolve spends fetching, set per test
 
 def patch_resolve(url="https://example.test/prefetched", user_agent="probe-agent", fail=False,
                   fail_for=()):
-    """Fake `resolve_stream_url`. `fail` refuses every id; `fail_for` refuses only the ids
-    listed, which is how a list holding one row that has no stream is built."""
+    """Fake `resolve_stream_url`.
+    `fail` refuses every id; `fail_for` refuses only the ids listed, which is how a list holding one
+    row that has no stream is built.
+    """
     refused = set(fail_for or ())
 
     def fake_resolve(vid_id):
@@ -358,15 +346,9 @@ def unpatch():
         self.widgets.append(w)
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # SEAM. Where a replacement actually lands.
-#
-#     Every other check in this file only proves something if this section holds.
-#     A fake the program never reaches still lets its check pass, quietly, and a
-#     suite full of checks that pass while testing nothing is worse than no suite.
-#     So the suite checks its own instrument here, including the one hazard the
-#     split creates: a name that now lives in two places at once.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("SEAM. where a replacement lands")
 
@@ -669,8 +651,9 @@ print("G. 'stop after current' walks off -> once -> always -> off")
 
 class Harness:
     """Real MainApp methods, bound to a plain object holding only what they touch.
-    Slicing the functions out of MainApp is how this repo tests window code without
-    VLC, a tray icon or a display (AI Readme section 20)."""
+    Slicing the functions out of MainApp is how this repo tests window code without VLC, a tray icon
+    or a display (AI Readme section 20).
+    """
     cycle_stop_after_current = mod.MainApp.cycle_stop_after_current
     set_stop_after_current = mod.MainApp.set_stop_after_current
     _update_stop_after_ui = mod.MainApp._update_stop_after_ui
@@ -697,14 +680,17 @@ class Harness:
     _playback_source_items = mod.MainApp._playback_source_items
 
     def save_config(self):
-        """Stand-in for the settings write a stop-after click now performs. The click
-        is the one place the state is chosen, so it is the one place it is stored; the
-        harness only has to prove it happened and never touches a real file."""
+        """Stand-in for the settings write a stop-after click now performs.
+        The click is the one place the state is chosen, so it is the one place it is stored; the
+        harness only has to prove it happened and never touches a real file.
+        """
         self.save_calls = getattr(self, 'save_calls', 0) + 1
 
     def _refresh_playback_highlights(self):
-        """No-op. The coloured-row pass was added to update_player_ui() after this harness
-        was written, and the harness holds no real rows to colour."""
+        """No-op.
+        The coloured-row pass was added to update_player_ui() after this harness was written, and
+        the harness holds no real rows to colour.
+        """
 
 
 def harness(state=mod.STOP_AFTER_OFF):
@@ -836,10 +822,10 @@ except Exception:
 check("I7 the reset is harmless before the window is built", _i7)
 
 print("J. the wiring the owner will actually click")
-# The source is no longer one file. These text checks ask where a rule sits and in what
-# order, so they read the entry point first and then every module extracted from it. The
-# .pyw comes first so an ordering check between two things that both still live in it
-# keeps comparing the positions it has always compared.
+# The source is no longer one file. These text checks ask where a rule sits and in what order, so they
+# read the entry point first and then every module extracted from it. The.pyw comes first so an ordering
+# check between two things that both still live in it keeps comparing the positions it has always
+# compared.
 def _read_sources():
     texts = [open(SRC, encoding="utf-8").read()]
     pkg = os.path.join(SRC_DIR, "yt_msd")
@@ -854,13 +840,10 @@ _source = _read_sources()
 
 
 def _method_source(anchor):
-    """The text of one function: from the `def` the anchor names to the next `def` indented no
-    deeper than that one is.
-
+    """The text of one function: from the `def` the anchor names to the next `def` indented no deeper
+    than that one is.
     A fixed run of characters after an anchor is the wrong window the moment anyone adds a comment
-    inside the function, which is how AH12 and AH14 came to be reading the wrong code. The same
-    lesson Z41 records about the stream-liveness block. It lives up here, beside `_source` itself,
-    because the watchdog checks (Y23, Y26, Y37) read it too and they run a long way before AH.
+    inside the function, which is how AH12 and AH14 came to be reading the wrong code.
     """
     _at = _source.index(anchor)
     _pad = _at - (_source.rfind("\n", 0, _at) + 1)
@@ -904,8 +887,8 @@ check("J14 the Cython mirror is regenerated from this file, never edited by hand
       os.path.exists(os.path.join(os.path.dirname(os.path.dirname(SRC)), "build_gui_cython.py"))
       and os.path.exists(os.path.join(os.path.dirname(SRC), "yt_msd_gui.pyx")))
 check("J15 a new search is the only thing that moves the reader back to the top",
-      # One call site today: commit f661916 removed the hide-thumbnails paths that used to
-      # redraw the list without resetting it, so the count this check used to insist on is gone.
+      # One call site today: commit f661916 removed the hide-thumbnails paths that used to redraw the
+      # list without resetting it, so the count this check used to insist on is gone.
       "def _on_search_results(self, res, is_playlist, reset_view=True):" in _source
       and _source.count("reset_view=False") >= 1
       and "if reset_view:" in _source[_source.index("def _on_search_results"):][:2200])
@@ -961,18 +944,16 @@ app_last.update_player_ui()
 time.sleep(0.35)
 check("K9 the last track of a list prefetches nothing", RESOLVE_CALLS == [], RESOLVE_CALLS)
 
-# K10 to K14: the walk a listener who never touches the player actually takes. K1 to K9 each
-# ask about one track; this is a list gone through track by track, which is the case a report
-# of "the read-ahead only works for the first one" is about. Every tick here is the real
-# update_player_ui(), every changeover is the real play_next() into the real play_result(), and
-# the only fake is the player clock and the yt-dlp run.
+# K10 to K14: the walk a listener who never touches the player actually takes. K1 to K9 each ask about
+# one track; this is a list gone through track by track, which is the case a report of "the read-ahead
+# only works for the first one" is about.
 RESOLVE_CALLS.clear()
 app_walk = make_app(index=0, vid="vid0", shadow_play=False)
 _walk_reached = []
 _walk_keys = []
 for _step in (0, 1, 2):
-    # A fresh media for the track this step is about to play, as a changeover is, and the
-    # stream watchdog as it stands when nothing has been loaded yet.
+    # A fresh media for the track this step is about to play, as a changeover is, and the stream
+    # watchdog as it stands when nothing has been loaded yet.
     app_walk.vlc_player = FakePlayer(mod.vlc.State.Playing, ms=95000, length=100000)
     app_walk._loaded_stream = None
     app_walk._stream_seen_ms = -1
@@ -1080,10 +1061,9 @@ act2 = stop_entry(t2)
 check("L13 a fresh menu opened later still reports the live state",
       act2.text() == "Stop After Current (Always)", act2.text())
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # M. a new search lands the reader at the first row; a redraw of the same list
-#    does not move them, and does not discard a prefetch decided for it.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 class ReadingHarness:
     _on_search_results = mod.MainApp._on_search_results
@@ -1099,12 +1079,16 @@ class ReadingHarness:
     _update_stop_after_ui = mod.MainApp._update_stop_after_ui
 
     def _forget_playback_box(self):
-        """No-op. The coloured-row pass was added to _on_search_results() after this
-        harness was written, and the harness rows are not coloured by it here."""
+        """No-op.
+        The coloured-row pass was added to _on_search_results() after this harness was written, and
+        the harness rows are not coloured by it here.
+        """
 
     def _clear_thumb_hover(self):
-        """No-op. The play-button pass was added to _on_search_results() after this harness was
-        written, and none of the harness rows here is the row a pointer is on."""
+        """No-op.
+        The play-button pass was added to _on_search_results() after this harness was written, and
+        none of the harness rows here is the row a pointer is on.
+        """
 
     def save_config(self):
         """No-op stand-in for the settings write a stop-after click performs."""
@@ -1115,8 +1099,8 @@ _r_container = mod.QWidget()
 r.results_vbox = mod.QVBoxLayout(_r_container)
 _r_area.setWidget(_r_container)
 _r_area.setWidgetResizable(True)
-# A scroll range exists only once the pane has been laid out for a real viewport, so the
-# harness shows it - parked far off screen, where a probe should not be looked at.
+# A scroll range exists only once the pane has been laid out for a real viewport, so the harness shows
+# it - parked far off screen, where a probe should not be looked at.
 _r_area.resize(320, 180)
 _r_area.move(-32000, -32000)
 _r_area.show()
@@ -1135,9 +1119,8 @@ r._prefetch_lock = threading.Lock()
 r._prefetch_trigger_key = None
 r._prefetched_streams = {}
 r._prefetch_threads = set()
-# The stop-after state a new search may arm, plus everything the arming reads to
-# decide whether a stream is in progress. Nothing is playing when M begins, so
-# M1-M7 are unaffected by it.
+# The stop-after state a new search may arm, plus everything the arming reads to decide whether a stream
+# is in progress. Nothing is playing when M begins, so M1-M7 are unaffected by it.
 r.stop_after_current = mod.STOP_AFTER_OFF
 r._search_stop_after_track = None
 r.current_video_id = None
@@ -1161,8 +1144,8 @@ r._prefetch_stream_worker = _record_warm
 
 
 def _pump():
-    # The scroll range follows the layout, and the layout settles over a couple of event
-    # rounds - which is exactly why the app re-checks the pane after lazy loading.
+    # The scroll range follows the layout, and the layout settles over a couple of event rounds - which
+    # is exactly why the app re-checks the pane after lazy loading.
     for _ in range(4):
         qapp.processEvents()
 
@@ -1198,8 +1181,8 @@ _pump()
 check("M7 a redraw leaves the reader on the row they were on",
       _r_bar.value() == 250, _r_bar.value())
 
-# M8-M12: the same real _on_search_results, but with a stream on the player - which
-# is the situation a new search now has to make a decision about.
+# M8-M12: the same real _on_search_results, but with a stream on the player - which is the situation a
+# new search now has to make a decision about.
 r.current_video_id = "vid0"
 r.vlc_player = FakePlayer(mod.vlc.State.Playing, ms=40000, length=100000)
 r.stop_after_current = mod.STOP_AFTER_OFF
@@ -1222,12 +1205,7 @@ check("M12 a redraw of the same list arms nothing",
       r.stop_after_current == mod.STOP_AFTER_OFF and r._search_stop_after_track is None,
       (r.stop_after_current, r._search_stop_after_track))
 
-# M13-M14b: the same landing, doing the thing that makes the first click quick. The listener's own
-# observation, and the measurement beside it: a track whose URL had been resolved ahead of time starts
-# in the time libVLC takes to open it, while a first click out of a fresh search waits the whole yt-dlp
-# ask - 5.0 s to 6.3 s on 11 Dec 2026, and nothing tried on the command line got it below that (see
-# STREAM_CLI_PREFER_IPV4). So the ask is started as the results land, before anybody has decided which
-# row they are going to click.
+# M13-M14b: the same landing, doing the thing that makes the first click quick.
 check("M13 a search that lands starts resolving its first rows before anybody has clicked one",
       wait_for(lambda: len(r._warmed) >= 2)
       and set(r._warmed[:2]) == {"vid0", "vid1"}, r._warmed)
@@ -1245,11 +1223,9 @@ check("M14b while a search that lands resolves the rows it warms, and no rows be
       _warms_landed and len(_warmed_new) == mod.PREFETCH_WARM_ROWS
       and set(_warmed_new) == {"warm%d" % i for i in range(mod.PREFETCH_WARM_ROWS)}, r._warmed)
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # N. a new search lands while a stream is playing. Before this change the track
-#    already playing carried its index into the new list, so finishing it dropped
-#    the listener into the middle of the search they had just run.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("N. arming 'stop after current' when a search lands on a playing stream")
 patch_resolve()
@@ -1425,14 +1401,13 @@ check("W10 a paused stream counts as in progress",
       "vlc.State.Paused" in _source[_source.index("def _stream_track_in_progress"):][:1700])
 check("W11 a stream still being resolved counts as in progress",
       "_is_loading_stream" in _source[_source.index("def _stream_track_in_progress"):][:1700])
-# W12 was retired in the 3.5 modularisation. It asked that yt_msd_gui.pyx carry the .pyw
-# text so a compiled build could not ship a stale .pyd. There is no compiled build any more:
-# the program is now a package of plain modules, so the promise W12 guarded no longer exists
-# to guard. The label is left out rather than re-used, per this suite's own rule.
+# W12 was retired in the 3.5 modularisation. It asked that yt_msd_gui.pyx carry the.pyw text so a
+# compiled build could not ship a stale.pyd. There is no compiled build any more: the program is now a
+# package of plain modules, so the promise W12 guarded no longer exists to guard.
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # X. keeping one track playing when its stream URL stops answering
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("X. a stream URL that stops answering is noticed, and reloaded as the same track")
 patch_resolve()
@@ -1442,15 +1417,10 @@ def stream_app(vid="vid0", ms=40000, length=100000, state=None, url="https://exa
                age=0.0, moved=1.0, dead=False, attempts=0, renew_age=None, is_playing=True,
                mode=mod.STOP_AFTER_OFF, shadow_play=False, listened=True, resuming=False,
                probe=None):
-    """A track sitting on the player, loaded from a stream URL `age` seconds after it was
-    resolved, whose reported position last moved `moved` seconds ago (None - never moved).
-
+    """A track sitting on the player, loaded from a stream URL `age` seconds after it was resolved,
+    whose reported position last moved `moved` seconds ago (None - never moved).
     Those two numbers are all the app has to work with: libVLC never says a URL expired.
-    `listened` is whether anybody has ever heard this media advancing - which is the only case
-    where the age of a URL is on its own a reason to re-resolve it - and `resuming` is a track
-    the listener stopped and has not yet heard advancing again. `probe` is what has been heard of
-    the media a reload put on the player: None when nothing is owed, -1 when the fresh media has
-    not reported a position yet, a number for the position its listening was measured from."""
+    """
     state = mod.vlc.State.Playing if state is None else state
     app = live_app(state=state, vid=vid, mode=mode, shadow_play=shadow_play)
     app.vlc_player = FakePlayer(state, ms=ms, length=length)
@@ -1625,9 +1595,9 @@ check("X32 twenty drags across a dead stream cost one yt-dlp call",
       RESOLVE_CALLS == ["vid0"], RESOLVE_CALLS)
 
 RESOLVE_CALLS.clear()
-# Driven by the stream's own report of failure, which is the one verdict still reloaded by itself:
-# a stalled position is no longer an automatic fetch at all (see X22a), so it is not the thing that
-# can run a track's allowance of tries out.
+# Driven by the stream's own report of failure, which is the one verdict still reloaded by itself: a
+# stalled position is no longer an automatic fetch at all (see X22a), so it is not the thing that can
+# run a track's allowance of tries out.
 app = stream_app(state=mod.vlc.State.Error, attempts=mod.STREAM_REFETCH_LIMIT)
 app.update_player_ui()
 check("X33 a track that cannot be reloaded stops trying, rather than fetching forever",
@@ -1667,8 +1637,8 @@ check("X39 a local file is never treated as a died stream",
 
 RESOLVE_CALLS.clear()
 RESOLVE_HOLD[0] = 0.4          # keeps the self-heal in flight across the tick being checked
-# What a self-heal leaves alone is proved on a stream that reports its own failure - the only thing
-# that still reloads itself now, since a stalled position is never fetched by itself (see X22a).
+# What a self-heal leaves alone is proved on a stream that reports its own failure - the only thing that
+# still reloads itself now, since a stalled position is never fetched by itself (see X22a).
 app = stream_app(mode=mod.STOP_AFTER_ONCE, state=mod.vlc.State.Error)
 app.is_shuffled = True
 app.shuffle_history = [0, 2]
@@ -1757,13 +1727,9 @@ check("X60 and only its result is reported to the window",
 check("X61 the watchdog state is initialised with the rest of the player state",
       "self._loaded_stream = None" in _source[_source.index("self._prefetched_streams = {}"):][:1800])
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Y. a stream the listener paused used to be re-fetched the moment it was played again:
-#    the stall clock had kept counting through the pause, so the first tick reporting
-#    Playing convicted the track on the position it had left behind before the pause -
-#    before the stream had had the chance to reconnect, and for a stream that was still
-#    perfectly playable.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("Y. a pause is not a stall, and a stream that still answers is never re-fetched")
 patch_resolve()
@@ -1895,13 +1861,9 @@ check("Y27 the grace is a constant, in the same commented block as the window it
       "STREAM_RESUME_GRACE = 20" in _source
       and "STREAM_RESUME_GRACE" in _source[:_source.index("STREAM_SEEK_RESTORE_TIMEOUT")])
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # The hard gate in front of every re-resolution the app starts by itself: while libVLC reports
-# the media on the player as Playing, this app does not fetch that track. The listener's own Play
-# press and seek bar are still answered - a frozen stream answers neither of them - and a stream
-# that reports its own failure (vlc.State.Error, or an ending well short of its length) still
-# reloads itself, because neither of those is the player saying the track is playing.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 RESOLVE_CALLS.clear()
 _gate = stream_app(ms=40000, length=100000, age=60.0, moved=None)   # Playing, and stuck at 40 s
 check("Y28 the gate asks only what the player reports, so a Playing media passes it however stale",
@@ -1958,12 +1920,9 @@ check("Y37 and the stall verdict is the one that marks the stream dead without a
 
 unpatch()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Z. a track that runs to its end is held on the player, and both the button and a
-#    scrubbed bar mean "this track again" - because a media libVLC has finished with
-#    answers neither a seek nor a resume, and dragging the bar back after an ending used
-#    to do nothing at all.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("Z. a finished track is held, and the play button becomes the way to hear it again")
 patch_resolve()
 RESOLVE_HOLD[0] = 0.0
@@ -1988,11 +1947,10 @@ check("Z3 play, pause and replay are three different captions on the one button"
 
 def finished_app(mode=mod.STOP_AFTER_OFF, index=4, ms=100000, length=100000, age=60.0,
                  attempts=0, local=False, decision=None):
-    """A track that has just run to the end of itself, `age` seconds after its URL was resolved,
-    at `index` in a five-track list - the last row by default, which is the case where nothing
-    can advance and the listener is left holding a finished track. It stopped at its own reported
-    length, so this is a track that finished rather than a stream that gave up early (see
-    _stream_ended_short), and `attempts` is how many self-healing reloads it spent getting here."""
+    """A track that has just run to the end of itself, `age` seconds after its URL was resolved, at
+    `index` in a five-track list - the last row by default, which is the case where nothing can advance
+    and the listener is left holding a finished track.
+    """
     app = stream_app(ms=ms, length=length, age=age, moved=1.0, mode=mode, attempts=attempts,
                      state=mod.vlc.State.Ended)
     app.playback_index = index
@@ -2193,10 +2151,9 @@ _hold_block = _source[_source.index("def _hold_finished_track"):][:1600]
 check("Z40 anything arriving on the player ends the hold, and arming a hold ends any replay still marked in flight",
       "self._finished_track = False" in _note_block and "self._replay_in_flight = False" in _note_block
       and "self._replay_in_flight = False" in _hold_block)
-# "With the rest of the player state" means inside the same constructor, so the window this check
-# reads is the constructor itself - from the `def` above the anchor to the `def` below it - rather
-# than a fixed run of characters after one assignment. Wave 6 moved the constructor into
-# yt_msd/ui/bootstrap.py, where what follows that assignment is not what followed it in the .pyw.
+# "With the rest of the player state" means inside the same constructor, so the window this check reads
+# is the constructor itself - from the `def` above the anchor to the `def` below it - rather than a
+# fixed run of characters after one assignment.
 _init_at = _source.index("self._pending_stream_seek_at = None")
 _init_block = _source[_source.rindex("\n    def ", 0, _init_at):_source.index("\n    def ", _init_at)]
 check("Z41 and the hold state is initialised with the rest of the player state",
@@ -2309,12 +2266,9 @@ RESOLVE_CALLS.clear()
 
 unpatch()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AA. A stream URL fetch that a newer pick has made pointless is stopped rather than run out.
-#     Only the yt-dlp process is faked here. The registry, the kill, and the error a killed
-#     fetch raises are the real ones from the .pyw, and nothing here spawns a process or touches
-#     the network.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("AA. a superseded stream fetch is stopped")
 _REAL_SUBPROCESS = seam.original("subprocess")
 _REAL_FIND_YTDLP = seam.original("find_yt_dlp_executable")
@@ -2323,9 +2277,10 @@ SPAWNED = []          # every stand-in process this suite has been asked to prod
 
 
 class FakeProc:
-    """A yt-dlp run willing to be killed. communicate() stalls until something kills it, and
-    reports how many stream resolutions were registered at the moment it was asked to run. It
-    answers with the (stdout, stderr) pair a real Popen answers with."""
+    """A yt-dlp run willing to be killed. communicate() stalls until something kills it, and reports
+    how many stream resolutions were registered at the moment it was asked to run.
+    It answers with the (stdout, stderr) pair a real Popen answers with.
+    """
 
     def __init__(self, payload='{"url": "https://example.test/fetched",'
                               ' "http_headers": {"User-Agent": "probe-agent"}}', stall=1.2):
@@ -2354,12 +2309,8 @@ def fake_popen(args, **kwargs):
     return proc
 
 
-# Only Popen is replaced, because Popen is the thing under test. Everything else a
-# subprocess module offers - run, DEVNULL, PIPE, STARTUPINFO, TimeoutExpired - stays
-# the genuine one. This matters more now than it did: the seam patches `subprocess`
-# in every module that imports it, including the audio helpers, which call
-# subprocess.run for real. A stand-in written for one yt-dlp function would break
-# them, and the breakage would show up as a check about something else entirely.
+# Only Popen is replaced, because Popen is the thing under test. Everything else a subprocess module
+# offers - run, DEVNULL, PIPE, STARTUPINFO, TimeoutExpired - stays the genuine one.
 FAKE_SUBPROCESS = seam.partial_module(_REAL_SUBPROCESS, Popen=fake_popen)
 
 seam.patch("subprocess", FAKE_SUBPROCESS)
@@ -2484,12 +2435,9 @@ check("AA23 a press with nothing queued says so instead of looking like a slow s
 seam.restore("subprocess")
 seam.restore("find_yt_dlp_executable")
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AB. The channel name a search row shows, and the search that asks again when
-#     YouTube answers with no channels at all. Only yt-dlp is faked: entry_channel_name,
-#     the retry loop and the row builder are the real ones read out of the .pyw. Nothing
-#     here runs a process, touches the network or shows a window.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AB. a search row's channel name, and a search that came back nameless")
 
@@ -2612,13 +2560,7 @@ _ab_res = mod.run_yt_dlp_text_search("strange answer")
 check("AB21 an entry without an id is dropped, and that is not read as a nameless answer",
       _ab_res == [] and len(_ab_calls) == 1, (_ab_res, _ab_calls))
 
-# AB31 to AB39: rows that are not videos at all. A search for a band's name answers with the
-# band's own channel among its fifteen rows - measured on a live search, that row is
-# id=UCV1YxS0AVPOrx_HDj9Pgt8Q, ie_key=YoutubeTab, duration=None, url=https://www.youtube.com/
-# channel/UCV1YxS0AVPOrx_HDj9Pgt8Q - and it used to be built as a track: no duration to show,
-# "This video is unavailable" when played, and an "Open on YouTube" button built as
-# watch?v=UCV1YxS0AVPOrx_HDj9Pgt8Q, which is not a page YouTube has. Duration is not the test
-# that keeps or drops a row, because a live stream is a video with no duration either.
+# AB31 to AB39: rows that are not videos at all.
 _ab_is_video = seam.original("flat_entry_is_video")
 _ab_channel_row = {"id": "UCV1YxS0AVPOrx_HDj9Pgt8Q", "title": "f5ve", "_type": "url",
                    "ie_key": "YoutubeTab", "duration": None,
@@ -2787,14 +2729,12 @@ _ab_text_branch = _ab_search_window[_ab_search_window.index("                els
 check("AB22 the typed-in search goes through the retrying helper",
       "run_yt_dlp_text_search(" in _ab_text_branch and "ytsearch15:" not in _ab_text_branch,
       _ab_text_branch)
-# Six readers of a channel name now, and all six through the one lookup: the definition, the
-# search's retry test, the result row, yt-dlp's summary line (added with the trace, which counts how
-# many entries named a channel because that is what a sparse search is judged on), the download path
-# (added with the channel-prefix setting, naming a file whose title carries no artist after the same
-# owner the row showed), and - new with the nameless-row fix of AI below - the word a row is drawn
-# with, which falls back to the channel when the row names no title at all. The count is exact on
-# purpose, and AB23b keeps the entry point's own half of it exact too: none of these readers is in the
-# entry point.
+# Six readers of a channel name now, and all six through the one lookup: the definition, the search's
+# retry test, the result row, yt-dlp's summary line (added with the trace, which counts how many entries
+# named a channel because that is what a sparse search is judged on), the download path (added with the
+# channel-prefix setting, naming a file whose title carries no artist after the same owner the row
+# showed), and - new with the nameless-row fix of AI below - the word a row is drawn with, which falls
+# back to the channel when the row names no title at all.
 check("AB23 the row reads its channel through the lookup the search also checks",
       _source.count("entry_channel_name(") == 6, _source.count("entry_channel_name("))
 check("AB23b the entry point still reads a channel in exactly one place",
@@ -2805,25 +2745,9 @@ check("AB24 no search or row code pulls a channel out of an entry by hand any mo
 check("AB25 a pasted URL or playlist search is left exactly as it was",
       '"--flat-playlist", "-J", "--playlist-items", "1-100", query,' in _source)
 
-# ============================================================================
+# ==========================================================================
 # AC - the play button over a result thumbnail belongs to the pointer
-# ============================================================================
-# The button is meant to be up while the pointer is on that thumbnail and gone the moment it is
-# not, and Qt's own enter and leave events are not a reliable enough account of "the moment it is
-# not" to build it on alone: scrolling moves rows out from under a pointer that never moved and Qt
-# sends no Leave for a pointer that never moved, a row that the same scroll builds lands under a
-# pointer with no Enter, and a row torn down under the pointer is simply deleted. So the button is
-# read off the pointer (ThumbnailWidget._pointer_on_tile), only one row at a time may hold it
-# (MainApp._hover_tile), and while a row holds it the question is asked again on a timer
-# (THUMB_HOVER_RECHECK_MS).
-#
-# What follows is a real ThumbnailWidget inside a real result row, in a real window parked where
-# nobody will look at it, with QCursor replaced by a stand-in that says where the pointer is - the
-# harness's own pointer, so a check can put it on a thumbnail without moving anybody's mouse, and
-# take it back off again. Enter and Leave are the events Qt itself delivers on a hover, sent here
-# the way the suite sends everything it drives. The same behaviours measured against a real cursor
-# and Qt's own dispatch, including the case Qt sends no Leave for, are in the scratch probe
-# .test_harness/probe_thumb_hover_fix.py.
+# ==========================================================================
 from PySide6.QtCore import QEvent
 
 _ac_app = QApplication.instance() or QApplication([])
@@ -2835,8 +2759,9 @@ def _ac_drain(times=12):
 
 
 def _ac_until(predicate, timeout=3.0):
-    """Spin the event loop - timers and posted events included - until the button is in the state
-    asked for, so a check waits for the behaviour rather than for a number of processEvents."""
+    """Spin the event loop - timers and posted events included - until the button is in the state asked
+    for, so a check waits for the behaviour rather than for a number of processEvents.
+    """
     deadline = time.time() + timeout
     while time.time() < deadline:
         _ac_app.processEvents()
@@ -2856,7 +2781,8 @@ def _ac_button(tile):
 
 class _HarnessPointer:
     """QCursor for the duration of this section: a position the harness says the pointer is at.
-    Only pos() is asked of QCursor by the code under test."""
+    Only pos() is asked of QCursor by the code under test.
+    """
 
     def __init__(self, at):
         self.at = at
@@ -2976,8 +2902,8 @@ check("AC11 and it stops re-checking a list nobody is pointing at",
 
 
 
-# The row going away under the pointer, which is what the results pane does in two places: the
-# scroll tearing a row out of a placeholder, and a new search throwing the whole list away.
+# The row going away under the pointer, which is what the results pane does in two places: the scroll
+# tearing a row out of a placeholder, and a new search throwing the whole list away.
 _ac_hover(_tile_a)                                  # the pointer is on it and its button is up
 _tile_a.hide()                                      # the pane scrolls it out from under it
 _ac_drain()
@@ -3051,8 +2977,9 @@ class _AdVolumeHarness(mod.QWidget):
 
 
 def _ad_volume_harness():
-    """A widget holding only what on_volume_changed touches, and a stand-in player that
-    remembers every value it was handed instead of sending one to an audio output."""
+    """A widget holding only what on_volume_changed touches, and a stand-in player that remembers every
+    value it was handed instead of sending one to an audio output.
+    """
     h = _AdVolumeHarness()
     h.volume_val = 100
     h.vol_slider = QSlider()
@@ -3114,10 +3041,10 @@ check("AD9 the saved volume is applied the same way at start-up as on every slid
 print("=" * 72)
 print("AE. the playback clocks are numbers the program itself holds")
 
-# A constant that only the harness reads is a number the tests agree with and the player does not,
-# which is exactly what a wave that moves a constant can leave behind. So each of these two is
-# patched through the seam and the player's own decision is watched, rather than the value read
-# back off the entry point.
+# A constant that only the harness reads is a number the tests agree with and the player does not, which
+# is exactly what a wave that moves a constant can leave behind. So each of these two is patched through
+# the seam and the player's own decision is watched, rather than the value read back off the entry
+# point.
 RESOLVE_CALLS.clear()
 patch_resolve()
 seam.patch("PREFETCH_SECONDS_BEFORE_END", 0)
@@ -3240,22 +3167,9 @@ check("AF14 and the wait is measured from the retry, not from a guess about how 
 unpatch()
 
 
-# ============================================================================
+# ==========================================================================
 # AG. what a click is for: the caret a press anywhere else takes away, the number
-# typed into the volume box, and the track a thumbnail starts
-# ============================================================================
-# Three things the pointer could not do until now. A row played only if the press landed on the
-# 30 px button floating over its thumbnail. The volume could only be dragged along a 100 px slider.
-# And a press that landed on anything that does not ask for focus - a caption, a result row's
-# placeholder, the empty part of a pane, the plain widget behind the player bar - left the box that
-# had the focus holding it, cursor still blinking, while the next keystroke went nowhere near it.
-#
-# All of it is measured with real widgets and real press events. QApplication.sendEvent is how the
-# suite already drives events (section AC sends Enter and Leave with it) and it runs the
-# application's own filters on the way in, which is the path MainApp is installed on as a filter of
-# the whole QApplication. MainApp itself cannot be that filter here - a harness MainApp never ran
-# __init__ and so has no Qt object behind it to install - so the click half of it is held by a real
-# QWidget, and the wiring that puts it on the application is checked in the source below.
+# ==========================================================================
 import textwrap
 
 from PySide6.QtCore import Qt, QPoint, QPointF
@@ -3269,8 +3183,9 @@ def _ag_drain(times=12):
 
 
 def _ag_press(widget, dx=0, dy=0, button=Qt.LeftButton):
-    """A press delivered to this widget at dx, dy away from its middle - the press a click on that
-    spot of it is, without anybody's mouse moving."""
+    """A press delivered to this widget at dx, dy away from its middle - the press a click on that spot of
+    it is, without anybody's mouse moving.
+    """
     local = QPoint(widget.rect().center().x() + dx, widget.rect().center().y() + dy)
     QApplication.sendEvent(widget, QMouseEvent(QEvent.MouseButtonPress, QPointF(local),
                                                QPointF(widget.mapToGlobal(local)),
@@ -3294,11 +3209,9 @@ def _ag_key(widget, key, text="", modifiers=Qt.NoModifier):
 
 class _AgClickFilter(mod.QWidget):
     """MainApp's answer to a click, on an object Qt will accept as an application filter.
-
     The shim cannot simply hold MainApp.eventFilter: that method ends in a bare super() call bound
-    to MainApp itself, which refuses an object that is not one. So the shim makes the same call the
-    real filter makes - MainApp's own click answer - and lets the press through, while the check
-    below reads the wiring that puts that answer on the whole application."""
+    to MainApp itself, which refuses an object that is not one.
+    """
     def eventFilter(self, obj, event):
         if event.type() in (event.Type.MouseButtonPress, event.Type.MouseButtonDblClick):
             mod.MainApp._release_typing_focus(self, obj, event)
@@ -3361,8 +3274,9 @@ class _AgVolumeBoxHarness(mod.QWidget):
 
 
 def _ag_volume_box():
-    """What a typed volume touches: the box, the slider wired to the handler a dragged volume uses,
-    and a stand-in player remembering every number it was handed instead of sending one to an output."""
+    """What a typed volume touches: the box, the slider wired to the handler a dragged volume uses, and a
+    stand-in player remembering every number it was handed instead of sending one to an output.
+    """
     h = _AgVolumeBoxHarness()
     h.volume_val = 100
     h.applied = []
@@ -3499,8 +3413,8 @@ check("AG22 the whole tile answers the press, and only a left one, and the tile 
       and "self.parent_app.play_result(self.video)" in _ag_press_src
       and _source.count("self.setCursor(Qt.PointingHandCursor)") == 1, _ag_press_src)
 
-# The typed number is written by the class layout.py builds, so that class is lifted out of the
-# file it lives in and driven here: what these checks measure is the widget the player bar gets.
+# The typed number is written by the class layout.py builds, so that class is lifted out of the file it
+# lives in and driven here: what these checks measure is the widget the player bar gets.
 _volbox_start = _source.index("        class VolBox(QLineEdit):")
 _volbox_src = textwrap.dedent(_source[_volbox_start:
                                       _source.index("        self.vol_pct = VolBox(", _volbox_start)])
@@ -3563,12 +3477,6 @@ check("AG31 it is the caption's own 50 px again, and the double click that put t
       and "win.vol_slider.setValue(100)" in _volbox_src)
 
 # Everything above hands the box the caret with setFocus(), which is the road the Tab key takes.
-# A click is two events in Qt's own order - measured with QTest, which takes the focus step that
-# QApplication.sendEvent skips: the focus arrives first and says the mouse brought it, and the
-# press that follows it in the same click is answered by QLineEdit itself, which puts the caret
-# where the pointer landed and loses whatever was picked out. The two steps are asked for here in
-# that order, because a click on this box is a request to change the volume and the number has to
-# still be picked out when the second of them is done.
 _ag_typed.vol_pct.setText("73%")
 _ag_typed.vol_pct.clearFocus()
 _ag_drain()
@@ -3607,16 +3515,9 @@ check("AG37 both roads in end at the same pick-out, and the click is remembered 
 
 QApplication.instance().removeEventFilter(_ag_filter)
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AH. A row in the results list that has no stream. bg_fetch can fail on a track the player
-#     walked into on its own - a removed upload, or a row a search page lists that YouTube will
-#     not serve - and when it does, nothing else in the app can notice: the media still on the
-#     player is the finished one whose Ended tick was already spent, and play_result() has just
-#     cleared the two flags that branch waits on. These checks run the real play_result, the
-#     real bg_fetch and the real handler, with only the yt-dlp run and the player clock faked.
-#     A real Qt connection hands a failure raised on a worker thread to the GUI thread; the Sig
-#     stand-in calls the slot back directly, which is the sequence and thread count here.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AH. a row in the list that has no stream")
 
@@ -3659,9 +3560,9 @@ check("AH5 a track that does start pays the skipping allowance back",
 RESOLVE_CALLS.clear()
 app_ah2 = app_that_walks(fail_for={"vid1"})
 app_ah2.play_result(app_ah2.search_results[1])   # the listener clicked that row themselves
-# What a resolution that came back empty raises now is the stream's own signal, not the search's.
-# The listener is not being told their search failed - the search answered, and this one row has
-# no stream - so waiting on the old signal here would only be a wait for nothing.
+# What a resolution that came back empty raises now is the stream's own signal, not the search's. The
+# listener is not being told their search failed - the search answered, and this one row has no stream -
+# so waiting on the old signal here would only be a wait for nothing.
 wait_for(lambda: app_ah2.stream_fetch_failed_signal.calls)
 time.sleep(0.3)
 check("AH6 a track the listener picked is theirs to retry - nothing plays behind their click",
@@ -3727,8 +3628,8 @@ check("AH11a and the listener is told it is that row which has no stream, in red
       app_ah5.status_messages)
 
 
-# `_method_source` lives beside `_source` at the top of the file, where the watchdog checks can
-# reach it too; `_ah_fetch` and `_ah_handler` are the two functions AH reads through it.
+# `_method_source` lives beside `_source` at the top of the file, where the watchdog checks can reach it
+# too; `_ah_fetch` and `_ah_handler` are the two functions AH reads through it.
 _ah_fetch = _method_source("def bg_fetch")
 _ah_handler = _method_source("def _on_stream_fetch_failed")
 check("AH12 bg_fetch reports a failed resolution to that handler, saying whether the player made the pick",
@@ -3754,27 +3655,9 @@ check("AH16 nowhere on the play path is a row that would not resolve still repor
        "self._on_status_update" in _ah_handler))
 unpatch()
 
-# ============================================================================
+# ==========================================================================
 # AI - a search row that names no title is still a row, and it is still named
-# ============================================================================
-# A results window died mid-draw on the installed build. The crash log said it plainly:
-#
-#   File "GUI Source Code/yt_msd_gui.pyx", line 3713, in yt_msd_gui.MainApp.lazy_load_visible_results
-#   File "GUI Source Code/yt_msd_gui.pyx", line 3607, in yt_msd_gui.MainApp.build_result_ui
-#   AttributeError: 'NoneType' object has no attribute 'replace'
-#
-# Line 3607 is `cb = QCheckBox(f"{title.replace('&', '&&')}")`, and `title` came from
-# `video.get('title', 'Unknown')` - which supplies its default only when the key is *missing*. yt-dlp
-# answers some rows with the key there and nothing in it: the withdrawn upload a playlist still
-# lists, a video this client was not allowed to read the name of, and the sparse search answer AB9
-# already knows YouTube serves. So the row reaching the row builder carried `title: None`, and the
-# first thing done with it was a string method. (AI Readme gotcha 55.)
-#
-# What is proved below is the answer the program now keeps: `entry_display_title` names a row out of
-# whatever it does name - title, then fulltitle, then its channel, then its id - and hands back a word
-# the label makers can use for every row it is given, including one that is not a row at all. The row
-# that killed the window is then drawn by the real row builder and the real queue-item builder, which
-# is the site of the crash rather than a stand-in for it.
+# ==========================================================================
 print("=" * 72)
 print("AI. a search row with no title, and the word it is drawn with")
 
@@ -3876,10 +3759,9 @@ check("AI16 the helper is the program's own, held by the module that reads searc
       [module.__name__ for module in seam.owners('entry_display_title')])
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AJ. the fetched thumbnails are kept at the size a row paints them, the cache is
-#     sized in what they cost, and a new search drops the ones it replaced.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AJ. a fetched thumbnail is kept at the size the row paints it")
 
@@ -4005,14 +3887,9 @@ check("AJ12 no row starts a thread of its own, and a fetch for a replaced list s
 check("AJ13 closing the window cancels the thumbnail fetches still queued",
       "_thumb_pool.shutdown(wait=False, cancel_futures=True)" in _source[_source.index("def shutdown_for_exit"):][:1500])
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AK. every picture a fetch finishes gets painted. AJ wrote down what the fetch
-#     path was meant to do and left the two things that made thumbnails come and
-#     go untested: a download that landed while its row was scrolled out was
-#     thrown away, so the row rebuilt out of nothing sat grey; and the cache was
-#     read and marked by the fetch threads while the GUI thread walked it to trim
-#     it, which raises, in a thread whose exceptions nobody ever reads.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AK. a finished fetch paints, out of the cache the second time, under one lock")
 
@@ -4059,12 +3936,9 @@ def _ak_jpeg(seed):
 
 def _ak_wired(app):
     """Plays the part of the connection a real window gets from bootstrap.py.
-
-    An app built with __new__ cannot have its thumbnail signal connected - Qt refuses
-    with "Signal source has been deleted", because __init__ never ran - so the fetch's
-    emit is caught here and handed to the slot the real window connects. On the GUI
-    thread that is exactly what the real connection does. A check that never looked at
-    the emit is the shape this bug had: nothing painted, nothing failed.
+    An app built with __new__ cannot have its thumbnail signal connected - Qt refuses with "Signal
+    source has been deleted", because __init__ never ran - so the fetch's emit is caught here and
+    handed to the slot the real window connects.
     """
     app.thumbnails_loaded_signal = _AK_Emits(app)
     return app
@@ -4161,9 +4035,11 @@ _ak_calls5 = []
 
 
 def _ak_superseded_urlopen(payload, calls, app):
-    """The download answering, with a new search landing while it was in flight - the
-    moment the generation check exists for. Raising the generation before the fetch was
-    asked would prove nothing: the number it compares is the one it read on the way in."""
+    """The download answering, with a new search landing while it was in flight - the moment the
+    generation check exists for.
+    Raising the generation before the fetch was asked would prove nothing: the number it compares is
+    the one it read on the way in.
+    """
     def _spy(request, *args, **kwargs):
         calls.append(request)
         app._drop_thumbnail_cache()
@@ -4182,8 +4058,8 @@ check("AK5 a fetch superseded by a new search mid-download emits nothing, paints
       and not _ak_stale.thumbnail_cache and _ak_stale._thumbnail_labels["akStale"].pixmap().isNull(),
       (len(_ak_calls5), _ak_stale.thumbnails_loaded_signal.emitted, len(_ak_stale.thumbnail_cache)))
 
-# The boxes are made on the GUI thread: what is being watched here is one cache being
-# read, added to and trimmed by four threads at once, not Qt painting off the GUI thread.
+# The boxes are made on the GUI thread: what is being watched here is one cache being read, added to and
+# trimmed by four threads at once, not Qt painting off the GUI thread.
 _ak_boxes = [mod.cover_thumbnail(_aj_arriving(_i)) for _i in range(60)]
 _ak_shared = _ak_wired(_aj_app(with_label=False))
 for _i in range(40):
@@ -4242,14 +4118,9 @@ check("AK8 the burst of pictures a scroll asks for is answered by a named pool o
       and _AK_WORKERS >= 8,
       ("max_workers=THUMBNAIL_FETCH_WORKERS" in _ak_bootstrap, "max_workers=4" in _ak_bootstrap, _AK_WORKERS))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AL. a row built for a track the app has already fetched is painted when it is
-#     built. A scroll down and back tears every row in the pane down and builds it
-#     again out of nothing, grey, and sends each one to the fetch pool for a picture
-#     the cache was holding - which is the whole pane going grey for two seconds and
-#     then filling in. The pane is a real scroll area shown off every screen here,
-#     because the pass under test decides what to build by reading real geometry.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AL. a rebuilt row wears the picture the cache already has, on the spot")
 
@@ -4342,7 +4213,6 @@ check("AL5 a prefetch is allowed to fetch the row it is ahead of, and what it ge
 
 class _AL_Pane:
     """The results pane the lazy pass works on, holding only what that pass reads.
-
     A real QScrollArea shown off every screen: the pass decides what to build and what to prefetch
     from the placeholders' geometry, and a widget that was never laid out has no geometry to read.
     """
@@ -4416,16 +4286,7 @@ check("AL7 the rows on screen are asked for ahead of the prefetch, and the prefe
       and _al_prefetch[0] == "alP%02d" % len(_al_built),
       (_al_asked[:len(_al_built) + 2], _al_prefetch[:4]))
 
-# AL8-AL10: the rows already on screen, built, and still wearing nothing. A row is only ever
-# asked for once when it is built, so anything that went wrong with that one ask - a reset
-# connection, a fetch cancelled by the search that replaced the list, a picture trimmed out from
-# under a row that stayed on screen - left the row grey until the listener scrolled it out of the
-# pane and back to make it build again. The pass now asks again for the rows it can see, and the
-# three reasons not to ask are the ones that would make it a storm.
-# The pass is run again on the pane AL6 ran it on: the rows it built there are still built and
-# still without a picture, and a second pass is exactly what a scroll of the same pane is. (A
-# second pane of this shape is not to be had: closing the first one's area once a second one
-# exists faults inside Qt - the harness's problem, not the program's.)
+# AL8-AL10: the rows already on screen, built, and still wearing nothing.
 _al_pane._thumb_fetch_pool.submitted.clear()       # the pass above asked when it built these rows
 _al_pane.lazy_load_visible_results()
 _al_swept = _al_pane.asked_ids()
@@ -4452,18 +4313,9 @@ check("AL10 and the same two rows are asked for again once the failure has had i
       set(_al_owed[:2]) <= _al_reasked and _al_owed[2] not in _al_reasked, sorted(_al_reasked)[:6])
 _al_pane.results_area.close()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AM. the same picture is asked for once, tried three times, and then rested on.
-#     The report is that a whole window of thumbnails went grey at once and two or
-#     three stayed grey for the rest of the session. Three things made that. A row is
-#     built again every time it scrolls back into view, and every one of those builds
-#     sent its own request for a picture a prefetch was already downloading, so one
-#     scroll spent a dozen requests on six pictures and the workers were busy with
-#     duplicates while the rows on screen waited. A download that failed once was
-#     never asked for again, for the life of the session, for that track. And a
-#     search burst eats one or two of a dozen near-simultaneous requests, which is
-#     the pattern that greys a window and is over by the next second.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AM. the same picture is claimed once, tried three times, and then rested on")
 
@@ -4474,8 +4326,9 @@ import urllib.request as _AM_request          # the module the entry point downl
 
 
 class _AM_Download:
-    """The download, counted, that answers with a cut socket the first `fails` times and a real
-    JPEG after that - the shape of a search burst that eats one or two of its own requests."""
+    """The download, counted, that answers with a cut socket the first `fails` times and a real JPEG after
+    that - the shape of a search burst that eats one or two of its own requests.
+    """
 
     def __init__(self, fails, payload):
         self.fails, self.payload, self.calls = fails, payload, []
@@ -4570,23 +4423,9 @@ check("AM8 the tries, the wait and the rest are constants the program holds, not
       and 0 < _AM_WAIT <= 1.0 and 4 <= _AM_REST <= 30,
       (_AM_ATTEMPTS, _AM_WAIT, _AM_REST))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AN. the asks a stream resolution is given, and what an answer has to pass before
-#     it is played. The report is "check your internet connection" over a video that
-#     plays fine the second time it is clicked. Two things made that: one yt-dlp run
-#     was all a resolution ever got, and the reason yt-dlp gave was thrown away. So the
-#     reason decides - a failure of the wire between this machine and YouTube is asked
-#     again after a short wait, a failure of the answer is asked again after a beat
-#     because it is a fresh request either way, and a failure of the track is not asked
-#     again at all - and a row that has no stream stopped being reported as a failed
-#     search (AH6a, AH11a, AH16).
-#     Which asks are worth making was measured by opening the answers in libVLC itself,
-#     which is the only judge that matters (AN7-AN9b): a client that resolves every row
-#     and plays none of them, and a client that plays every row it resolves, turned out
-#     to be different clients. That is also why nothing is handed to the player until it
-#     has been fetched once with the one header the player will carry (AN10-AN13) - a
-#     dead link looks like a success to everything upstream of the speaker.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AN. the asks a stream resolution is given, and what an answer has to pass first")
 
@@ -4594,8 +4433,9 @@ import yt_msd.ytdlp.runner as _AN_runner
 
 
 class _AN_FakeRun:
-    """The yt-dlp run, answered from a list of what it would hand back or raise, and counted -
-    each answer records the timeout that ask was given and the arguments it was asked with."""
+    """The yt-dlp run, answered from a list of what it would hand back or raise, and counted - each answer
+    records the timeout that ask was given and the arguments it was asked with.
+    """
 
     def __init__(self, answers):
         self.answers, self.timeouts, self.args = list(answers), [], []
@@ -4615,7 +4455,6 @@ _AN_STREAM2 = {"url": "https://video.invalid/asked-again.m4a", "http_headers": {
 
 class _AN_FakeCheck:
     """The preflight a stream URL is given, answered from a list of verdicts and recorded.
-
     Each call records the link and the User-Agent it was asked about, which is how the checks know
     the answer was fetched with the same header the player is going to be handed and not with
     something more flattering.
@@ -4630,9 +4469,11 @@ class _AN_FakeCheck:
 
 
 def _an_resolve(answers, verdicts=None):
-    """What resolve_stream_url makes of a run that answered like `answers` and links that answered
-    the preflight like `verdicts`, with the wait between asks shortened to the fact of a wait rather
-    than the length of one. The fourth thing it hands back is what was preflighted, in order."""
+    """What resolve_stream_url makes of a run that answered like `answers` and links that answered the
+    preflight like `verdicts`, with the wait between asks shortened to the fact of a wait rather
+    than the length of one.
+    The fourth thing it hands back is what was preflighted, in order.
+    """
     _fake, _check = _AN_FakeRun(answers), _AN_FakeCheck(verdicts or [])
     _saved = (_AN_runner.run_yt_dlp_json, _AN_runner.STREAM_RETRY_SECONDS,
               _AN_runner.stream_url_answers)
@@ -4697,15 +4538,7 @@ check("AN6 every ask after the first is given a shorter patience, so a dead conn
 
 # `Requested format is not available` is not the wire and not the track's own fault either: it is the
 # ask having nothing to hand over, and it is measured (see STREAM_PLAYER_CLIENTS in the runner) as the
-# answer behind most of the "it failed, I clicked it again and it played" reports. So one track is
-# asked about more than once, and the ask that gets played is the one that came back with something
-# the player is allowed to fetch.
-#
-# `No video formats found!` is in this list because leaving it out was the second half of the bug:
-# it is what yt-dlp 2026.12.06 prints when the client asked has nothing to give, and the marker the
-# list carried instead - "no formats found" - does not appear in it. An ask that answered that way
-# was read as YouTube's verdict about the track, the ladder stopped with it, and the row was reported
-# unplayable without the client that answers ever being asked.
+# answer behind most of the "it failed, I clicked it again and it played" reports.
 _AN_ASK_ANSWERS = [_AN_TRACK[0],
                    "ERROR: [youtube] anVid: The page needs to be reloaded.",
                    "ERROR: [youtube] anVid: no formats found",
@@ -4750,10 +4583,7 @@ check("AN9b an answer with nothing to give is re-asked sooner than a failure of 
 
 # A link that resolves is not the same thing as a stream. Measured again on 28 Dec 2026: `android_vr`
 # answered all four rows and the player opened none of them - three of its links were 403 to the one
-# header the player is given, and the fourth answered that GET 206 and still opened nothing. An answer
-# like that is worse than a refusal, because the app believes it, so no answer is played until it has
-# been fetched with the header the player will carry - and what that buys is the 403s, which are most
-# of them, not the last one.
+# header the player is given, and the fourth answered that GET 206 and still opened nothing.
 _an_dead = _an_resolve([_AN_STREAM, _AN_STREAM2], verdicts=[False, True])
 check("AN10 a stream URL that will not answer the player's own header is not played - the track is asked again, and the second link is",
       len(_an_dead[0].args) == 2
@@ -4829,18 +4659,9 @@ check("AN13 what a link is asked is one ranged GET, carrying the one header the 
       and f"STREAM_PREFLIGHT_BYTES = {_AN_runner.STREAM_PREFLIGHT_BYTES}" in _source,
       {_what: _v[1] for _what, _v in _AN_VERDICTS.items()})
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AO. a reload spends a try, and only listening hands it back
-#
-#     X29, Z20c and Z48b ask what the listener is left holding. These ask what the program
-#     decides about its own allowance for self-healing, because the loop that made a phone's
-#     player churn once every few seconds was exactly this: a stream that had been re-resolved
-#     counted as a stream that had got better, so the tries the watchdog holds in reserve were
-#     handed back by the very reload that spent them, and a track nobody could hear re-resolved
-#     itself for as long as it stayed in the player. A resolved URL is not proof of anything.
-#     What proves something is the fresh media carrying the listener on past the point at which
-#     it was reloaded - which only _watch_stream_liveness is in a position to see.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AO. a reload spends a try, and only listening hands it back")
 patch_resolve()
@@ -4935,19 +4756,9 @@ check("AO6b the allowance is only ever handed back where a position was heard mo
       (_source.count("self._note_stream_renewed_ok(ms)"),
        _source.count("self._stream_refetch_attempts += 1")))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AP. media the player could not open is handed back, and only then called dead
-#
-#     AN asked what a stream resolution is allowed to do; AO what a reload is worth. Both are built
-#     on there being something to watch - a position, an answer, a try spent. This is the case none of
-#     them can see because it never produces anything: a link that answers the preflight and is then
-#     refused by the player, which reports no position ever and sits in Ended or Opening while the
-#     listener hears nothing. Measured on 11 Dec 2026 on this machine - six freshly resolved links
-#     handed to libVLC through the app's own hand-off, muted - the first attempt opened nothing on
-#     four of the six, each ending inside a second without ever leaving NothingSpecial, while the same
-#     link handed over again 1.5 s later opened all six. Fetching the playlist first changed nothing
-#     (0 of 3), and so did naming the demuxer: the link is fine, and the moment is what it wants.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AP. media the player could not open is handed back, and only then called dead")
 patch_resolve()
@@ -4957,20 +4768,7 @@ RESOLVE_CALLS.clear()
 def never_opened_app(state=None, handoff=2.0, tries=0, seen=0, moved=None, carried=None,
                      played=False, url="https://example.test/minted"):
     """Media handed to the player `handoff` seconds ago that has never reported a position.
-
-    `seen` is the largest position this media has ever reported. `moved` is whether it ever handed
-    out a position above zero, and `carried` is how far into it the player ever took the listener -
-    the two are asked separately because the honest answer in the program is computed rather than
-    handed in: measured on 11 Dec 2026, libVLC holds a stream at position 0 - reporting Playing, with
-    its length known - for one and a half to nearly three seconds, whether it is about to carry the
-    music or about to fall over to Ended, and a link it refuses can hand out a few hundred milliseconds
-    before it gives up. So a position above zero settles nothing on its own and `carried` is what
-    settles it: in the program `_watch_stream_liveness` keeps the largest position heard, and
-    STREAM_CARRIED_MS is the line. `carried` defaults to `seen`, which is the honest default - the
-    largest position reported is as far as the listener was carried - and is only given its own value by
-    the checks that need the two to disagree. `_has_played_current` is left False the way a freshly
-    picked track leaves it, so the ended handling in update_player_ui stays out of these checks exactly
-    as it stays out of the real one.
+    `seen` is the largest position this media has ever reported.
     """
     app = stream_app(state=state or mod.vlc.State.Ended, ms=0, url=url)
     app._stream_seen_ms = seen
@@ -5076,16 +4874,7 @@ check("AP12 the verdict is asked on every tick before any of the position rules,
       (_wsl.index("if self._watch_the_media_that_never_opened(state, ms):"),
        _wsl.index("if state != vlc.State.Playing:")))
 # AP13-AP15b are the two regressions this watchdog made in a single day, both measured rather than
-# guessed. Recording libVLC's state every 16 ms across a first open and the retry of the same link
-# showed a stream it has opened sitting at position 0, reporting Playing, for one and a half to nearly
-# three seconds; and it showed that a hand-back is itself a hand-off whose first reported state is the
-# NothingSpecial this verdict reads as a refusal, so spacing hand-backs off the hand-off alone had the
-# second going ahead on top of the open the first had just started. Reacting to the first of those by
-# exempting any Playing tick then took the retry away from the refused link it exists for: the media
-# that reports Playing at 0 and falls to Ended went straight to a re-resolution, the track's allowance
-# went with it, and the listener was left stopped at the top of the track with music that would start
-# the moment they pressed Play. AP13 to AP13c are the shape the rule settled on, written to be awkward
-# to swing back the other way.
+# guessed.
 app = never_opened_app(handoff=mod.STREAM_OPEN_TIMEOUT + 5, seen=12345)
 check("AP13 a media that has been carried is outside this verdict for good - a resumed track, whose hand-off is an hour old, included",
       app._watch_the_media_that_never_opened(_ended, 0) is False
@@ -5159,21 +4948,9 @@ check("AP18 the questions these verdicts ask are each asked in one place - has t
        _source.count("self._stream_has_been_carried()")))
 unpatch()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AR. who owns a fault: the free try, or the expensive one
-#
-#     AP is the rule; this is the ordering the rule needs, and it is what the listener's own report was
-#     about - "it fetches, sits at 0:00 saying Playing, and immediately re-fetches", then stopped with the
-#     play button as the only way out. Three verdicts in this block can look at the same refused link, and
-#     whichever one speaks first spends the track's allowance of re-resolutions on it. Measured on 11 Dec
-#     2026, the stall clock armed by the first Playing tick convicted a media sitting at position 0 eight
-#     seconds after that tick and told the listener to press Play; the ending of a refused link reaches the
-#     auto-recovery on the first tick that reports it, long before the moment and a half the free try waits
-#     for; and either of them marked the media dead, which is the one thing that takes it out of the free
-#     try's hands for good. What the allowance was for - a stream that carried the listener and then gave
-#     out - never got spent, because the loop spent it all on media that had never handed out a
-#     millisecond and needed nothing but the link it already had pointed at it again.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AR. a fault that the free try owns is not spent on a re-resolution")
 patch_resolve()
@@ -5250,11 +5027,7 @@ check("AR9b and a track that was carried the whole of its own length is still fi
 RESOLVE_CALLS.clear()
 
 # AR10-AR14 are the floor under all of this, and they are the listener's own report: the track started,
-# made no sound, and was re-fetched about a second later. That second is the cost of one stream ask (5.0 s
-# to 6.3 s measured on 11 Dec 2026) spent on a fault the free try answers - which it is spent because the
-# refused open handed out a few hundred milliseconds of position, and every rule here read that as a stream
-# the listener had been hearing. A position above zero is not being carried, and from here the two are
-# different questions: STREAM_CARRIED_MS decides the second one.
+# made no sound, and was re-fetched about a second later.
 app = never_opened_app(handoff=2.0)
 app.vlc_player.ms = 400
 app.vlc_player.length = 225000
@@ -5325,9 +5098,7 @@ RESOLVE_CALLS.clear()
 # PLAYING and still refetch - you hear half a second of music, then a pause and then starts over again."
 # Half a second of music is under STREAM_CARRIED_MS, so that media was being treated as a refused open
 # and handed straight back to the player - which stops a stream that had begun, and the hand-back lands
-# as the track starting over. Position is not the whole of the test: the player saying Playing with time
-# under it is its own word that music was coming out, and that word retires the free try however little
-# of the track it had reached.
+# as the track starting over.
 app = never_opened_app(handoff=2.0, seen=500, carried=500, played=True)
 app.vlc_player.ms = 500
 app.vlc_player.length = 225000
@@ -5356,22 +5127,9 @@ check("AR16b a position handed out WITHOUT the player ever saying Playing is sti
 RESOLVE_CALLS.clear()
 unpatch()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AS. whose player is it: a track the listener has replaced drops its ask
-#
-#     The listener's own report, and it is the nastiest kind because it is the player doing the wrong
-#     thing at the moment he is looking at it: "the previously playing song now overrides manually
-#     started tracks on start - if the user manually started a track, that previously playing track needs
-#     to drop its fetch." A manual pick writes the new video id into _pending_fetch_id at once, and the
-#     media on the player is not replaced until that fetch lands - a second or so when nothing was
-#     warmed. Throughout that window `_loaded_stream` is still the track he just replaced, and every
-#     automatic recovery in the playback block reads `_loaded_stream`. Two of them could still move:
-#     `_renew_loaded_stream`, which writes its OWN track's id into `_pending_fetch_id`, so the recovery
-#     that spoke last owned the player and it was the old track's; and `_hand_the_stream_over_again`,
-#     which calls set_media and play without asking anybody. The block already had a guard for this
-#     shape, but it only asked whether a fetch was in flight - and a reload of the old track that starts
-#     after the pick is not in flight yet, it is just about to be.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AS. a track the listener has replaced drops its ask")
 patch_resolve()
@@ -5423,11 +5181,7 @@ check("AS4b and a reload of the track that DOES own the player still happens, co
       (RESOLVE_CALLS, app._stream_refetch_attempts))
 RESOLVE_CALLS.clear()
 
-# A claim on the player has to die with the ask that made it. `_pending_fetch_id` now stands the whole
-# watchdog down, so a pick whose resolution failed for good - the row YouTube would not answer for, the
-# dead row at the end of an auto-advance's allowance - would leave that claim sitting there naming a
-# track that is never coming, and the media actually on the player would be unable to reload itself for
-# the rest of the session: a stopped track with a Play button that does nothing.
+# A claim on the player has to die with the ask that made it.
 app = never_opened_app()
 app._pending_fetch_id = "vid9"
 app.search_results = []
@@ -5459,26 +5213,9 @@ check("AS5d and the track actually on the player can look after itself again the
 RESOLVE_CALLS.clear()
 unpatch()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # AQ. the click does not wait on the ask
-#
-#     The listener's own report, and it is the useful kind of report: the read-ahead "seems to always
-#     work quickly" - the next track, and whatever was resolved ahead of a first click too. The reason
-#     is simple and so is the measurement beside it. A track whose URL has already been resolved starts
-#     when libVLC has opened it; a track nobody read ahead for starts when yt-dlp has answered, and the
-#     app's own ask was timed on 11 Dec 2026 at 5.9 s and 6.3 s on two rows. Nothing tried on the
-#     command line made that shorter - --extractor-args player_skip=webpage (6.5 s, 5.7 s), the same
-#     with js_configs skipped too (6.8 s, 6.6 s), and dropping the -J dump for --get-url (7.1 s, 6.4 s)
-#     all answered no sooner than the plain ask, because the wait is YouTube's player API rather than
-#     yt-dlp reading its own bookkeeping. Only asking over IPv4 bought anything: 5.0 s and 5.3 s for
-#     the same answers, the same itags, the same preflight. What did move the ask, four and a half weeks
-#     later, was asking a different player: 2.4-5.1 s as `visionos` against 3.9-8.5 s as `web_embedded`
-#     (see STREAM_PLAYER_CLIENTS), which is a client rather than a flag, and no reason to stop warming.
-#
-#     So the way to make a first click quick is not a quicker ask. It is the trick the changeover has
-#     always used, moved in front of the click: ask as the results land, and when a click arrives while
-#     an ask for that row is still running, wait on the one running instead of starting a second.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 print("=" * 72)
 print("AQ. the click does not wait on the ask")
 check("AQ1 the stream ask is asked over IPv4, the one flag measured to make it shorter, and is otherwise still the ask the player's answer depends on",
@@ -5620,4 +5357,3 @@ print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:
     print("FAILED: " + "; ".join(FAILS))
     raise SystemExit(1)
-

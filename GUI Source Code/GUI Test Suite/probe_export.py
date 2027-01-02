@@ -1,23 +1,4 @@
-"""The export-package regression harness.
-
-Sections EX-A..EX-H cover the export/import half of `GUI Source Code/yt-msd-gui.pyw`: what may
-leave a machine in a yt-msd package and what must not, the `export.yaml` manifest that describes a
-package and the hand-written YAML helpers that write and read it, the folder walk that copies music
-into the archive, the archive names that keep two folders of the same name both survivable, reading
-a package back, putting its music somewhere that is not inside itself, and the window that asks for
-all of it.
-
-Recipe (AI Readme section 20): same as probe_playback and probe_sync - the `.pyw` is copied to a
-throwaway `.py` in this folder's `copy/` and imported, and the functions are driven directly.
-Nothing is written into the entry point by hand; anything replaced goes through harness_seam.py.
-
-One relaxation, bounded the way probe_sync bounds its own: this suite writes files, but only fixture
-folders under `copy/export_fixture/`, rebuilt at the start of every run and deleted again at the end.
-No check writes to Downloads, to the app's own config folder, to the music library, or to any folder
-the suite did not build. Where a helper's answer is a path outside those fixtures - the "that machine
-does not have this folder any more" fallback in music_import_destination - the check reads the string
-and never follows it.
-"""
+"""The export-package regression harness."""
 import ast
 import importlib.util
 import json
@@ -43,9 +24,9 @@ _spec = importlib.util.spec_from_file_location("yt_msd_export_under_test", TMP_P
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
 
-# Everything this suite replaces goes through the seam, never by writing into the entry
-# point. Writing there lands on a re-exported copy that nothing calls once a name has
-# moved into yt_msd.*, and the check then passes while testing nothing.
+# Everything this suite replaces goes through the seam, never by writing into the entry point. Writing
+# there lands on a re-exported copy that nothing calls once a name has moved into yt_msd.*, and the
+# check then passes while testing nothing.
 import harness_seam as seam
 
 seam.install(mod, SRC_DIR)
@@ -64,9 +45,9 @@ def check(label, cond, detail=""):
         print(f"FAIL {label} {detail}")
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Fixtures: everything this suite writes lives here, and goes away at the end
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 FIXTURE_ROOT = Path(COPY_DIR) / "export_fixture"
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)
 FIXTURE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -88,9 +69,9 @@ def touch(folder, name, body=b"fake track bytes"):
     return path
 
 
-# ===========================================================================
+# ==========================================================================
 # EX-A: the vocabulary a package is known by
-# ===========================================================================
+# ==========================================================================
 check("EX-A1 a package is export.yaml, config/gui-config.json and sync/sync-chains.json - those three names are how it is recognised",
       (mod.EXPORT_MANIFEST_NAME, mod.EXPORT_CONFIG_ENTRY, mod.EXPORT_SYNC_ENTRY)
       == ("export.yaml", "config/gui-config.json", "sync/sync-chains.json"),
@@ -104,9 +85,9 @@ check("EX-A4 the folder walk refuses to carry the folders Windows keeps in a mus
       {"$recycle.bin", "system volume information", "__pycache__", ".git"} == set(mod.EXPORT_SKIP_DIRS),
       sorted(mod.EXPORT_SKIP_DIRS))
 
-# ===========================================================================
+# ==========================================================================
 # EX-B: what may leave - build_exported_config's three cases
-# ===========================================================================
+# ==========================================================================
 LIVE = {
     "format": "flac", "bitrate": "320", "last_search": "moon over Miami",
     "folders": [r"D:\Music"], "volume": 61,
@@ -154,9 +135,9 @@ check("EX-B9 a fresh config is built afresh every time, so one export cannot lea
       mod.default_export_config().get("format") == "mp3",
       mod.default_export_config().get("format"))
 
-# ===========================================================================
+# ==========================================================================
 # EX-C: export.yaml - written by hand, read back by the program
-# ===========================================================================
+# ==========================================================================
 _MUSIC_ENTRIES = [
     {"name": "Album One", "archive_path": "music/Album One",
      "source_path": r"C:\Music\Album One", "subfolders": True},
@@ -192,9 +173,9 @@ check("EX-C8 every music folder in the package is listed with where it came from
 check("EX-C9 a package with no music writes an empty list and reads back an empty list",
       _both_manifest.get("music_folders") == [], _both_manifest.get("music_folders"))
 
-# ===========================================================================
+# ==========================================================================
 # EX-D: the name a folder takes inside the archive
-# ===========================================================================
+# ==========================================================================
 check("EX-D1 characters a path cannot hold become underscores rather than being dropped",
       mod.sanitize_archive_name('Album: "Live"/2024') == "Album_ _Live__2024",
       mod.sanitize_archive_name('Album: "Live"/2024'))
@@ -221,9 +202,9 @@ check("EX-D7 a folder with an illegal name is sanitised before it is made unique
       mod.unique_music_archive_name(r"C:\a\b:c", set()) == ("music/b_c", "b_c"),
       mod.unique_music_archive_name(r"C:\a\b:c", set()))
 
-# ===========================================================================
+# ==========================================================================
 # EX-E: the walk that copies a music folder into the archive
-# ===========================================================================
+# ==========================================================================
 WALK = fixture("walk")
 touch(WALK, "top.mp3")
 touch(WALK, "deep/inner.mp3")
@@ -259,9 +240,9 @@ check("EX-E6 the archive keeps the folder's own shape under the name it was give
 check("EX-E7 a skipped folder never reaches the archive, so a package cannot carry a recycle bin",
       not any(any(skip in name.lower() for skip in mod.EXPORT_SKIP_DIRS) for name in _names), _names)
 
-# ===========================================================================
+# ==========================================================================
 # EX-F: a package built by these functions, read back by them
-# ===========================================================================
+# ==========================================================================
 PACKED = fixture("packed") / "Live Set"
 touch(PACKED, "b.mp3")
 touch(PACKED, "set/a.mp3")
@@ -376,9 +357,9 @@ check("EX-F14 a package with no record of where a folder came from still gets it
       == os.path.join(os.path.expanduser("~"), "Downloads", "yt-msd Import", "a_b_bad"),
       mod.music_import_destination("", r"a/b:bad"))
 
-# ===========================================================================
+# ==========================================================================
 # EX-G: the window that asks for a package
-# ===========================================================================
+# ==========================================================================
 _QT_APP = QApplication.instance() or QApplication([])
 _dlg = mod.ExportDialog()
 
@@ -434,9 +415,9 @@ check("EX-G10 the window keeps the app that opened it under its own name, so Qt'
 
 
 
-# ===========================================================================
+# ==========================================================================
 # EX-H: the seam - a replacement lands where these functions read it
-# ===========================================================================
+# ==========================================================================
 seam.patch("yaml_dump", lambda data, indent=0: "written by the harness\n")
 _patched_manifest = mod.build_export_manifest_text(True, False, False, [])
 check("EX-H1 a manifest is written with the YAML helper the program actually calls, not with a copy the harness left standing",

@@ -1,15 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// Which track plays next, and what "next" means. The desktop has had this for as long as it has played
-// playlists: a shuffle that picks out of the tracks not played yet, a Previous that walks back through the
-// order shuffle made, and a "stop after current" button with three states. This is the same behaviour, in
-// plain Kotlin, with no Android and no player in it, so the rules can be checked without a phone - and so the
-// window is a reader of these rules rather than the place they live.
-//
-// The words are the desktop's own words (`set_stop_after_current` and `_finish_stop_after_current` in
-// `yt_msd_gui.pyx`): a phone that says something else about the same control is two programs describing one
-// control differently, which is how a manual and a support answer stop agreeing.
+// Which track plays next, and what "next" means.
 package mkd.ytmsd.phone
 
 import kotlin.random.Random
@@ -64,11 +56,8 @@ object PlaybackWords {
 
     /**
      * The now-playing sheet's two small lines.
-     *
-     * They are the two lines of the sheet's own status block: what is playing, and what comes after it. The
-     * second one has no answer while shuffle is on - a shuffle's next is one of the tracks not played yet,
-     * picked when the track now playing ends, so a phone that named one would be naming a guess. The line
-     * says the reason instead of the guess, in the same words the shuffle's own press says it in.
+     * They are the two lines of the sheet's own status block: what is playing, and what comes after
+     * it.
      */
     fun nowPlayingWords(what: String): String = "Now playing: $what"
     fun upNextWords(what: String): String = "Up next: $what"
@@ -80,22 +69,16 @@ object PlaybackWords {
 }
 
 /**
- * One file of the pool a shuffle draws out of when the phone shuffles across tabs: the chain it belongs to
- * and the row that chain's tab shows for it.
- *
- * The chain is named and not implied, because the same recording name can exist on two PCs - `Sermon 12.mp3`
- * on the study PC and on the study PC's twin - and a shuffle that picked by name alone would play one and
- * check the row of the other.
+ * One file of the pool a shuffle draws out of when the phone shuffles across tabs: the chain it belongs
+ * to and the row that chain's tab shows for it.
  */
 data class PoolRow(val chainKey: String, val track: Track)
 
 /**
  * The session's names when a shuffle draws out of every chain tab.
- *
- * [PlayQueue] names the tracks it walks as strings, and the window reads that list by position, so a pool
- * spanning tabs needs a name that carries its tab in it: the chain key, the separator, the file's own name.
- * A chain key is `ip:port:code` and a file name is a file name, so the two are told apart by the separator
- * and not by shape.
+ * [PlayQueue] names the tracks it walks as strings, and the window reads that list by position, so a
+ * pool spanning tabs needs a name that carries its tab in it: the chain key, the separator, the file's
+ * own name.
  */
 object ShufflePool {
 
@@ -115,21 +98,14 @@ object ShufflePool {
 }
 /**
  * The host's file list as a playing session.
- *
- * [names] is the list the host named, in the host's order. [index] is where the session is standing, and -1
- * means a track has not been started yet. Under shuffle, `history` is the order the session has played in,
- * which is what makes Previous mean "the one I heard before this one" and not "the one above it in the list".
+ * [names] is the list the host named, in the host's order.
  */
 class PlayQueue(names: List<String>, private val random: Random = Random.Default) {
 
     /**
      * The tracks this session plays out of, in the order the list on the screen shows them.
-     *
-     * It is a `var` and not a `val` because the list a phone is playing out of is the list on its screen,
-     * and the screen has more than one list: the tabs are one per chain. A session that was built once, out
-     * of an empty list, and never given the rows that arrived, has nothing to walk - which is the whole of
-     * "Prev/Next doesn't work, it says there are no other files that can be played", and why [reseed]
-     * exists.
+     * It is a `var` and not a `val` because the list a phone is playing out of is the list on its
+     * screen, and the screen has more than one list: the tabs are one per chain.
      */
     var names: List<String> = names
         private set
@@ -146,41 +122,16 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     /** The tracks played in shuffle order, oldest first. The desktop keeps this the same way. */
     private val history = mutableListOf<Int>()
 
-    /**
-     * The state the square was standing on when a car's drive took it off, or null when nobody took it.
-     *
-     * It lives here and not in the process because the square is the session's state, and a session is what a
-     * drive is: the square's three states, the cycle through them, and the keeping of a state that was stood
-     * aside for the length of a drive are one thing, and one place.
-     */
+    /** The state the square was standing on when a car's drive took it off, or null when nobody took it. */
     private var stopAfterSetAside: StopAfter? = null
 
     val size: Int get() = names.size
 
     /**
      * Change the list this session plays out of, standing on [keep] when the new list holds it.
-     *
-     * The session's own settings - shuffle, stop-after-current - are kept, because they are the person's
-     * settings and not the list's: switching from one chain's tab to another is not a person asking for
-     * shuffle to be turned off. The shuffle's order is rebuilt, because an order made out of one chain's
-     * tracks is not an order over another chain's tracks, and standing on the track that is playing, when
-     * the new list holds it, is what keeps a track playing across a switch.
-     *
-     * A new list that does not hold the track the session stands on takes it on at the end of itself. A word
-     * typed into the search box takes rows off the screen; it is not a person asking the track that is
-     * playing to stop being the track they are standing on, and a session that answered by standing on
-     * nothing is a bar that has stopped knowing what it is playing - which is what a rotation did to a
-     * phone with a search word typed in. The rows on the screen keep the numbers they had; the standing
-     * track is the one extra name, at the end, where a Next that has walked the visible rows comes back
-     * around to it.
-     *
-     * What the shuffle has played carries over the same way, as names and not as numbers. A sync fills the
-     * list on the screen a file at a time, and every file that lands runs through here: a session that threw
-     * its order away on each one of them is a shuffle that starts again with the tracks it has just played,
-     * and a bar whose Previous says nothing came before this one in the middle of a folder. The tracks heard
-     * come back at the numbers the new list gives them, in the order they were heard, with the standing track
-     * last - the place [previous] walks back from. A list that holds none of them - another tab's rows -
-     * leaves no order behind, which is the rebuilt order a tab switch asks for.
+     * The session's own settings - shuffle, stop-after-current - are kept, because they are the
+     * person's settings and not the list's: switching from one chain's tab to another is not a person
+     * asking for shuffle to be turned off.
      */
     fun reseed(names: List<String>, keep: String? = null): Int {
         val heard = history.mapNotNull { this.names.getOrNull(it) }
@@ -201,8 +152,9 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     fun current(): String? = names.getOrNull(index)
 
     /**
-     * Stand on the track named [name] and count it as played. This is what a list click, a Play, and a
-     * Prev/Next all do, and it is why the shuffle order knows where the session has been.
+     * Stand on the track named [name] and count it as played.
+     * This is what a list click, a Play, and a Prev/Next all do, and it is why the shuffle order knows
+     * where the session has been.
      */
     fun select(name: String): Int = selectAt(names.indexOf(name))
 
@@ -216,10 +168,8 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
 
     /**
      * Turn shuffle on or off.
-     *
-     * Turning it on seeds the order with the track that is playing, so the track a person is hearing is not
-     * one of the tracks the shuffle can pick again immediately. Turning it off throws the order away, which
-     * is what the desktop's `toggle_shuffle` does.
+     * Turning it on seeds the order with the track that is playing, so the track a person is hearing
+     * is not one of the tracks the shuffle can pick again immediately.
      */
     fun toggleShuffle(): Boolean {
         shuffled = !shuffled
@@ -229,8 +179,9 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     }
 
     /**
-     * The next track, in the desktop's rule: under shuffle a random one of the tracks not played yet, and
-     * when the shuffle has played everything, a fresh order that does not repeat the track just heard.
+     * The next track, in the desktop's rule: under shuffle a random one of the tracks not played yet,
+     * and when the shuffle has played everything, a fresh order that does not repeat the track just
+     * heard.
      * Without shuffle, the track after this one, and null when this is the last one.
      */
     fun next(): Int? {
@@ -240,8 +191,8 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
             val pool = if (unplayed.isNotEmpty()) {
                 unplayed
             } else {
-                // Everything has been played: the order starts again, and the track playing now is not the
-                // one it starts with. A list of one track has nowhere to go but the same track.
+                // Everything has been played: the order starts again, and the track playing now is not
+                // the one it starts with. A list of one track has nowhere to go but the same track.
                 history.clear()
                 if (index >= 0) history.add(index)
                 names.indices.filter { it != index }.ifEmpty { names.indices.toList() }
@@ -261,9 +212,10 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     }
 
     /**
-     * The track before this one. Under shuffle that is the track the shuffle played before this one, walked
-     * back out of the order; with nothing behind it, and off shuffle, it is the track above this one in the
-     * list. Null at the front of the list.
+     * The track before this one.
+     * Under shuffle that is the track the shuffle played before this one, walked back out of the
+     * order; with nothing behind it, and off shuffle, it is the track above this one in the list. Null
+     * at the front of the list.
      */
     fun previous(): Int? {
         if (names.isEmpty()) return null
@@ -280,32 +232,23 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     }
 
     /**
-     * Stand the session on a "stop after current" state the phone remembered from the last time it ran.
-     *
-     * A "once" is not restored - it is spent on the track it was set on, and there is no track that is the
-     * current one at startup - and "off" is the state a session that was never asked is in. "Always" is the
-     * one the person set and left on, and a phone that came back with it off is a phone that stopped
-     * playing the tracks the person said to keep playing.
+     * Stand the session on a "stop after current" state the phone remembered from the last time it
+     * ran.
+     * A "once" is not restored - it is spent on the track it was set on, and there is no track that is
+     * the current one at startup - and "off" is the state a session that was never asked is in.
      */
     fun restoreStopAfter(state: StopAfter) {
-        // A window writing down what the phone remembered does not get to arm a square a drive is standing
-        // aside: what the window remembers is what the window last painted, and the square it painted during a
-        // drive is off. The drive puts the person's own state back itself (see [putBackStopAfter]).
+        // A window writing down what the phone remembered does not get to arm a square a drive is
+        // standing aside: what the window remembers is what the window last painted, and the square it
+        // painted during a drive is off. The drive puts the person's own state back itself (see
+        // [putBackStopAfter]).
         if (stopAfterSetAside != null) return
         stopAfter = state
     }
 
     /**
      * Take the square off, for as long as a car's drive is playing, and keep the state that was on it.
-     *
-     * A person who left the square on and drove off did not arm it for the drive. "Always" is armed to save a
-     * phone its own battery at the end of an evening's listening, "once" is armed to end on a named track, and
-     * neither is a person asking the rest of a folder to stay silent half way into the drive. The car is the one
-     * moment the app knows a drive is happening and knows the person cannot reach the phone to change it, so the
-     * state is taken off for the length of the drive and put back by [putBackStopAfter] when the sound ends.
-     *
-     * False when there was nothing to take: a square already off keeps nothing, and a second car's arrival does
-     * not overwrite the first - the state that comes back has to be the one the person left, and not "off".
+     * A person who left the square on and drove off did not arm it for the drive.
      */
     fun setAsideStopAfter(): Boolean {
         if (stopAfterSetAside != null || stopAfter == StopAfter.OFF) return false
@@ -316,9 +259,8 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
 
     /**
      * Put back the state a drive took off the square, and say whether anything was put back.
-     *
-     * Nothing is, after a person pressed the square during the drive - they took the state in hand, and the
-     * drive does not overrule the press they have just made (see [cycleStopAfter]).
+     * Nothing is, after a person pressed the square during the drive - they took the state in hand,
+     * and the drive does not overrule the press they have just made (see [cycleStopAfter]).
      */
     fun putBackStopAfter(): Boolean {
         val kept = stopAfterSetAside ?: return false
@@ -328,9 +270,10 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     }
 
     /**
-     * Move to the next state in the Off -> Once -> Always -> Off cycle. A click is the person taking the
-     * state in hand, which is the only way this state is ever chosen - and so the moment a drive loses its
-     * claim on it: what they see is what they get a step on from, and during a drive what they see is off.
+     * Move to the next state in the Off -> Once -> Always -> Off cycle.
+     * A click is the person taking the state in hand, which is the only way this state is ever chosen
+     * - and so the moment a drive loses its claim on it: what they see is what they get a step on
+     * from, and during a drive what they see is off.
      */
     fun cycleStopAfter(): StopAfter {
         stopAfterSetAside = null
@@ -347,11 +290,9 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
     }
 
     /**
-     * Is a track that has just ended the last one this session is going to start by itself?
-     *
-     * Calling this is what spends a "Once": the state that has just been used on the track that finished is
-     * back to Off afterwards, exactly as the desktop's `_finish_stop_after_current` spends it. Read
-     * [stopAfter] before calling this when the words to say depend on which state was armed.
+     * Is a track that has just ended the last one this session is going to start by itself? Calling this
+     * is what spends a "Once": the state that has just been used on the track that finished is back to
+     * Off afterwards, exactly as the desktop's `_finish_stop_after_current` spends it.
      */
     fun shouldStopAfterCurrent(): Boolean = when (stopAfter) {
         StopAfter.OFF -> false
@@ -362,4 +303,3 @@ class PlayQueue(names: List<String>, private val random: Random = Random.Default
         StopAfter.ALWAYS -> true
     }
 }
-

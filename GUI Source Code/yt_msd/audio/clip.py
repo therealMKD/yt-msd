@@ -1,25 +1,7 @@
 # Open Source Software under the Apache License, Version 2.0
 # Part of the yt-msd GUI package (yt_msd.audio.clip).
 """Making a MusicBee start/end time real by cutting the file it points at.
-
-MusicBee's "start playing here" and "stop playing here" are library values. Nothing about
-them is written into the file — the tags on a track MusicBee starts at 0:12 are the tags of
-an untouched track — so the cut exists inside one MusicBee's library and nowhere else: the
-phone, the car and a friend's copy all play the whole file. Two things stand between that
-and a file that is really cut. One is the yt-msd plugin, which is the only thing in this
-project standing inside MusicBee's process and so the only thing that can read the two
-numbers. The other is this module, which is the only thing standing next to ffmpeg.
-
-The report between them is the whole interface: the plugin writes `mb_YtMsd.clip.json` next
-to itself and nothing else, and this reads it, cuts the files in it, and says what it did.
-
-Two rules hold the destructive half down. **Nothing is cut on a number this program cannot
-read.** A start that does not parse as a time, that is not inside the file, or that would
-leave under a second of audio is refused by name and by reason — because a library that
-turns out to hold milliseconds where this expected seconds has to come back as a list of
-refusals, and not as forty files with forty seconds bitten off the front of them. And
-**the whole plan is printed before any of it is applied**, because the pass re-encodes and
-there is no undo.
+MusicBee's "start playing here" and "stop playing here" are library values.
 """
 
 import json
@@ -43,42 +25,36 @@ from yt_msd.util.console import Colors, _safe_print
 # The file the plugin writes beside itself, and the two field numbers whose values are in it.
 CLIP_REPORT_NAME = "mb_YtMsd.clip.json"
 
-# MusicBee.Media.TagCode.PlaybackStartTime and .PlaybackEndTime. The report carries the
-# numbers *and* the label MusicBee gave each one, and a report whose labels name something
-# else is refused outright: cut on a renumbered field and this pass takes the album name off
-# the front of a file instead of the intro.
+# MusicBee.Media.TagCode.PlaybackStartTime and.PlaybackEndTime. The report carries the numbers *and* the
+# label MusicBee gave each one, and a report whose labels name something else is refused outright: cut
+# on a renumbered field and this pass takes the album name off the front of a file instead of the intro.
 START_FIELD = 70
 END_FIELD = 71
 
 # What MusicBee calls these two numbers, as measured on 1 Jan 2027 against 3.7.9796 with
-# Setting_GetFieldName: **"Start" and "End"**, both of DataType DateTime — the two words it
-# prints in its own columns. `PlaybackStartTime` / `PlaybackEndTime` are the names on
-# MusicBee.Media.TagCode, which is where the numbers came from in the first place, so a build
-# that answers with the enum's name is still the same pair of fields and is believed too.
-# Anything else — `Custom1`, `Playlist`, nothing at all — is a field that is not this one.
+# Setting_GetFieldName: **"Start" and "End"**, both of DataType DateTime — the two words it prints in
+# its own columns.
 START_FIELD_NAMES = ("start", "playbackstarttime")
 END_FIELD_NAMES = ("end", "playbackendtime")
 
-# The shortest piece of audio worth writing out. It is also the net under the one mistake
-# this pass could make quietly: a number held in the wrong unit is a start past the end of
-# the file, and a start past the end of the file is refused — but only because there is
-# something to refuse. A cut that asks for a tenth of a second is the same mistake wearing
-# a smaller number.
+# The shortest piece of audio worth writing out. It is also the net under the one mistake this pass
+# could make quietly: a number held in the wrong unit is a start past the end of the file, and a start
+# past the end of the file is refused — but only because there is something to refuse.
 CLIP_MIN_KEEP_SECONDS = 1.0
 
-# How far past the end of a file an end time is allowed to sit. MusicBee rounds, and an end
-# time of 3:47.02 on a file ffprobe calls 226.99 seconds is the end of the file, not a file
-# to skip — the tolerance is only wide enough to cover that, and nothing wider.
+# How far past the end of a file an end time is allowed to sit. MusicBee rounds, and an end time of
+# 3:47.02 on a file ffprobe calls 226.99 seconds is the end of the file, not a file to skip — the
+# tolerance is only wide enough to cover that, and nothing wider.
 CLIP_EDGE_TOLERANCE_SECONDS = 0.25
 
-# Containers whose picture and stream rules are not the audio rules. A video file is cut by
-# copying its video stream and re-encoding only the audio, which is what makes the audio cut
-# land where it was asked for without re-encoding a whole film.
+# Containers whose picture and stream rules are not the audio rules. A video file is cut by copying its
+# video stream and re-encoding only the audio, which is what makes the audio cut land where it was asked
+# for without re-encoding a whole film.
 VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".wmv", ".avi"}
 
-# One entry per suffix: the encode that replaces the audio, at the bitrate every other pass
-# in this program writes. Lossless suffixes get their own codec and no bitrate at all,
-# because a 320k FLAC is a FLAC with a warning attached and nothing more.
+# One entry per suffix: the encode that replaces the audio, at the bitrate every other pass in this
+# program writes. Lossless suffixes get their own codec and no bitrate at all, because a 320k FLAC is a
+# FLAC with a warning attached and nothing more.
 _AUDIO_CODECS = {
     ".mp3": ["-codec:a", "libmp3lame", "-b:a", BITRATE],
     ".m4a": ["-codec:a", "aac", "-b:a", BITRATE],
@@ -95,8 +71,8 @@ _AUDIO_CODECS = {
 }
 _DEFAULT_AUDIO_CODEC = ["-b:a", BITRATE]
 
-# The same split for a video container's audio: the stream that gets re-encoded is the one
-# whose start point has to be exact.
+# The same split for a video container's audio: the stream that gets re-encoded is the one whose start
+# point has to be exact.
 _VIDEO_AUDIO_CODECS = {
     ".mp4": ["-codec:a", "aac", "-b:a", BITRATE],
     ".m4v": ["-codec:a", "aac", "-b:a", BITRATE],
@@ -110,17 +86,18 @@ _VIDEO_AUDIO_CODECS = {
 
 class ClipReportError(Exception):
     """A clip report this pass will not cut from, with the reason in the message.
-
-    Raised rather than printed, because every caller of this is about to re-encode files,
-    and the answer to a report that cannot be trusted is to stop and say so — not to go on
-    with the rows that did load.
+    Raised rather than printed, because every caller of this is about to re-encode files, and the
+    answer to a report that cannot be trusted is to stop and say so — not to go on with the rows
+    that did load.
     """
 
 
 def musicbee_plugin_dirs():
-    """Every folder MusicBee will load a plugin from, and so every folder a clip report can
-    be lying in. `--install` writes into the per-user one; the program-files pair is the
-    other half of MusicBee's search path, and a plugin installed by hand often lands there."""
+    """Every folder MusicBee will load a plugin from, and so every folder a clip report can be lying
+    in.
+    `--install` writes into the per-user one; the program-files pair is the other half of MusicBee's
+    search path, and a plugin installed by hand often lands there.
+    """
     dirs = []
     for base in (os.environ.get("APPDATA", ""),
                  os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
@@ -146,9 +123,10 @@ def clip_report_paths():
 
 
 def clip_report_path():
-    """The report to read: the newest of the ones that exist. Where there is none, the
-    per-user path — because the only useful thing to do with a missing report is name the
-    one place a person can go and make one."""
+    """The report to read: the newest of the ones that exist.
+    Where there is none, the per-user path — because the only useful thing to do with a missing
+    report is name the one place a person can go and make one.
+    """
     found = clip_report_paths()
     if found:
         return found[0]
@@ -156,18 +134,7 @@ def clip_report_path():
 
 
 def parse_clip_time(text):
-    """One of MusicBee's start/end values, in seconds, or None when the text is not a time.
-
-    Both spellings a music program reaches for are answered, because which one MusicBee uses
-    is precisely the thing that had to be looked up rather than guessed: `72.5` is seventy
-    two and a half seconds, and `1:12.5` — or `1:12:33` with hours — counts the ordinary way,
-    the part after the last colon being the seconds. A comma answers as a decimal point,
-    because MusicBee writes what the machine's locale tells it to.
-
-    Nothing else is a time, and a None here is not "no cut": it is a value this program
-    cannot read, which the pass reports by file name rather than cutting at a number it
-    invented instead.
-    """
+    """One of MusicBee's start/end values, in seconds, or None when the text is not a time."""
     if text is None:
         return None
 
@@ -193,11 +160,7 @@ def parse_clip_time(text):
 
 def read_clip_report(path=None):
     """The rows of a clip report, after the checks that say they may be cut from.
-
-    Returns `(entries, report_path, notes)`. `entries` is one dict per row the plugin wrote,
-    still holding the two values as MusicBee spelled them — turning them into seconds is
-    `plan_clip()`'s job, and keeping the two apart is what lets the printed plan show both
-    what MusicBee said and what this program understood by it.
+    Returns `(entries, report_path, notes)`.
     """
     path = Path(path) if path else clip_report_path()
     if not path.is_file():
@@ -214,8 +177,8 @@ def read_clip_report(path=None):
         raise ClipReportError("%s is not a clip report: it is a %s"
                               % (path, type(report).__name__))
 
-    # The numbers first: a report written by a plugin of another vintage is not a report this
-    # version's meaning applies to, whatever its labels happen to say.
+    # The numbers first: a report written by a plugin of another vintage is not a report this version's
+    # meaning applies to, whatever its labels happen to say.
     for key, number, name in (("startField", START_FIELD, "PlaybackStartTime"),
                               ("endField", END_FIELD, "PlaybackEndTime")):
         if report.get(key) != number:
@@ -255,17 +218,8 @@ def read_clip_report(path=None):
 
 def plan_clip(entry, duration=None):
     """One report row, worked out: the cut it asks for, or the reason there is not one.
-
-    Returns a dict with `"path"` and either `"start"` and `"length"` in seconds — what
-    ffmpeg will be told — or `"reason"`, which is why that file is going to be left exactly
-    as it is. Every refusal is written to be read out loud next to the file name, because a
-    pass that quietly skipped forty files would be indistinguishable from a pass that
-    correctly found nothing to do.
-
-    `duration` is there to be supplied by a caller that already probed the file; left out,
-    this probes it. The probed duration, never the one MusicBee reported, is what every
-    boundary below is measured against: ffprobe reads the file in front of this program, and
-    MusicBee's number is a claim about a file it last looked at some time ago.
+    Returns a dict with `"path"` and either `"start"` and `"length"` in seconds — what ffmpeg will
+    be told — or `"reason"`, which is why that file is going to be left exactly as it is.
     """
     path = entry["path"]
     suffix = path.suffix.lower()
@@ -295,14 +249,14 @@ def plan_clip(entry, duration=None):
         if end is None:
             return refusal("%r is not an end time this program can read" % entry["end"])
         if end > duration + CLIP_EDGE_TOLERANCE_SECONDS:
-            # MusicBee rounding up, or an end time set on a file that has since been trimmed
-            # by something else. Either way the asked-for end is the end of the file, and the
-            # file is still cut — just not past its own last sample.
+            # MusicBee rounding up, or an end time set on a file that has since been trimmed by
+            # something else. Either way the asked-for end is the end of the file, and the file is still
+            # cut — just not past its own last sample.
             end = duration
 
-    # The guard the whole design rests on. A start that is not inside the file is a value
-    # read in the wrong unit or from the wrong field, and the only safe thing to do with it
-    # is to say so and leave the file alone.
+    # The guard the whole design rests on. A start that is not inside the file is a value read in the
+    # wrong unit or from the wrong field, and the only safe thing to do with it is to say so and leave
+    # the file alone.
     if start >= duration:
         return refusal("a start of %.2fs is past the end of a %.2fs file" % (start, duration))
 
@@ -326,18 +280,7 @@ def plan_clip(entry, duration=None):
 
 def _clip_command(path, temp_path, plan):
     """The ffmpeg line for one planned cut, and the reason it is shaped like this.
-
-    `-ss` and `-t` go **before** `-i`. As input options they are measured from the point the
-    cut starts, which is what the plan's length means; as output options they would be
-    measured from the top of a file that had already been seeked, and only one of the two
-    placements re-encodes from the exact frame. Asking for that exact frame is the whole
-    reason this pass re-encodes audio instead of copying it: an MP3 frame is 26 ms of audio,
-    and `-c:a copy` can only land on a frame boundary.
-
-    Video is the exception, and deliberately: `-c:v copy` copies the encoded frames, so the
-    picture can only start on a keyframe and may land a fraction early or late, while the
-    audio under it goes exactly where it was asked for. An exactly-cut picture would mean
-    re-encoding the whole film.
+    `-ss` and `-t` go **before** `-i`.
     """
     suffix = path.suffix.lower()
     command = [_ffmpeg_binary(), "-nostdin", "-y", "-ss", "%.3f" % plan["start"]]
@@ -350,10 +293,10 @@ def _clip_command(path, temp_path, plan):
         command += _VIDEO_AUDIO_CODECS.get(suffix, _DEFAULT_AUDIO_CODEC)
     else:
         command += _AUDIO_CODECS.get(suffix, _DEFAULT_AUDIO_CODEC)
-        # Without -vn ffmpeg chooses the stream selection itself, and a cover it can decode
-        # arrives as a video stream: an m4a then fails the run outright, and an mp3 comes back
-        # with its JPEG replaced by ffmpeg's own PNG. Measured 8 Dec 2026, and the reason
-        # normalize_file() carries the same switch.
+        # Without -vn ffmpeg chooses the stream selection itself, and a cover it can decode arrives as a
+        # video stream: an m4a then fails the run outright, and an mp3 comes back with its JPEG replaced
+        # by ffmpeg's own PNG. Measured 8 Dec 2026, and the reason normalize_file() carries the same
+        # switch.
         command += ["-vn"]
 
     command += ["-map_metadata", "0"]
@@ -364,8 +307,10 @@ def _clip_command(path, temp_path, plan):
 
 
 def _discard(temp_path):
-    """Delete a temp file and say nothing when it is already gone. A temp file left behind is
-    never a reason to fail a pass that has already failed for a reason worth printing."""
+    """Delete a temp file and say nothing when it is already gone.
+    A temp file left behind is never a reason to fail a pass that has already failed for a reason
+    worth printing.
+    """
     try:
         os.remove(temp_path)
     except OSError:
@@ -373,29 +318,26 @@ def _discard(temp_path):
 
 
 def _last_line(text):
-    """The last non-empty line of ffmpeg's complaint. Everything before it is a stream dump
-    that means nothing at a console, and the exit code is already in the trace."""
+    """The last non-empty line of ffmpeg's complaint.
+    Everything before it is a stream dump that means nothing at a console, and the exit code is
+    already in the trace.
+    """
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
     return lines[-1] if lines else "ffmpeg failed"
 
 
 def clip_file(plan):
-    """Cut one file with ffmpeg and put the result where the original was. `(ok, name, note)`.
-
-    Nothing replaces the original unless ffmpeg exits clean, and the temp file from a failed
-    run is deleted rather than left beside the library — the same contract `normalize_file()`
-    keeps, because the original disappears under `os.replace()` and a person has to be able
-    to trust that a pass which failed left them the file they had.
+    """Cut one file with ffmpeg and put the result where the original was.
+    `(ok, name, note)`.
     """
     path = plan["path"]
     suffix = path.suffix.lower()
 
     artist, title = read_metadata_tags(path)
 
-    # Read while the file still has a picture: everything after this point is a file ffmpeg
-    # has just rebuilt without one. Video is left out of the lift — a video file's picture
-    # travels inside the stream that gets copied, and the picture writers here only know
-    # .mp3 and .m4a.
+    # Read while the file still has a picture: everything after this point is a file ffmpeg has just
+    # rebuilt without one. Video is left out of the lift — a video file's picture travels inside the
+    # stream that gets copied, and the picture writers here only know.mp3 and.m4a.
     carried_art = None if plan["video"] else read_art(path)
 
     try:
@@ -436,14 +378,14 @@ def clip_file(plan):
             trace.result("could not put the cover back into %s: %s" % (path.name, reason))
             return True, path.name, "cut, but its cover could not be put back: %s" % reason
 
-    # The plan asked for a length; this says what the file came out at. A cut more than three
-    # quarters of a second off is reported rather than swallowed, because a pass that is
-    # systematically off by half a second is the same bug at every file in the library.
+    # The plan asked for a length; this says what the file came out at. A cut more than three quarters
+    # of a second off is reported rather than swallowed, because a pass that is systematically off by
+    # half a second is the same bug at every file in the library.
     cut_duration = _get_audio_duration(path)
     if cut_duration is not None:
-        # Kept on the plan so the caller can report the cut in the same shape the silence trim
-        # reports itself in: this is the only moment the new length is known without asking
-        # ffprobe a second time.
+        # Kept on the plan so the caller can report the cut in the same shape the silence trim reports
+        # itself in: this is the only moment the new length is known without asking ffprobe a second
+        # time.
         plan["cut_duration"] = cut_duration
     if cut_duration is not None and abs(cut_duration - plan["length"]) > 0.75:
         return True, path.name, "cut to %.2fs when %.2fs was asked for" % (cut_duration, plan["length"])
@@ -451,8 +393,9 @@ def clip_file(plan):
 
 
 def _clock_text(seconds):
-    """Seconds written the way a person reads a running time — `4:03.20` — because a plan
-    printed in seconds asks the reader to do arithmetic about a file that cannot be undone."""
+    """Seconds written the way a person reads a running time — `4:03.20` — because a plan printed in
+    seconds asks the reader to do arithmetic about a file that cannot be undone.
+    """
     if seconds is None:
         return "end of file"
     minutes, seconds = divmod(float(seconds), 60.0)
@@ -460,9 +403,11 @@ def _clock_text(seconds):
 
 
 def clip_plan_lines(plans):
-    """The printed plan: one line per file, MusicBee's own value beside what this program
-    understood by it. Kept apart from the pass that applies it so the same words can be
-    printed by a probe, a dry run and the console without a ffmpeg in front of them."""
+    """The printed plan: one line per file, MusicBee's own value beside what this program understood by
+    it.
+    Kept apart from the pass that applies it so the same words can be printed by a probe, a dry run
+    and the console without a ffmpeg in front of them.
+    """
     lines = []
     for plan in plans:
         if "reason" in plan:
@@ -482,14 +427,10 @@ def clip_plan_lines(plans):
 
 
 def clip_result_lines(plan):
-    """What one finished cut is reported with, in the same shape the silence trim reports
-    itself in - `Original duration ... → New ...`, then how much came off each end.
-
-    The trim has to estimate its two halves, because a filter that removes silence from both
-    ends leaves no record of which end it took from. A clip does not: MusicBee named both
-    points, so `front` is its start time and `back` is what hung past the end. `total` is
-    measured off the file rather than added up from those two, which is what makes a cut that
-    came out short for a reason nobody planned for show up here instead of passing unnoticed.
+    """What one finished cut is reported with, in the same shape the silence trim reports itself in -
+    `Original duration... → New...`, then how much came off each end.
+    The trim has to estimate its two halves, because a filter that removes silence from both ends
+    leaves no record of which end it took from.
     """
     before, after = plan.get("duration"), plan.get("cut_duration")
     if after is None:
@@ -507,18 +448,7 @@ def clip_result_lines(plan):
 
 
 def _clip_worker(index, total, plan):
-    """Cut one file, and say what came of it - the job `run_clip_pass()` hands to a worker thread.
-
-    Both halves of what it says go out in one `_safe_print`, the `[i/total]` header together with the
-    result, because four threads finishing four different moments apart would otherwise weave half of
-    one file's report into another's. The index rides back with the answer so the pass can hand the
-    clear queue to MusicBee in the order the files were planned and agreed to rather than the order
-    they happened to finish in - a queue whose lines shuffle between runs is a queue nobody can diff.
-
-    Nothing may leave here. A cut that threw would otherwise take its answer with it, and the pass
-    would count that file as neither cut nor failed, which is the one way a file can vanish from a
-    report about itself - so a raised cut comes back as the same kind of answer a refused one does,
-    and says so in the same words."""
+    """Cut one file, and say what came of it - the job `run_clip_pass()` hands to a worker thread."""
     try:
         ok, name, note = clip_file(plan)
     except Exception as exc:                                    # one file cannot end the whole pass
@@ -541,26 +471,8 @@ def _clip_worker(index, total, plan):
 def run_clip_pass(report_path=None, auto_confirm=False, ask=input, entries=None, warning=None,
                   workers=None):
     """The whole pass: read the plugin's report, plan every row, print the plan, then cut.
-
-    Returns `(cut, failed, refused)`. The plan goes to the console **before** anything is
-    applied and the person is asked to agree to it, because this is the one pass in the
-    program whose result cannot be undone: renaming has a manual override and normalization
-    works on a copy, and neither of them can take a minute off the front of a recording.
-    `auto_confirm` answers that question for a scripted run — the same word the renamer's
-    `--auto` already means elsewhere, and the reason it is a parameter rather than a default.
-
-    The cutting itself runs on `TUNING.max_workers` threads, the same setting the loudness pass
-    works to and the same `--norm-threads` switch moves, because every minute spent waiting for one
-    ffmpeg at a time is a minute the whole folder is not being fixed; `workers` overrides it for a
-    caller that wants to say so out loud. Nothing about the agreement changes with the thread count:
-    the plan is printed whole, one question is asked, and the queue handed back to MusicBee is in
-    the order the plan was.
-
-    `entries` is a report the caller has already read and narrowed, for a pass that only wants
-    part of the library cut: the repair pass is pointed at a folder, while MusicBee's answer is
-    about every folder it knows. Rows carrying `clear_extra_paths` pass them through to the plan,
-    which is how a file renamed on the way here is still cleared under the name MusicBee may be
-    holding it by."""
+    Returns `(cut, failed, refused)`.
+    """
     narrowed = False
     if entries is None:
         try:
@@ -579,11 +491,8 @@ def run_clip_pass(report_path=None, auto_confirm=False, ask=input, entries=None,
         _safe_print(f"{Colors.YELLOW}! {note}{Colors.END}\n")
 
     if not entries:
-        # Two different empties, and the wrong one of the two sentences sends a person looking in
-        # the wrong place. A whole library with no cut points is one fact; a folder with none, in
-        # a library that has hundreds of them, is another - and the repair pass is always the
-        # second, because it is pointed at a folder while MusicBee answered about every folder it
-        # knows. Say which emptiness this is.
+        # Two different empties, and the wrong one of the two sentences sends a person looking in the
+        # wrong place.
         if narrowed:
             print("Nothing in this folder is on MusicBee's list of cut points, so there is "
                   "nothing to cut here.")
@@ -598,9 +507,9 @@ def run_clip_pass(report_path=None, auto_confirm=False, ask=input, entries=None,
     plans = []
     for entry in entries:
         plan = plan_clip(entry)
-        # A caller that renamed files on the way here knows names this report has never heard of.
-        # They ride along on the plan so the clear queue can be written against every name MusicBee
-        # may still be holding the file by.
+        # A caller that renamed files on the way here knows names this report has never heard of. They
+        # ride along on the plan so the clear queue can be written against every name MusicBee may still
+        # be holding the file by.
         for key in ("clear_extra_paths", "original_path"):
             if entry.get(key):
                 plan[key] = entry[key]
@@ -657,11 +566,9 @@ def run_clip_pass(report_path=None, auto_confirm=False, ask=input, entries=None,
     done = [to_cut[index - 1] for index in sorted(cut_indexes)]
 
     if done:
-        # The second half of the job, and the half this program cannot do: MusicBee's own two
-        # fields still say what the file used to be, so MusicBee clips the file it has just been
-        # handed again, and the listener loses the same seconds twice. They are queued here, in a
-        # file only MusicBee's plugin reads, and the person runs that when ready — a person who
-        # has just watched twenty files go past deserves to decide when the library changes too.
+        # The second half of the job, and the half this program cannot do: MusicBee's own two fields
+        # still say what the file used to be, so MusicBee clips the file it has just been handed again,
+        # and the listener loses the same seconds twice.
         queue = write_clear_request(done, report_path=path)
         if queue:
             _safe_print(
@@ -690,26 +597,28 @@ def clip_summary_line(cut, failed, refused):
     return ", ".join(parts)
 
 
-# What this pass hands back to MusicBee once a cut is on disk: a queue of files whose two
-# library fields have become lies. The plugin reads it when the person chooses
-# Tools > yt-msd clear cuts, which is the moment a person decides that MusicBee should stop
-# clipping a file yt-msd has already cut.
+# What this pass hands back to MusicBee once a cut is on disk: a queue of files whose two library fields
+# have become lies. The plugin reads it when the person chooses Tools > yt-msd clear cuts, which is the
+# moment a person decides that MusicBee should stop clipping a file yt-msd has already cut.
 CLEAR_REQUEST_NAME = "mb_YtMsd.clear.txt"
 
 
 def clear_request_path(report_path=None):
-    """Where to leave the clear queue: beside the report that was read, because that is the
-    plugin folder MusicBee actually loaded — the two plugin folders are not both read by every
-    install, and a queue beside a report nobody loaded would never be seen."""
+    """Where to leave the clear queue: beside the report that was read, because that is the plugin folder
+    MusicBee actually loaded — the two plugin folders are not both read by every install, and a queue
+    beside a report nobody loaded would never be seen.
+    """
     if report_path:
         return Path(report_path).parent / CLEAR_REQUEST_NAME
     return Path(musicbee_plugin_dirs()[0]) / CLEAR_REQUEST_NAME
 
 
 def _musicbee_time(seconds):
-    """Seconds written the way MusicBee writes them — `3:58`, and `3:58.5` when there are
-    fractions worth keeping. Whole seconds go without a fraction because that is the spelling
-    MusicBee uses in its own columns, and a value it can read is the whole of this job."""
+    """Seconds written the way MusicBee writes them — `3:58`, and `3:58.5` when there are fractions
+    worth keeping.
+    Whole seconds go without a fraction because that is the spelling MusicBee uses in its own
+    columns, and a value it can read is the whole of this job.
+    """
     if seconds is None:
         return ""
     value = float(seconds)
@@ -722,25 +631,8 @@ def _musicbee_time(seconds):
 
 def write_clear_request(plans, report_path=None):
     """Queue the cut files for clearing, and return the path written (or None if it could not be).
-
-    One file per line, and every line carries the two values that mean *no cut* in MusicBee —
-    `0:00` for the start, and the file's new length for the end. MusicBee will not take the empty
-    string here, and neither will it take anything at all until the plugin calls
-    `Library_CommitTagsToFile`: measured 1 Jan 2027, twenty `Library_SetFileTag` calls in a row were
-    each "accepted" and each read back unchanged, and only the commit moved them. The value that
-    actually means "no cut" for the end has to be the file's new length, which only yt-msd knows —
-    MusicBee's own Duration column reports `End − Start` rather than the file, so it cannot be asked.
-
-    Plain text with a pipe between the parts, so a person can open the file, change a value or
-    delete a line before anyone clicks anything in MusicBee. Only files whose cut actually
-    succeeded are written here: a file that was not cut still needs MusicBee's clip, and clearing
-    it would take time off a track for no reason.
-
-    A plan may also carry `clear_extra_paths` - other paths this same file is known by. The repair
-    pass uses that for the name a file had before it was renamed to its tags: MusicBee's library
-    holds the old entry, the rescan adds the new one, and only the old one still carries the
-    start and end times that have to go. Both are queued, so both come out clean, and the ghost of
-    a renamed file stops arriving in every later scan as a cut that cannot be found.
+    One file per line, and every line carries the two values that mean *no cut* in MusicBee — `0:00`
+    for the start, and the file's new length for the end.
     """
     if not plans:
         return None
@@ -763,65 +655,40 @@ def write_clear_request(plans, report_path=None):
     return path
 
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Asking MusicBee to do its half — is it here, is it up, and how to reach it from a console
-# ---------------------------------------------------------------------------------------
-#
-# Two of this pass's steps can only happen inside MusicBee's process, and the repair pass is a
-# console program. `Task.cs` is the door: the plugin looks once a second for a request file
-# beside itself and answers with a receipt. This half is the asking, and the three questions
-# that have to be answered before asking anything:
-#
-#   Is MusicBee on this computer at all?   → if not, the clip steps are skipped and said about.
-#   Is it running?                          → if not, it is started, and waited for.
-#   Is the plugin loaded in the copy that is running? → the only question a message box cannot
-#     answer, and the one a stale `mb_YtMsd.ready.txt` answers badly if it is not checked
-#     against a live process id.
-#
-# The registry is where "installed" is answered, because that is where an installer leaves its
-# name — both the 64 and 32 bit views of the uninstall list, since MusicBee has shipped both,
-# plus the folders a person who accepted the default would have ended up with.
+# --------------------------------------------------------------------------
 
 MUSICBEE_EXE = "MusicBee.exe"
 PLUGIN_DLL_NAME = "mb_YtMsd.dll"
 
-# The three files this half writes and reads, all beside the plugin: see Task.cs for the same
-# three from the other side.
+# The three files this half writes and reads, all beside the plugin: see Task.cs for the same three from
+# the other side.
 TASK_REQUEST_NAME = "mb_YtMsd.task.txt"
 TASK_RESULT_NAME = "mb_YtMsd.task.done.txt"
 READY_NAME = "mb_YtMsd.ready.txt"
 
-# How long to wait for each job. A scan is a library query and is seconds. A clear writes,
-# commits and reads back every file it was given — on MusicBee's own thread — so an hour on a
-# big library is honest work, not a hang, and a timeout that fires early would tell a person to
-# go and click something that is already being done.
+# How long to wait for each job. A scan is a library query and is seconds.
 TASK_TIMEOUT_SECONDS = {"scan": 300.0, "clear": 3600.0, "rescan": 1800.0}
 
-# MusicBee's own start-up: a splash, a library load, and a plugin that only writes its ready
-# file once all of that is through.
+# MusicBee's own start-up: a splash, a library load, and a plugin that only writes its ready file once
+# all of that is through.
 PLUGIN_START_TIMEOUT_SECONDS = 150.0
 
-# What the person is told to click when the plugin cannot be reached, so the advice names the
-# thing he would have clicked had he been doing this by hand.
+# What the person is told to click when the plugin cannot be reached, so the advice names the thing he
+# would have clicked had he been doing this by hand.
 TASK_MENU_NAMES = {"scan": "Tools > yt-msd clip", "clear": "Tools > yt-msd clear cuts",
                    "rescan": "Tools > yt-msd (the library refresh it does on its own)"}
 
 
 class MusicBeeUnavailable(Exception):
-    """A library job this program asked for and did not get, with what to do about it.
-
-    Raised rather than answered with a False, because every caller is in the middle of a pass
-    that is about to change files, and the state it must not reach is one where MusicBee still
-    holds a start time for a file that has just been cut.
-    """
+    """A library job this program asked for and did not get, with what to do about it."""
 
 
 def plugin_folder():
     """The plugin folder to talk through: the one that actually holds the yt-msd plugin.
-
-    MusicBee reads two folders and only ever one of them is written by `--install`. Picking the
-    one with the DLL in it is the difference between asking the plugin that is loaded and writing
-    a request into a folder nothing is watching - which would look exactly like a slow answer."""
+    MusicBee reads two folders and only ever one of them is written by `--install`.
+    """
     for folder in musicbee_plugin_dirs():
         try:
             if Path(folder, PLUGIN_DLL_NAME).is_file():
@@ -835,12 +702,7 @@ def plugin_folder():
 
 
 def _tasklist_fields(image, text):
-    """The rows of a `tasklist` answer that name `image`, split into columns.
-
-    The lister is asked without a format sometimes and with CSV other times, and a filter that
-    matches nothing answers with a sentence rather than rows - so both shapes are read here, and a
-    listing that names nothing answers empty rather than as a parse failure.
-    """
+    """The rows of a `tasklist` answer that name `image`, split into columns."""
     listing = (text or "").lower()
     if image.lower() not in listing:
         return []
@@ -863,10 +725,8 @@ def _tasklist_fields(image, text):
 
 def _process_pids(image, run=subprocess.run):
     """The process ids of every running `image`.
-
     `tasklist` is what this asks, because it is in every Windows this program runs on and a
-    third-party process library is not. A lister that would not start answers as nobody running,
-    which is the safe answer: the worst it can do is start a second MusicBee.
+    third-party process library is not.
     """
     try:
         result = run(["tasklist", "/FI", "IMAGENAME eq %s" % image, "/NH"],
@@ -885,7 +745,6 @@ def _process_pids(image, run=subprocess.run):
 
 def _pid_alive(pid, run=subprocess.run):
     """Whether a process id is still running.
-
     Answers True when the question cannot be asked: a process list that would not start is not
     evidence that MusicBee died, and the timeout waiting for its answer is the thing that should
     decide that.
@@ -906,11 +765,9 @@ _UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 
 def _uninstall_registry_entries():
     """Every name and folder the uninstall registry lists, both hives and both bit widths.
-
-    This is where an installer says what it installed and where, which makes it the honest answer
-    to "is MusicBee on this computer" for the many installs that live outside Program Files. A
-    portable MusicBee writes nothing here, and that case is answered separately by its own data
-    folder rather than guessed at from a missing registry key."""
+    This is where an installer says what it installed and where, which makes it the honest answer to
+    "is MusicBee on this computer" for the many installs that live outside Program Files.
+    """
     try:
         import winreg
     except ImportError:
@@ -942,12 +799,7 @@ def _uninstall_registry_entries():
 
 
 def musicbee_executables(isfile=os.path.isfile, environ=None, entries=None):
-    """Every path on this machine that could be the MusicBee program, existing files only.
-
-    The uninstall list first, because it is the only source that knows where a person who chose
-    his own folder put it: `DisplayIcon` is the exe itself when the installer recorded one, and
-    `InstallLocation` is the folder when it did not. The default folders come after, for the copy
-    that installed cleanly and registered nothing useful."""
+    """Every path on this machine that could be the MusicBee program, existing files only."""
     environ = os.environ if environ is None else environ
     found = []
 
@@ -976,9 +828,10 @@ def musicbee_executables(isfile=os.path.isfile, environ=None, entries=None):
 
 
 def musicbee_data_dir(environ=None, isdir=os.path.isdir):
-    """MusicBee's settings folder, or None when MusicBee has never been run here. The folder
-    MusicBee loads its plugins out of, which is why a repair pass that cannot find the program
-    but can find this folder knows to ask the person to start it rather than to install it."""
+    """MusicBee's settings folder, or None when MusicBee has never been run here.
+    The folder MusicBee loads its plugins out of, which is why a repair pass that cannot find the
+    program but can find this folder knows to ask the person to start it rather than to install it.
+    """
     environ = os.environ if environ is None else environ
     appdata = environ.get("APPDATA") or ""
     if not appdata:
@@ -989,10 +842,10 @@ def musicbee_data_dir(environ=None, isdir=os.path.isdir):
 
 def musicbee_ready(plugin_dir=None):
     """What `mb_YtMsd.ready.txt` says: `{"pid": int, "started": str, "version": str}`, or None.
-
     The pid inside it may belong to a MusicBee that was killed rather than closed, which is why
     nobody asks this question directly - `musicbee_answered` is the one with an opinion about
-    whether that pid is still there."""
+    whether that pid is still there.
+    """
     path = Path(plugin_dir or plugin_folder()) / READY_NAME
     try:
         fields = path.read_text(encoding="utf-8", errors="ignore").split("\t")
@@ -1006,12 +859,7 @@ def musicbee_ready(plugin_dir=None):
 
 
 def musicbee_answered(plugin_dir=None, pid_alive=_pid_alive):
-    """The plugin's own proof that it is loaded and listening, or None when there is no such proof.
-
-    A ready file whose pid is gone is not proof of anything: MusicBee deletes it when it closes
-    politely, and a crash, a killed process or a machine that lost power leaves the file behind
-    holding a pid the operating system handed to something else a week later. Treating that as
-    "MusicBee is up" is how a repair run comes to wait an hour on a program that is not there."""
+    """The plugin's own proof that it is loaded and listening, or None when there is no such proof."""
     info = musicbee_ready(plugin_dir)
     if not info or not pid_alive(info["pid"]):
         return None
@@ -1024,19 +872,8 @@ def musicbee_status(say=None, folder=None, start=True, answered=musicbee_answere
                     sleep=time.sleep, clock=time.monotonic,
                     timeout=PLUGIN_START_TIMEOUT_SECONDS, poll=1.0):
     """`(kind, message)`: whether MusicBee can be asked for a library job, and what to say if not.
-
-      `ready`      the plugin is loaded and listening. Ask it whatever the pass needs.
-      `absent`     there is no MusicBee on this computer at all. The clip steps are skipped, and
-                   that is the right answer rather than a failure - a folder nobody has ever
-                   clipped in MusicBee has nothing for those steps to make real.
-      `not-ready`  MusicBee is here, or was started just now, but nothing in it answered. The
-                   renames, the covers and the loudness go ahead anyway; the clips wait for a
-                   MusicBee that is actually running, and the person is told which one to start.
-
-    Starting MusicBee is done rather than suggested, because the pass is otherwise unattended and
-    a person who left this running overnight should not be woken by a request to click an icon.
-    What it will not do is carry on as though a silent plugin were an answer: every path that
-    cannot reach the library says so in roughly the same number of words."""
+    `ready` the plugin is loaded and listening.
+    """
     folder = Path(folder) if folder else plugin_folder()
     note = say or (lambda text: None)
 
@@ -1088,9 +925,7 @@ def musicbee_status(say=None, folder=None, start=True, answered=musicbee_answere
 
 def parse_task_receipt(text):
     """A plugin receipt - `scan<TAB>ok<TAB>found=242<TAB>2027-01-01 12:00:00` - taken apart.
-
-    `error=` keeps the rest of the line, spaces and all. The reason a job failed is a sentence,
-    and a whitespace split that keeps `could` and drops `not` is how a diagnostic arrives useless.
+    `error=` keeps the rest of the line, spaces and all.
     """
     fields = str(text or "").strip().split("\t")
     receipt = {"task": fields[0].strip().lower() if fields else "",
@@ -1117,16 +952,9 @@ def run_plugin_task(task, plugin_dir=None, say=None, timeout=None, poll=0.5,
                     sleep=time.sleep, clock=time.monotonic, answered=musicbee_answered,
                     folder=None):
     """Ask the loaded plugin for `scan`, `clear` or `rescan`, and bring back what it answers.
-
-    The receipt is deleted **before** the question is asked, which is what lets a file that
-    exists afterwards be an answer to *this* question rather than to last week's. The request is
-    written beside itself and then moved into place, because a plugin that opened a half-written
-    file would either wait forever or report that it had been asked for nothing.
-
-    The waiting is not passive. Every few seconds the plugin's own proof of life is asked again,
-    so a MusicBee closed part-way through an hour-long clear is reported as that rather than as a
-    timeout an hour later - and the difference matters, because by then the files have been cut
-    and the library has not been told."""
+    The receipt is deleted **before** the question is asked, which is what lets a file that exists
+    afterwards be an answer to *this* question rather than to last week's.
+    """
     folder = Path(folder) if folder else (Path(plugin_dir) if plugin_dir else plugin_folder())
     request, receipt = folder / TASK_REQUEST_NAME, folder / TASK_RESULT_NAME
     limit = timeout if timeout is not None else TASK_TIMEOUT_SECONDS.get(task, 600.0)
@@ -1175,5 +1003,3 @@ def run_plugin_task(task, plugin_dir=None, say=None, timeout=None, poll=0.5,
         "MusicBee did not answer the %s request within %d seconds. That is the step it was asked "
         "to do (%s); if MusicBee is open, wait for its task message to finish and run this again."
         % (task, int(limit), TASK_MENU_NAMES.get(task, task)))
-
-

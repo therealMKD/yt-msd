@@ -2,20 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // The shuffle's pool: the phone's Settings tick, and the window's session drawing out of it.
-//
-// The rule these hold the app to is the plan's: shuffle picks a file the person has not heard yet, and a
-// phone whose person has asked for it picks out of every chain tab's files - moving the window to the tab of
-// the file it picked, checking its row, and playing it. The YouTube search tab is never in the pool, because
-// its rows are the words a search answered with and not files this phone is holding.
-//
-// The tick is off for a phone that has never been asked, and it is the phone's answer and not a session's:
-// the person who puts on a chain's folder is listening to that PC's folder, and a shuffle that crossed into
-// another PC's files without being asked takes them out of the folder they chose.
-//
-// The checks are named in the words a person uses - "the window moved to the tab of the file it is playing",
-// "the row is checked", "off for a phone that has never been asked" - and not as functions.
-//
-// This suite's rules, in full, are in `GUI Source Code/GUI Test Suite/Test Suite README.md`.
 package mkd.ytmsd.phone
 
 import android.os.Looper
@@ -43,10 +29,9 @@ class ShuffleTabsTest {
 
     /**
      * Every check starts on a phone that has never played.
-     *
-     * The playing is the phone's and not the window's - it is the same queue, the same shuffle and the same
-     * standing through every window the check opens - so a check that did not clear it would start on the
-     * shuffle and the files the check before it left behind.
+     * The playing is the phone's and not the window's - it is the same queue, the same shuffle and the
+     * same standing through every window the check opens - so a check that did not clear it would
+     * start on the shuffle and the files the check before it left behind.
      */
     @Before
     fun startOnAnIdlePhone() {
@@ -111,8 +96,9 @@ class ShuffleTabsTest {
     }
 
     /**
-     * The pool a phone with the tick on draws out of: every chain tab's files, in the order the tabs are in,
-     * named the way the pool names them. Built from the phone's own folders, and not from the window's.
+     * The pool a phone with the tick on draws out of: every chain tab's files, in the order the tabs
+     * are in, named the way the pool names them.
+     * Built from the phone's own folders, and not from the window's.
      */
     private fun poolExpected(activity: MainActivity): List<String> =
         activity.model.tabs.value.filterNot { PlayerTabs.isSearch(it.key) }.flatMap { tab ->
@@ -175,8 +161,8 @@ class ShuffleTabsTest {
         val pool = poolExpected(activity)
         assertEquals("the shuffle did not draw out of every chain tab", pool, activity.poolKeysForChecks())
 
-        // The window goes away and comes back - a rotation, a screen that slept, a system kill - and the
-        // phone's answer is the same answer, because it is the phone's and not the window's.
+        // The window goes away and comes back - a rotation, a screen that slept, a system kill - and
+        // the phone's answer is the same answer, because it is the phone's and not the window's.
         controller.recreate()
         settle()
         val after = controller.get()
@@ -227,8 +213,8 @@ class ShuffleTabsTest {
         assertEquals("the bar did not say what its Next does on this phone",
             PlaybackWords.shuffleAcrossTabsOn, activity.playerLine.text.toString())
 
-        // The YouTube search tab is never in the pool. Its rows are the words a search answered with, and a
-        // shuffle that picked one would be a shuffle whose Next asks an extractor.
+        // The YouTube search tab is never in the pool. Its rows are the words a search answered with,
+        // and a shuffle that picked one would be a shuffle whose Next asks an extractor.
         activity.pressTabForTest("YouTube search")
         settle()
         assertTrue("the search tab was given a pool of files", activity.poolKeysForChecks().isEmpty())
@@ -250,8 +236,8 @@ class ShuffleTabsTest {
         assertEquals("the pool is not the two chains' files to begin with",
             poolExpected(activity), activity.poolKeysForChecks())
 
-        // A person who typed a word and presses Next is asking for a file the word names out of the pool, and
-        // not for a file their screen is hiding from them.
+        // A person who typed a word and presses Next is asking for a file the word names out of the
+        // pool, and not for a file their screen is hiding from them.
         activity.model.setQuery("three")
         settle()
         assertEquals("the pool did not narrow to the word typed",
@@ -282,9 +268,10 @@ class ShuffleTabsTest {
         assertEquals("the two presses on the row did not play its file", "one.mp3", activity.playingNameForTest())
         assertEquals("Front Room", activity.selectedTabCaptionForTest())
 
-        // The bar's Next has one file left to pick, and it is a file of the other chain. The list stays one
-        // chain's files, so the window goes to the tab of the file it is playing: a person looking at a
-        // shuffle that crossed into another PC's folder is looking at that PC's tab with its row checked.
+        // The bar's Next has one file left to pick, and it is a file of the other chain. The list stays
+        // one chain's files, so the window goes to the tab of the file it is playing: a person looking
+        // at a shuffle that crossed into another PC's folder is looking at that PC's tab with its row
+        // checked.
         activity.pressNextForTest()
         settle()
         assertEquals("the bar's Next did not play the other chain's file", "two.mp3", activity.playingNameForTest())
@@ -319,10 +306,9 @@ class ShuffleTabsTest {
         assertEquals("the tab pressed is not showing its own chain's files", listOf("one.mp3", "two.mp3"),
             activity.model.tracks.value.map { it.local })
 
-        // The row pressed is the first row on the screen, and its place in the pool is not the first place -
-        // the Kitchen's file comes before it, because the tabs are in recency order and the Kitchen's tab is
-        // the one the phone's strip puts first. A bar that took the row's number as its place is a bar whose
-        // Next is the Front Room's second file, and whose Play is a file nobody pressed.
+        // The row pressed is the first row on the screen, and its place in the pool is not the first
+        // place - the Kitchen's file comes before it, because the tabs are in recency order and the
+        // Kitchen's tab is the one the phone's strip puts first.
         activity.pressRowForTest(0)
         settle()
         val standing = ShufflePool.key(chainOf(activity, "Front Room").key, "one.mp3")
@@ -347,9 +333,9 @@ class ShuffleTabsTest {
         assertEquals("the row did not play its file", "one.mp3", activity.playingNameForTest())
         assertEquals("one.mp3", activity.standingForChecks())
 
-        // The press of the tick moves the session onto the pool, standing on the file that is playing. A
-        // session that lost the file that is playing when the setting moved is a bar that has stopped knowing
-        // what it is playing, in the middle of a track.
+        // The press of the tick moves the session onto the pool, standing on the file that is playing.
+        // A session that lost the file that is playing when the setting moved is a bar that has stopped
+        // knowing what it is playing, in the middle of a track.
         activity.model.setShuffleAcrossTabs(true)
         settle()
         assertEquals("the tick did not move the session onto the pool", poolExpected(activity),

@@ -1,9 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// Moving files over a socket that is already carrying frames: the bytes a host sends after its `SENDING`
-// answer, and the bytes a host takes after its `RECEIVING` answer. Nothing is written under a file's real
-// name until every byte is down and the checksum matches - the mirror of `recv_file_from_socket`.
+// Moving files over a socket that is already carrying frames: the bytes a host sends after its
+// `SENDING` answer, and the bytes a host takes after its `RECEIVING` answer.
 package dev.ytmsd.protocol
 
 import java.io.File
@@ -33,9 +32,9 @@ object Transfer {
 
     /**
      * Take [expectedSize] bytes and keep them only if they hash to [expectedSha256].
-     *
-     * The size and the checksum come from the host's answer, not from the index that named the file: a host
-     * is reading its own disk at the moment it answers, and the file can have changed between the two.
+     * The size and the checksum come from the host's answer, not from the index that named the file: a
+     * host is reading its own disk at the moment it answers, and the file can have changed between the
+     * two.
      */
     fun receive(stream: InputStream, target: File, expectedSize: Long, expectedSha256: String,
                 onProgress: ((Long, Long) -> Unit)? = null): Boolean {

@@ -1,11 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The size of a file, in the words a person reading a list of them can use. The player's rows carry a
-// size, and the number that matters there is the number of bytes the phone is holding - which is the
-// whole point of a chain keeping 128k copies (see `ChainSync`), and is not the number the host's index
-// named. Writing it as a whole number of megabytes is not an option either: an hour at 128k is 57 MB and
-// a phone's pull of one track is 2.8 MB, and integer megabytes call both of those `2 MB` and `0 MB`.
+// The size of a file, in the words a person reading a list of them can use.
 package mkd.ytmsd.phone
 
 import java.util.Locale
@@ -30,11 +26,10 @@ object FileSize {
 }
 
 /**
- * A length of time in the words the desktop's bar writes (`util/timefmt.py`): `0:47`, `3:52`, `1:02:05`.
- *
+ * A length of time in the words the desktop's bar writes (`util/timefmt.py`): `0:47`, `3:52`,
+ * `1:02:05`.
  * A file's length on the right end of a row is a number a person reads at a glance, and `232000 ms` is
- * not a number anyone reads. The desktop's own read-out is `position / length`, and the phone's rows write
- * the length in the same shape so the two windows say a duration the same way.
+ * not a number anyone reads.
  */
 object Clock {
 

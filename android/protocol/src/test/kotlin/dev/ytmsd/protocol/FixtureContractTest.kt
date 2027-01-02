@@ -1,10 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// The contract before the exchange. Every check in this module reads
-// `GUI Test Suite/fixtures/protocol/phone_session.json`, so every one of them is a check against a file that
-// can be missing, stale, or recorded by a host that no longer speaks this version. Each of those states is
-// said here, in a sentence, before anything tries to pair with a recording.
+// The contract before the exchange.
 package dev.ytmsd.protocol
 
 import dev.ytmsd.protocol.testing.PhoneSession
@@ -58,8 +55,8 @@ class FixtureContractTest {
             Protocol.requestedProtocolVersion(opening),
         )
 
-        // Every frame a client is recorded sending is a frame this client can name, and every answer is one
-        // this client can read a status out of.
+        // Every frame a client is recorded sending is a frame this client can name, and every answer is
+        // one this client can read a status out of.
         session.sends().forEach { frame ->
             val command = FrameRead.text(frame, "cmd")
             assertTrue("the recording has a client sending '$command'", Protocol.clientCommands.contains(command))
@@ -68,10 +65,7 @@ class FixtureContractTest {
             val status = FrameRead.status(frame)
             assertTrue("the recording has an answer with status '$status'", Protocol.hostStatuses.contains(status))
         }
-        // The bodies the recording traced. The desktop probe hashes the files it pulls in its own loop
-        // (PW17) and not in the re-pull (PW18), so a host can promise more files than the recording has
-        // bodies for - and `ScriptedHost` answers a `SENDING` with the file, the way the real host does,
-        // whether or not the recording recorded it.
+        // The bodies the recording traced.
         val promises = session.framesOf("recv").count { FrameRead.status(it) == Protocol.STATUS_SENDING }
         val bodies = session.framesOf("recv_bytes")
         assertTrue("the host promised $promises file(s) and the recording traced $bodies bodies", promises > 0)

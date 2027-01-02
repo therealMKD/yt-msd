@@ -5,14 +5,14 @@
 #
 # This is the second half of the pipeline started by build_gui_cython.py:
 #
-#   GUI Source Code/yt-msd-gui.pyw            the master source, unchanged
-#   GUI Source Code/yt_msd_gui.pyx            the same text as a Cython module
-#   build_dir_cython/yt_msd_gui.c             Cython's C output
-#   build_dir_cython/yt_msd_gui.pyd           that C, compiled with MSVC
-#   build_dir_cython/yt_msd_gui_launcher.py   entry point for both jobs (generated)
-#   GUI Source Code/yt-msd-gui/               the GUI and the renamer, in one folder
-#     yt-msd-gui.exe + _internal\               (PyInstaller's one-folder build)
-#   GUI Source Code/yt-msd-setup.exe          that folder packed as one installer
+# GUI Source Code/yt-msd-gui.pyw            the master source, unchanged
+# GUI Source Code/yt_msd_gui.pyx            the same text as a Cython module
+# build_dir_cython/yt_msd_gui.c             Cython's C output
+# build_dir_cython/yt_msd_gui.pyd           that C, compiled with MSVC
+# build_dir_cython/yt_msd_gui_launcher.py   entry point for both jobs (generated)
+# GUI Source Code/yt-msd-gui/               the GUI and the renamer, in one folder
+# yt-msd-gui.exe + _internal\               (PyInstaller's one-folder build)
+# GUI Source Code/yt-msd-setup.exe          that folder packed as one installer
 #
 # One exe, four starts. The GUI is windowed and must not drag a console window
 # along with it, while the MP3 renamer IS a console program (banner, colours,
@@ -49,11 +49,11 @@
 # double-clicking that is all an end user has to do.
 #
 # Commands
-#   python build_gui_exe.py pyd       .pyx -> .c -> build_dir_cython/yt_msd_gui.pyd
-#   python build_gui_exe.py launcher  write the launcher and the PyInstaller .spec
-#   python build_gui_exe.py exe       build the one-folder app into GUI Source Code/
-#   python build_gui_exe.py installer pack that folder into GUI Source Code/yt-msd-setup.exe
-#   python build_gui_exe.py all       pyd + launchers + exe + installer
+# python build_gui_exe.py pyd       .pyx -> .c -> build_dir_cython/yt_msd_gui.pyd
+# python build_gui_exe.py launcher  write the launcher and the PyInstaller .spec
+# python build_gui_exe.py exe       build the one-folder app into GUI Source Code/
+# python build_gui_exe.py installer pack that folder into GUI Source Code/yt-msd-setup.exe
+# python build_gui_exe.py all       pyd + launchers + exe + installer
 #
 # Why a launcher exists: PyInstaller reads imports out of Python source, and a
 # compiled .pyd has none it can see. So the launcher restates the .pyw's own
@@ -84,17 +84,17 @@ MODULE_NAME = cython_tools.MODULE_NAME
 EXE_NAME = "yt-msd-gui"
 LAUNCHER = os.path.join(BUILD_DIR, "%s_launcher.py" % MODULE_NAME)
 SPEC_PATH = os.path.join(BUILD_DIR, "%s.spec" % EXE_NAME)
-# The version resource PyInstaller writes into the exe. Without one the exe
-# reports 0.0.0.0, so the file's own Properties dialog - and any Windows crash
-# report about it - says nothing about which version it is.
+# The version resource PyInstaller writes into the exe. Without one the exe reports 0.0.0.0, so the
+# file's own Properties dialog - and any Windows crash report about it - says nothing about which
+# version it is.
 VERSION_FILE = os.path.join(BUILD_DIR, "%s_version_info.txt" % EXE_NAME)
 ICON = os.path.join(ROOT, "GUI Source Code", "icon-256x256.ico")
-# The build output is written next to the GUI source, which is where it is kept and
-# run from (the exe, its _internal folder and the setup .exe are all git-ignored).
+# The build output is written next to the GUI source, which is where it is kept and run from (the exe,
+# its _internal folder and the setup.exe are all git-ignored).
 DIST_DIR = os.path.join(ROOT, "GUI Source Code")
-# A one-folder build is an exe plus the "_internal" folder PyInstaller fills, and
-# the exe only runs while that folder sits beside it. So the app lives in a folder
-# of its own, and the installer step is what turns that folder into one file.
+# A one-folder build is an exe plus the "_internal" folder PyInstaller fills, and the exe only runs
+# while that folder sits beside it. So the app lives in a folder of its own, and the installer step is
+# what turns that folder into one file.
 APP_DIR = os.path.join(DIST_DIR, EXE_NAME)
 EXE_PATH = os.path.join(APP_DIR, "%s.exe" % EXE_NAME)
 # The one-file exe this script used to build, kept out of the way of the new layout.
@@ -106,26 +106,15 @@ C_PATH = os.path.join(BUILD_DIR, "%s.c" % MODULE_NAME)
 
 
 def find_pyd():
-    """The compiled extension, whatever suffix setuptools gave it.
-
-    setuptools names it after the running interpreter, e.g.
-    yt_msd_gui.cp315-win_amd64.pyd. That is the name Python and PyInstaller
-    look for, so it is left as it is.
+    """The compiled extension, whatever suffix setuptools gave it. setuptools names it after the running
+    interpreter, e.g. yt_msd_gui.cp315-win_amd64.pyd.
     """
     found = glob.glob(os.path.join(BUILD_DIR, "%s*.pyd" % MODULE_NAME))
     return max(found, key=os.path.getmtime) if found else None
 
 
 def pyd_is_current():
-    """True when a compiled module exists and is not older than either source.
-
-    The check used to be only "does a .pyd exist", which let a compiled module
-    from last week be packaged into today's exe without a word: the exe ran the
-    older program while the .pyw said something else, and nothing failed. Both
-    sources are compared because the .pyx is the one that is compiled, but it is
-    only ever a copy of the .pyw - a .pyw edited without the sync step is the
-    same mistake wearing a different hat.
-    """
+    """True when a compiled module exists and is not older than either source."""
     pyd = find_pyd()
     if not pyd:
         print("no compiled module yet - building it first")
@@ -155,12 +144,9 @@ def source_text():
 
 
 def collect_import_lines():
-    """Every import statement in the .pyw, copied verbatim and de-duplicated.
-
-    These are what the launcher re-imports so PyInstaller bundles everything the
-    compiled module needs. Only real module names are emitted: 'from x import y'
-    is kept in its original form, so a class or constant imported from a module
-    stays a class or constant imported from that module.
+    """Every import statement in the.pyw, copied verbatim and de-duplicated.
+    These are what the launcher re-imports so PyInstaller bundles everything the compiled module
+    needs.
     """
     tree = ast.parse(source_text())
     lines = []
@@ -199,12 +185,8 @@ def collect_entry_block():
     raise SystemExit("no 'if __name__ == \"__main__\":' block found in %s" % PYW)
 
 
-# Why the spec names the package: since the 3.5 modularisation the .pyw is a shrinking entry point
-# that imports yt_msd.*, and the launcher restates exactly those import lines. PyInstaller can
-# follow them only when the folder holding yt_msd is on its search path, and it can see nothing at
-# all inside the compiled .pyd - a compiled module has no source for Analysis to walk. So the spec
-# puts "GUI Source Code" in pathex and names every module of the package as a hidden import; with
-# neither, the exe builds and then fails at import time on a user's machine.
+# Why the spec names the package: since the 3.5 modularisation the.pyw is a shrinking entry point that
+# imports yt_msd.*, and the launcher restates exactly those import lines.
 SETUP_SRC = '''# Generated by build_gui_exe.py - do not edit by hand.
 from setuptools import Extension, setup
 
@@ -458,8 +440,8 @@ def write_launcher():
     entry = collect_entry_block()
     body = "".join("    " + line + "\n" for line in imports)
     os.makedirs(BUILD_DIR, exist_ok=True)
-    # The launcher restates the .pyw's own import lines, because that is what
-    # puts every dependency into a bundle built around a compiled .pyd.
+    # The launcher restates the.pyw's own import lines, because that is what puts every dependency into
+    # a bundle built around a compiled.pyd.
     tail = LAUNCHER_TAIL.format(module=MODULE_NAME, entry=entry,
                                 pyw=os.path.basename(PYW))
     with open(LAUNCHER, "w", encoding="utf-8") as fh:
@@ -477,11 +459,8 @@ def cmd_launcher():
 
 def package_modules():
     """Every dotted module name under `GUI Source Code/yt_msd`, plus the compiled module itself.
-
-    The compiled .pyd has no imports PyInstaller can walk, and the launcher restates only the
-    import lines the .pyw writes itself. Naming the package module by module is what guarantees
-    that a wave which moved a helper - and every helper that helper reaches - ends up inside the
-    bundle rather than being discovered missing on a user's machine.
+    The compiled.pyd has no imports PyInstaller can walk, and the launcher restates only the import
+    lines the.pyw writes itself.
     """
     root = os.path.dirname(PYW)
     names = set()
@@ -499,16 +478,8 @@ def package_modules():
 
 def ffmpeg_pair():
     """Find a real ffmpeg.exe + ffprobe.exe pair to bundle.
-
-    Looks in PATH first, then in the usual winget/chocolatey install folders, and
-    picks the smallest pair that is actually FFmpeg so the exe stays as small as
-    it can. Set YTMSD_FFMPEG_DIR to force a particular folder.
-
-    Two things are rejected:
-      - chocolatey's bin folder, which holds shim .exe files that only work
-        inside chocolatey and would be dead weight in the bundle;
-      - a pair whose two files are byte-identical, which is how a shim pair
-        looks (real ffmpeg.exe and ffprobe.exe are different programs).
+    Looks in PATH first, then in the usual winget/chocolatey install folders, and picks the smallest
+    pair that is actually FFmpeg so the exe stays as small as it can.
     """
     dirs = []
     override = os.environ.get("YTMSD_FFMPEG_DIR")
@@ -678,10 +649,9 @@ VSVersionInfo(
 
 def write_version_file():
     """Write the version resource for the exe, from APP_VERSION wherever it is defined.
-
-    The same APP_VERSION the window shows and the installer is labelled with, so
-    right-clicking yt-msd-gui.exe and choosing Properties reports the version the
-    program reports, instead of 0.0.0.0.
+    The same APP_VERSION the window shows and the installer is labelled with, so right-clicking
+    yt-msd-gui.exe and choosing Properties reports the version the program reports, instead of
+    0.0.0.0.
     """
     version = app_version()
     if not version:
@@ -716,8 +686,8 @@ def write_spec():
         (os.path.join(vlc, "libvlc.dll"), "."),
         (os.path.join(vlc, "libvlccore.dll"), "."),
     ]
-    # icon-256x256.ico is unpacked next to the app so the GUI can load it for the title
-    # bar, the taskbar button and the tray (see app_icon() in the .pyw).
+    # icon-256x256.ico is unpacked next to the app so the GUI can load it for the title bar, the taskbar
+    # button and the tray (see app_icon() in the.pyw).
     datas = [(ICON, ".")]
     plugins = os.path.join(vlc, "plugins")
     if os.path.isdir(plugins):
@@ -761,9 +731,9 @@ def cmd_exe():
         return 1
     print("packaging with PyInstaller (one folder carrying PySide6 + FFmpeg + VLC;")
     print("a few minutes)...")
-    # No --specpath: PyInstaller takes the spec location from the .spec file itself.
-    # --distpath is the folder it writes into, and a one-folder build writes a
-    # folder of its own named after the program: "<distpath>/yt-msd-gui/".
+    # No --specpath: PyInstaller takes the spec location from the.spec file itself. --distpath is the
+    # folder it writes into, and a one-folder build writes a folder of its own named after the program:
+    # "<distpath>/yt-msd-gui/".
     if run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
             "--distpath", DIST_DIR,
             "--workpath", os.path.join(BUILD_DIR, "pyinstaller"),
@@ -772,8 +742,7 @@ def cmd_exe():
     if not os.path.exists(EXE_PATH):
         print("  expected %s but it was not produced" % EXE_PATH)
         return 1
-    # The one-file exe this script used to build sits in the same place. It is the
-    # same program, only slower to start and slower to close, so it is not kept.
+    # It is the same program, only slower to start and slower to close, so it is not kept.
     if os.path.isfile(LEGACY_EXE_PATH):
         os.remove(LEGACY_EXE_PATH)
         print("  removed the old one-file build: %s" % LEGACY_EXE_PATH)
@@ -786,12 +755,8 @@ def cmd_exe():
 
 
 def carry_settings():
-    """Copy an existing gui_config.json next to the new exe.
-
-    yt-msd keeps its settings beside whichever copy of it is running, and the
-    one-folder build moved the program into a folder of its own. Without this a
-    rebuild would start the app with a blank configuration. The original is left in
-    place so running the .pyw directly is unaffected.
+    """Copy an existing gui_config.json next to the new exe. yt-msd keeps its settings beside whichever
+    copy of it is running, and the one-folder build moved the program into a folder of its own.
     """
     old = os.path.join(DIST_DIR, "gui_config.json")
     new = os.path.join(APP_DIR, "gui_config.json")
@@ -830,13 +795,7 @@ def find_iscc():
 
 
 def version_sources():
-    """The files that could hold APP_VERSION: the entry point, then every module of yt_msd.
-
-    APP_VERSION moved into yt_msd.constants in wave 1, and a build tool that reads only the .pyw
-    stops seeing it - which is how an exe ends up reporting 0.0.0.0 and an installer being labelled
-    "development" without anything failing. verify.py guarantees a definition exists exactly once
-    across this corpus, so the first file that answers is the answer.
-    """
+    """The files that could hold APP_VERSION: the entry point, then every module of yt_msd."""
     package = os.path.join(ROOT, "GUI Source Code", "yt_msd")
     found = [PYW]
     for dirpath, dirnames, filenames in os.walk(package):
@@ -1145,11 +1104,9 @@ def write_iss():
            .replace("@OUTPUT_NAME@", SETUP_NAME)
            .replace("@EXE_NAME@", EXE_NAME)
            .replace("@ICON@", ICON))
-    # A backslash written once in the template above is eaten by Python before it ever
-    # reaches this file: '\v' becomes a vertical tab and '\p' loses nothing but its own
-    # doubling, and both read as a broken path inside the installer. Every path in the
-    # template is therefore written with doubled backslashes, and this is the check that
-    # a stray one never ships.
+    # A backslash written once in the template above is eaten by Python before it ever reaches this
+    # file: '\v' becomes a vertical tab and '\p' loses nothing but its own doubling, and both read as a
+    # broken path inside the installer.
     for stray in ("\x00", "\x0b", "\x0c"):
         if stray in iss:
             print("  the installer script has a stray control character in it - "

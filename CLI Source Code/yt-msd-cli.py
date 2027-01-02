@@ -1,9 +1,9 @@
-#Open Source Software under the Apache License, Version 2.0
-#This is the CLI version of yt-msd. It is much more limited than the GUI version, but if you only need simple downloading, this works.
-#This was only partially vibe coded, I swear I know what I'm doing.
-#There will be a config.json file in the same directory as this script once you have ran it once. 
-#By default, it is OFF. The script will ignore it, unless you change it to ON.
-#Running this script as-is will require you to have the following dependencies installed THROUGH PYTHON (not individually):
+# Open Source Software under the Apache License, Version 2.0
+# This is the CLI version of yt-msd. It is much more limited than the GUI version, but if you only need simple downloading, this works.
+# This was only partially vibe coded, I swear I know what I'm doing.
+# There will be a config.json file in the same directory as this script once you have ran it once.
+# By default, it is OFF. The script will ignore it, unless you change it to ON.
+# Running this script as-is will require you to have the following dependencies installed THROUGH PYTHON (not individually):
 # yt-dlp "py -m pip install yt-dlp"
 
 import yt_dlp
@@ -21,21 +21,21 @@ def self_install_to_path():
     # Only runs when packaged as an .exe — skips entirely when running as a .py script
     if not getattr(sys, 'frozen', False):
         return
-    
+
     current_exe = os.path.abspath(sys.executable)
     exe_dir = os.path.dirname(current_exe)
     exe_filename = os.path.basename(current_exe)
-    
-    # We want it to be callable as 'yt-msd'. 
-    # This works if the exe is named yt-msd.exe OR if a yt-msd.cmd shim exists.
+
+    # We want it to be callable as 'yt-msd'. This works if the exe is named yt-msd.exe OR if a
+    # yt-msd.cmd shim exists.
     is_named_correctly = exe_filename.lower() == "yt-msd.exe"
     shim_path = os.path.join(exe_dir, "yt-msd.cmd")
     has_shim = os.path.exists(shim_path)
-    
+
     # Check if directory is in PATH
     user_path = os.environ.get('PATH', '')
     in_path = exe_dir.lower() in [p.lower() for p in user_path.split(os.pathsep)]
-    
+
     # Check registry too for persistence
     saved_path = ''
     if sys.platform == 'win32':
@@ -74,7 +74,7 @@ def self_install_to_path():
                 new_path = f"{saved_path};{exe_dir}" if saved_path else exe_dir
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Environment', 0, winreg.KEY_SET_VALUE) as key:
                     winreg.SetValueEx(key, 'PATH', 0, winreg.REG_EXPAND_SZ, new_path)
-                
+
                 # Broadcast the change so Explorer picks it up without a reboot
                 import ctypes
                 HWND_BROADCAST = 0xFFFF
@@ -83,7 +83,7 @@ def self_install_to_path():
                     HWND_BROADCAST, WM_SETTINGCHANGE, 0, 'Environment', 0x0002, 5000, ctypes.byref(ctypes.c_long())
                 )
                 print(f"{C_SUCCESS}Added to system PATH.{C_RESET}")
-            
+
             print(f"{C_SUCCESS}Done! Open a new terminal and you can use 'yt-msd' from anywhere.{C_RESET}")
         except OSError as e:
             print(f"{C_ERROR}Could not complete setup: {e}{C_RESET}")
@@ -106,12 +106,12 @@ def get_config_dir():
     """Returns the directory where config.json should live — next to the .exe when frozen, next to the .py when running as a script, or next to the .pex when running as a ZipApp."""
     if getattr(sys, 'frozen', False):
         return os.path.dirname(os.path.abspath(sys.executable))
-    
+
     # Check if we are running from a zipapp/pex
     if ".pex" in __file__ or ".pyz" in __file__ or ".zip" in __file__:
         # Return the directory of the script itself (the .pex file)
         return os.path.dirname(os.path.abspath(sys.argv[0]))
-        
+
     return os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = {
     "use_config": False,
@@ -124,12 +124,12 @@ DEFAULT_CONFIG = {
 
 def load_config():
     config_path = os.path.join(get_config_dir(), CONFIG_FILE)
-    
+
     if not os.path.exists(config_path):
         with open(config_path, "w") as f:
             json.dump(DEFAULT_CONFIG, f, indent=4)
         return DEFAULT_CONFIG
-    
+
     try:
         with open(config_path, "r") as f:
             config = json.load(f)
@@ -160,7 +160,7 @@ def search_youtube(query, max_results=10):
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(f"ytsearch{max_results}:{query}", download=False)
-        
+
         results = []
         for entry in info['entries']:
             if entry.get('_type') == 'url' or entry.get('ie_key') == 'Youtube':
@@ -191,7 +191,7 @@ def choose_format(config):
         elif choice and choice.lower() not in ('1', 'mp4', '2', 'flac', '3', 'wav', '4', 'aac', 'mp3'):
             config["last_custom_format"] = choice
             save_config(config)
-            
+
         print(f"\n{C_INFO}Select audio bitrate: (This doesn't really matter since youtube has already compressed the audio. Higher bitrates will give you larger files){C_RESET}")
         print(f"{C_RESULT}  1) 192 (Default)")
         print("  2) 256 (Medium)")
@@ -234,9 +234,9 @@ def download_audio(url, config, chosen=None):
             print(f"\n{C_INFO}Recent download paths:")
             for idx, path in enumerate(recent_paths, 1):
                 print(f"  {idx}) {path}{C_RESET}")
-        
+
         download_path_input = input(f"\n{C_PROMPT}Enter download path (leave blank for current directory, or choose a saved previous directory): {C_RESET}").strip()
-        
+
         if download_path_input.isdigit() and 1 <= int(download_path_input) <= len(recent_paths):
             download_path = recent_paths[int(download_path_input) - 1]
         else:
@@ -298,7 +298,7 @@ def main():
             query = input(f"{C_PROMPT}Search YouTube or enter a video/playlist URL (Ctrl+C to quit): {C_RESET}").strip()
             if not query:
                 continue
-                
+
             if query.startswith(("http://", "https://", "www.youtube.com", "youtu.be")):
                 print(f"\n{C_INFO}Downloading URL: {query}\n{C_RESET}")
                 download_audio(query, config)
@@ -334,7 +334,7 @@ def main():
                 if not page_results:
                     print(f"\n{C_ERROR}No more results available. Try searching on youtube on your own, and pasting the URL in.{C_RESET}")
                     break
-                
+
                 for i, video in enumerate(page_results):
                     title = video.get('title', 'Unknown title')
                     channel = video.get('uploader', 'Unknown channel')
@@ -343,23 +343,23 @@ def main():
 
                 print("")
                 choice_str = input(f"{C_PROMPT}Select a number to download (or 'next' for more, Enter to cancel): {C_RESET}").strip()
-                
+
                 if not choice_str:
                     break
-                
+
                 if choice_str.lower() == 'next':
                     display_start += 10
-                    
+
                     if display_start >= len(results):
                         if bg_thread.is_alive():
                             print(f"\n{C_INFO}Hold on one sec - Still doing stuff{C_RESET}")
                             bg_thread.join()
-                            
+
                         if display_start >= len(results):
                             print(f"\n{C_ERROR}No more results available. Try searching on youtube on your own, and pasting the URL in.{C_RESET}")
                             break
                     continue
-                
+
                 try:
                     choice = int(choice_str) - 1
                     if choice < 0 or choice >= len(results):
@@ -370,7 +370,7 @@ def main():
                 except ValueError:
                     print(f"{C_ERROR}Invalid selection.{C_RESET}")
                     continue
-            
+
             if not selected:
                 continue
 
@@ -384,7 +384,7 @@ def main():
                 print(f"\n{C_INFO}If you want to automatically apply custom settings, edit the config.json file, and enable it.{C_RESET}")
             else:
                 print(f"\n{C_INFO}You are currently using a config file. If you want to change settings, change them in the config, or disable the config.{C_RESET}")
-            
+
     except KeyboardInterrupt:
         print(f"\n\n{C_RESULT}Exiting program...\nThank you, Come again!{C_RESET}")
 

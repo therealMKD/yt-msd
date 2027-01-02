@@ -73,16 +73,13 @@ def read_sync_tag_file(folder_path: Union[str, Path]) -> Optional[dict]:
     return None
 
 
-# A TAG.yaml records last_synced as a local wall-clock string, while the chain
-# dicts in sync-chains.json keep it as an epoch number. Both forms have to be
-# comparable before a removable drive is written to, otherwise a client that has
-# not spoken to its host in a while can roll a drive that is still current back
-# to an older version of the chain.
+# A TAG.yaml records last_synced as a local wall-clock string, while the chain dicts in sync-chains.json
+# keep it as an epoch number.
 SYNC_TAG_TIME_FORMATS = ("%m-%d-%Y %H:%M:%S", "%m-%d-%Y %H:%M",
                          "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M")
 
-# Two machines' clocks are never perfectly in step. A drive that only looks a
-# minute ahead is clock drift, not a newer version of the chain.
+# Two machines' clocks are never perfectly in step. A drive that only looks a minute ahead is clock
+# drift, not a newer version of the chain.
 SYNC_RETROGRADE_GRACE_SECONDS = 60
 
 
@@ -133,7 +130,8 @@ def drive_last_synced_timestamp(folder_path: Union[str, Path]) -> Optional[float
 
 def find_tagged_sync_folders_on_drive(drive_root: str) -> List[Tuple[Path, dict]]:
     """Scans drive root and one level of subdirectories for yt-msd TAG.yaml files.
-    Playlists are always placed as a direct subfolder on the drive root."""
+    Playlists are always placed as a direct subfolder on the drive root.
+    """
     results = []
     root = Path(drive_root)
     if not root.exists():

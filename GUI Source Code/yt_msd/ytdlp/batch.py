@@ -1,11 +1,8 @@
 # Open Source Software under the Apache License, Version 2.0
 # Part of the yt-msd GUI package (yt_msd.ytdlp.batch).
 #
-# A mixin, not a standalone module: MainApp inherits from this class, so what is written here
-# are ordinary methods and `self` is the MainApp instance. They were lifted out of the class
-# body in wave 6 with their text unchanged - only the imports needed to reach the rest of the
-# program were added, and the inside of a multi-line string kept the indentation it was written
-# with, because changing it would change what the program shows rather than where it is kept.
+# A mixin, not a standalone module: MainApp inherits from this class, so what is written here are
+# ordinary methods and `self` is the MainApp instance.
 
 import os
 import sys
@@ -24,8 +21,8 @@ class BatchDownloadMixin:
         if self.is_downloading: return
         pending = [q for q in self.queue_items if q['status'] == "Pending"]
         if not pending:
-            # Said out loud on purpose: a press that changed nothing used to look exactly like
-            # a download that was taking its time to start.
+            # Said out loud on purpose: a press that changed nothing used to look exactly like a
+            # download that was taking its time to start.
             self._on_status_update("Nothing in the queue to download.", False, "#FF8C00")
             return
 
@@ -37,10 +34,9 @@ class BatchDownloadMixin:
         self.cancel_btn.setText("Cancel")
         self.cancel_btn.setEnabled(True)
         self.cancel_btn.setVisible(True)
-        # Everything read from a widget is read here, on the GUI thread. Qt
-        # objects belong to the thread that created them, and reading the
-        # settings once also stops a mid-batch change of format, bitrate or
-        # folder from splitting one queue across two different targets.
+        # Everything read from a widget is read here, on the GUI thread. Qt objects belong to the thread
+        # that created them, and reading the settings once also stops a mid-batch change of format,
+        # bitrate or folder from splitting one queue across two different targets.
         folder = self.path_combo.currentText()
         target_format = self.format_combo.currentText().lower()
         audio_quality = str(self.bitrate_combo.currentText())
@@ -51,9 +47,8 @@ class BatchDownloadMixin:
             try:
                 _run_batch()
             except Exception as e:
-                # Nothing here may end a batch without a final status line:
-                # that line is what re-enables the Download button, so one
-                # unhandled error used to leave the queue stuck on
+                # Nothing here may end a batch without a final status line: that line is what re-enables
+                # the Download button, so one unhandled error used to leave the queue stuck on
                 # "Downloading..." with the rest of the list never attempted.
                 print(f"Batch download error: {e}")
                 self.status_signal.emit(f"Batch complete (stopped early: {e}).", False, "#E31E24")
@@ -68,23 +63,18 @@ class BatchDownloadMixin:
             self._dl_finished_count = 0
             downloaded_filepaths = []
             downloaded_lock = threading.Lock()
-            # id(queue item) -> the file that item produced. Kept out of the
-            # queue dicts so the verification pass can check each track on its
-            # own instead of guessing from counts.
+            # id(queue item) -> the file that item produced. Kept out of the queue dicts so the
+            # verification pass can check each track on its own instead of guessing from counts.
             produced_files = {}
-            # Two queue entries can be different videos that share a title, and
-            # yt-dlp names its output after the title. Left alone, two threads
-            # write the same .part file at the same moment and one of them
-            # fails or writes garbage - which is why the skipping used to get
-            # worse with every extra thread. Same-title tracks are downloaded
-            # one at a time instead.
+            # Two queue entries can be different videos that share a title, and yt-dlp names its output
+            # after the title.
             title_locks = {}
             title_locks_guard = threading.Lock()
             start_slot_guard = threading.Lock()
             start_slot = [0]
-            # Lightweight counter for the progress prefix. Incremented once per
-            # download completion (inside download_single) instead of rescanning
-            # all queue_items on every yt-dlp progress line.
+            # Lightweight counter for the progress prefix. Incremented once per download completion
+            # (inside download_single) instead of rescanning all queue_items on every yt-dlp progress
+            # line.
             finished_counter = [0]
             finished_counter_guard = threading.Lock()
 
@@ -109,10 +99,9 @@ class BatchDownloadMixin:
 
             def repaint(q):
                 """Repaint one queue row, looking up where that item is now.
-
-                The index a worker was handed goes stale the moment the queue is
-                reordered or something is taken out of it, and painting the wrong
-                row is part of how a finished track kept showing as pending.
+                The index a worker was handed goes stale the moment the queue is reordered or
+                something is taken out of it, and painting the wrong row is part of how a finished
+                track kept showing as pending.
                 """
                 for i, item in enumerate(getattr(self, 'queue_items', [])):
                     if item is q:
@@ -169,34 +158,23 @@ class BatchDownloadMixin:
                 if ffmpeg_location:
                     cli_args.extend(["--ffmpeg-location", ffmpeg_location])
                 if extra_args:
-                    # Appended last, so the advanced field wins over the GUI picks
-                    # exactly like the Settings dialog says it should.
+                    # Appended last, so the advanced field wins over the GUI picks exactly like the
+                    # Settings dialog says it should.
                     cli_args.extend(extra_args)
-                # The track itself: yt-dlp takes URLs positionally, so it goes
-                # after every option. Without it yt-dlp exits with
-                # "You must provide at least one URL" and nothing downloads.
+                # The track itself: yt-dlp takes URLs positionally, so it goes after every option.
+                # Without it yt-dlp exits with "You must provide at least one URL" and nothing
+                # downloads.
                 cli_args.append(f"https://www.youtube.com/watch?v={vid_id}")
 
-                # Stagger the first starts of a pass. Every thread asking
-                # YouTube for a stream in the same instant is what gets the
-                # requests throttled, and a throttled request is what used to
-                # come back as a song that "skipped".
-                #
-                # Only the first max_workers items start simultaneously and
-                # need staggering. Items beyond that wait for a previous
-                # download to finish (~20-30s), which is already a far larger
-                # gap than any stagger we could add — an extra 2s sleep on
-                # those items was pure dead time.
+                # Stagger the first starts of a pass.
                 slot = take_start_slot()
                 if 0 < slot < max_workers:
                     time.sleep(0.4 * slot)
 
-                # Say this track has been asked for, now. yt-dlp still has to reach YouTube and
-                # find the stream before a single byte arrives - a few seconds on a good day,
-                # longer when a track has to be retried - and every line the status bar showed
-                # until then came from that resolution. A batch that had already started looked
-                # like it had not started at all, so the queue is reported as working from the
-                # moment each thread hands its track to yt-dlp.
+                # Say this track has been asked for, now. yt-dlp still has to reach YouTube and find the
+                # stream before a single byte arrives - a few seconds on a good day, longer when a track
+                # has to be retried - and every line the status bar showed until then came from that
+                # resolution.
                 self._dl_progress_percent(vid_id, "0%")
 
                 downloaded_file = None
@@ -236,9 +214,8 @@ class BatchDownloadMixin:
                             finally:
                                 if _proc_ref[0] is not None:
                                     _unregister_proc(_proc_ref[0])
-                            # run_yt_dlp_download raises for anything that truly
-                            # failed, so getting here means the track is on
-                            # disk. Only its name is uncertain.
+                            # run_yt_dlp_download raises for anything that truly failed, so getting here
+                            # means the track is on disk. Only its name is uncertain.
                             if not downloaded_file or not os.path.isfile(downloaded_file):
                                 downloaded_file = find_downloaded_file(title, attempt_started)
                             break
@@ -249,8 +226,8 @@ class BatchDownloadMixin:
                             if getattr(self, 'cancel_download', False):
                                 break
                             if _is_permanent_download_error(failure):
-                                # The video itself is gone, so a later pass of
-                                # the queue would only fail it all over again.
+                                # The video itself is gone, so a later pass of the queue would only fail
+                                # it all over again.
                                 q['permanent_failure'] = True
                                 break
                             if attempt < DOWNLOAD_ITEM_ATTEMPTS:
@@ -260,9 +237,9 @@ class BatchDownloadMixin:
                     if vid_id in self.active_downloads:
                         del self.active_downloads[vid_id]
 
-                # A clean yt-dlp exit means the track downloaded, even when no
-                # usable path came out of its output. Treating "no path" as a
-                # failure is what turned finished downloads into skipped songs.
+                # A clean yt-dlp exit means the track downloaded, even when no usable path came out of
+                # its output. Treating "no path" as a failure is what turned finished downloads into
+                # skipped songs.
                 if failure is None:
                     if downloaded_file:
                         _add_placeholder_tag(downloaded_file)
@@ -324,22 +301,15 @@ class BatchDownloadMixin:
                         try:
                             fut.result()
                         except Exception as e:
-                            # One track blowing up must not take the rest of the
-                            # queue down with it.
+                            # One track blowing up must not take the rest of the queue down with it.
                             print(f"Unexpected error while downloading: {e}")
 
             # --- Verification Pass with Placeholder Tag & Title Matching ---
             if not getattr(self, 'cancel_download', False):
-                # Check every finished track against the file it actually
-                # produced. The old check compared a file count against a queue
-                # count and matched raw titles against sanitized filenames, so
-                # any title holding a ':' or a '/' looked missing and was
-                # downloaded all over again for no reason.
-                #
-                # Build a single file-entry list once (one scandir) instead of
-                # re-scanning the folder for each finished item that needs a
-                # lookup. This is the difference between N × folder-scan syscalls
-                # and 1 scan + N in-memory matches.
+                # Check every finished track against the file it actually produced. The old check
+                # compared a file count against a queue count and matched raw titles against sanitized
+                # filenames, so any title holding a ':' or a '/' looked missing and was downloaded all
+                # over again for no reason.
                 _verify_entries = None  # lazily built: [(match_key, path, mtime)]
 
                 def _ensure_verify_entries():
@@ -402,9 +372,8 @@ class BatchDownloadMixin:
                         f"Verification: {len(missing_items)} files missing on disk. Redownloading missing tracks...",
                         False, "#FF8C00"
                     )
-                    # Sync the lightweight counter with reality: verification
-                    # reset some items back to Pending, so the counter is now
-                    # inflated by however many were demoted.
+                    # Sync the lightweight counter with reality: verification reset some items back to
+                    # Pending, so the counter is now inflated by however many were demoted.
                     with finished_counter_guard:
                         finished_counter[0] -= len(missing_items)
                         self._dl_finished_count = finished_counter[0]
@@ -422,19 +391,8 @@ class BatchDownloadMixin:
                     if os.path.exists(f):
                         _remove_placeholder_tag(f)
 
-            # The renamer's own artist/title check, run here on the file each track produced.
-            # A YouTube title with no artist in it is exactly the state the renamer's "No artist
-            # found" prompt exists for, and what that prompt asks the user to type is the channel
-            # name the result row already showed him - so it is filled in now instead of leaving
-            # every bare title for a console question. It runs after every match against a title
-            # has been made: the verification pass looks for the file a title produced, and a name
-            # that already carries the channel does not match that title any more.
-            #
-            # Rename only, deliberately. Writing artist/title into the file here would make it read
-            # as hand-tagged, and the same test that keeps a hand-tagged file from being renamed
-            # keeps it out of the normalization pass - every auto-named song would have skipped the
-            # volume work. Left untagged, the renamer reads the pair out of the new name, tags it,
-            # and normalizes it exactly as it does today.
+            # The renamer's own artist/title check, run here on the file each track produced. Rename
+            # only, deliberately.
             if getattr(self, 'channel_prefix_rename', False) and not getattr(self, 'cancel_download', False):
                 def channel_prefix_for(q, produced_path):
                     """Rename one finished track to 'Channel - Title', or leave it where it is."""
@@ -450,8 +408,8 @@ class BatchDownloadMixin:
                         return None
                     new_path = os.path.join(os.path.dirname(produced_path), new_stem + suffix)
                     if new_path == produced_path or os.path.exists(new_path):
-                        # Nothing in this program numbers a name: a target that is taken leaves
-                        # the file where it is, same as the console renamer and the rename dialog.
+                        # Nothing in this program numbers a name: a target that is taken leaves the file
+                        # where it is, same as the console renamer and the rename dialog.
                         return None
                     try:
                         os.rename(produced_path, new_path)
@@ -463,11 +421,11 @@ class BatchDownloadMixin:
                                % (os.path.basename(produced_path), os.path.basename(new_path)))
                     return new_path
 
-                # One map of old path -> new path, because the two lists that still name the old
-                # file have to be rewritten through the same answer: produced_files and
-                # downloaded_filepaths hold the same path for one track, and a queue entry whose
-                # file was already renamed by the entry ahead of it (two uploads of one title)
-                # finds no file where its own file used to be and is left alone.
+                # One map of old path -> new path, because the two lists that still name the old file
+                # have to be rewritten through the same answer: produced_files and downloaded_filepaths
+                # hold the same path for one track, and a queue entry whose file was already renamed by
+                # the entry ahead of it (two uploads of one title) finds no file where its own file used
+                # to be and is left alone.
                 prefixed_paths = {}
                 for q in list(self.queue_items):
                     produced_path = produced_files.get(id(q))
@@ -476,10 +434,10 @@ class BatchDownloadMixin:
                         prefixed_paths[produced_path] = new_path
                         produced_files[id(q)] = new_path
                 if prefixed_paths:
-                    # Read through the map, every entry that names a moved file - not only the
-                    # ones that moved. An entry whose file was renamed by the entry ahead of it
-                    # is left alone, but its recorded path still points at a name that no longer
-                    # exists, and produced_files is one of the two lists this batch hands on.
+                    # Read through the map, every entry that names a moved file - not only the ones that
+                    # moved. An entry whose file was renamed by the entry ahead of it is left alone, but
+                    # its recorded path still points at a name that no longer exists, and produced_files
+                    # is one of the two lists this batch hands on.
                     for key, value in list(produced_files.items()):
                         produced_files[key] = prefixed_paths.get(value, value)
                     downloaded_filepaths[:] = [prefixed_paths.get(p, p) for p in downloaded_filepaths]
@@ -509,18 +467,16 @@ class BatchDownloadMixin:
                 else:
                     self.status_signal.emit("Batch complete!", False, "#1abd33")
 
-        # The button already reads "Downloading..." and the first queue rows have flipped, but
-        # the first thing the status bar could say about the work itself used to come from yt-dlp
-        # reporting a percentage - seconds after this, once an in-flight track had been resolved
-        # and had bytes moving. Nothing in between looked like a start, so the batch announces
-        # itself here, on the GUI thread, in the same click that asked for it.
+        # The button already reads "Downloading..." and the first queue rows have flipped, but the first
+        # thing the status bar could say about the work itself used to come from yt-dlp reporting a
+        # percentage - seconds after this, once an in-flight track had been resolved and had bytes
+        # moving.
         self.dl_progress_signal.emit(f"(0/{self._batch_total_count}) Starting "
                                      f"{self._batch_total_count} download"
                                      f"{'s' if self._batch_total_count != 1 else ''}...")
 
         threading.Thread(target=bg_download, daemon=True).start()
-        # Config save deferred until after the download thread is launched:
-        # the thread already has its own captured settings, so this write
-        # (which serialises search_results) overlapping with yt-dlp startup
-        # means it no longer delays the first download attempt.
+        # Config save deferred until after the download thread is launched: the thread already has its
+        # own captured settings, so this write (which serialises search_results) overlapping with yt-dlp
+        # startup means it no longer delays the first download attempt.
         self.save_config()

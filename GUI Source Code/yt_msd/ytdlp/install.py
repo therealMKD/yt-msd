@@ -1,9 +1,8 @@
 # Open Source Software under the Apache License, Version 2.0
 # Part of the yt-msd GUI package (yt_msd.ytdlp.install).
 #
-# Finding the yt-dlp this system already has, driving winget to install or update
-# it, and asking GitHub what the newest release is. Nothing here runs yt-dlp to
-# answer a question about a video - that is yt_msd.ytdlp.runner.
+# Finding the yt-dlp this system already has, driving winget to install or update it, and asking
+# GitHub what the newest release is.
 import os
 import sys
 import json
@@ -20,12 +19,6 @@ from yt_msd.util import trace
 # ============================================================
 # SYSTEM yt-dlp: installed and updated with winget, never bundled in the exe
 # ============================================================
-# yt-dlp is updated almost weekly, so the packaged build does not carry its own
-# copy inside the executable. yt-dlp is a normal Windows program (winget id
-# "yt-dlp.yt-dlp") and yt-msd drives it through its command line instead of the
-# Python API. Whether a newer yt-dlp exists is answered by GitHub; installing and
-# updating it is done by winget, which is already part of Windows 10/11. No pip,
-# no bundled copy that goes stale, and nothing to rebuild when yt-dlp ships a fix.
 YTDLP_WINGET_ID = "yt-dlp.yt-dlp"
 
 YTDLP_GITHUB_REPO = "yt-dlp/yt-dlp"
@@ -45,10 +38,7 @@ class YtDlpMissingError(RuntimeError):
 
 def _yt_dlp_lookup_paths():
     """Places to look for yt-dlp.exe before falling back to PATH.
-
-    The winget copy comes first on purpose: it is the copy yt-msd can keep up
-    to date. A copy placed next to the program, or one only reachable through
-    PATH, is still used when there is no winget copy.
+    The winget copy comes first on purpose: it is the copy yt-msd can keep up to date.
     """
     candidates = []
     local = os.environ.get("LOCALAPPDATA") or ""

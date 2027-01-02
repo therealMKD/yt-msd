@@ -1,18 +1,6 @@
 """Measure the 16 KB page alignment of every native library an APK carries.
-
-The store's rule has two halves, and both are properties of the archive rather than of the build that
-made it. Each `.so` entry must sit on a 16 KB boundary in the archive and must not be compressed - a
-compressed entry is unpacked to a temporary file, where alignment is whatever the unpacking produces.
-And inside each `.so`, every `PT_LOAD` segment must declare `p_align` of at least 0x4000: that is the
-number the kernel reads when it maps the library, and a library that declares 0x1000 is mapped in
-pages of four kilobytes, which a 16 KB kernel cannot do.
-
-    python android/scripts/elfalign.py <apk>
-
-Prints one line per `.so` - the declared `p_align`, the offset its bytes begin at, whether that offset
-is on a 16 KB boundary, and whether it is stored uncompressed - and a verdict naming the entries that
-are not aligned. The alignment a Chaquopy release ships with is set by that release, so the number
-this prints is a fact about the version named in `gradle/libs.versions.toml`.
+The store's rule has two halves, and both are properties of the archive rather than of the build
+that made it.
 """
 import struct
 import sys
@@ -51,10 +39,7 @@ def aligns(data: bytes):
 
 def data_start(raw, entry) -> int:
     """Where an entry's bytes begin in the archive.
-
-    The local header's own name and extra lengths decide it. The central directory carries its own,
-    longer extra field, and zipalign puts its padding in the local header - reading the central
-    lengths makes an aligned entry look unaligned by exactly that padding.
+    The local header's own name and extra lengths decide it.
     """
     raw.seek(entry.header_offset)
     head = raw.read(30)

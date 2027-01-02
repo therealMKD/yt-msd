@@ -1,13 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// A thing asked of a standing window by a link, and what the window does about it.
-//
-// `VoiceRequestsTest` proves the words and the shapes. These prove the door: that the link the phone hands a
-// window is read, that what it asks is done with the window's own tab, rows and session, and that a link this
-// app does not answer is put down without a word and without a movement. Those are the things only a window
-// can get wrong, and they are the things a person finds out about by pressing a shortcut on their own
-// launcher and getting nothing - or getting their place on the page thrown away.
+// A thing asked of a standing window by a link, and what the window does about it. `VoiceRequestsTest`
+// proves the words and the shapes.
 package mkd.ytmsd.phone
 
 import android.content.Intent
@@ -85,8 +80,8 @@ class VoiceAskTest {
 
     @Test
     fun `a window the phone opened with a link answers it once it is standing`() {
-        // Answered after the flows are read and the page put back, because every ask works on the tabs, the
-        // rows and the session - and on the way in, those do not exist yet.
+        // Answered after the flows are read and the page put back, because every ask works on the tabs,
+        // the rows and the session - and on the way in, those do not exist yet.
         val (_, activity) = opened("ytmsd://nowplaying")
         assertTrue(
             "the window never answered the link it was opened with: " + activity.playerLine.text,
@@ -98,8 +93,9 @@ class VoiceAskTest {
     fun `a link the app does not answer is read and put down, without a word and without a movement`() {
         val (controller, activity) = opened()
         twoChains(activity)
-        // Nothing is played first on purpose: the line the app is not asked to write is compared with itself,
-        // and a player that has been handed a file is a thing that goes on writing about itself.
+        // Nothing is played first on purpose: the line the app is not asked to write is compared with
+        // itself, and a player that has been handed a file is a thing that goes on writing about
+        // itself.
         val said = activity.playerLine.text.toString()
         val shown = activity.selectedTabCaptionForTest()
         for (notAnAsk in listOf(
@@ -126,14 +122,14 @@ class VoiceAskTest {
         val (controller, activity) = opened()
         activity.showSettingsForChecks()
         settle()
-        // The launcher's icon arrives as an ordinary `MAIN` intent: nobody asked for a thing, and a window
-        // that threw a person off the page they had left it on because they tapped its icon lost their place
-        // for an ask nobody made.
+        // The launcher's icon arrives as an ordinary `MAIN` intent: nobody asked for a thing, and a
+        // window that threw a person off the page they had left it on because they tapped its icon lost
+        // their place for an ask nobody made.
         controller.newIntent(Intent(Intent.ACTION_MAIN))
         settle()
         assertEquals(MainActivity.PAGE_SETTINGS, activity.pageKeyForChecks())
-        // The phone's own tap on the play bar carries no action at all, and it is a tap on the sound - so it
-        // is the one arrival that is answered with the sound's page.
+        // The phone's own tap on the play bar carries no action at all, and it is a tap on the sound -
+        // so it is the one arrival that is answered with the sound's page.
         controller.newIntent(Intent())
         settle()
         assertEquals(MainActivity.PAGE_PLAYER, activity.pageKeyForChecks())
@@ -145,8 +141,9 @@ class VoiceAskTest {
     fun `a link asked of a standing window plays the recording it names, on the tab it lives on`() {
         val (controller, activity) = opened()
         twoChains(activity)
-        // The Kitchen's tab is the one showing, and the recording asked for is a Front Room file - so the
-        // ask has to walk to that tab and stand the session on that list, exactly as a thumb's press would.
+        // The Kitchen's tab is the one showing, and the recording asked for is a Front Room file - so
+        // the ask has to walk to that tab and stand the session on that list, exactly as a thumb's
+        // press would.
         activity.pressTabForTest("Kitchen")
         settle()
         assertEquals("Kitchen", activity.selectedTabCaptionForTest())
@@ -201,8 +198,8 @@ class VoiceAskTest {
         ask(controller, "ytmsd://collection?name=everything&shuffle=1")
         assertTrue("the whole-phone ask did not put the session on shuffle", activity.shuffleOnForChecks())
         val standing = activity.standingForChecks()
-        // The whole phone is one ask with no name in it, so what starts is the pool's first file - and the
-        // pool is the tabs' files, which is the only promise this check can honestly make.
+        // The whole phone is one ask with no name in it, so what starts is the pool's first file - and
+        // the pool is the tabs' files, which is the only promise this check can honestly make.
         assertTrue("the whole-phone ask played something else: $standing",
             standing in listOf("one.mp3", "two.mp3", "three.mp3"))
         assertEquals(standing, activity.playingNameForTest())
@@ -216,8 +213,8 @@ class VoiceAskTest {
         ask(controller, "ytmsd://show?name=Kitchen")
         assertEquals("the asked tab is not the one showing", "Kitchen", activity.selectedTabCaptionForTest())
         assertEquals("showing a tab stopped the sound", "one.mp3", activity.playingNameForTest())
-        // A named set of files across the tabs has no tab of its own, and the answer is the truth and not a
-        // wrong tab.
+        // A named set of files across the tabs has no tab of its own, and the answer is the truth and
+        // not a wrong tab.
         ask(controller, "ytmsd://show?name=nobody")
         assertTrue(
             "the window played a guess instead of saying there is no such tab: " + activity.playerLine.text,
@@ -245,8 +242,8 @@ class VoiceAskTest {
         twoChains(activity)
         ask(controller, "ytmsd://play?words=a band nobody has")
         assertNull("a miss played a guess", activity.playingNameForTest())
-        // The one sentence the line carries says both halves of the answer, because the line only ever shows
-        // one - and an ask that came in as words is answered by that line and nothing else.
+        // The one sentence the line carries says both halves of the answer, because the line only ever
+        // shows one - and an ask that came in as words is answered by that line and nothing else.
         val said = activity.playerLine.text.toString()
         assertTrue("the window did not say that nothing on the phone answers to those words: $said",
             "Nothing on the phone answers to \"a band nobody has\"" in said)
@@ -260,8 +257,8 @@ class VoiceAskTest {
         val activity = opened().second
         activity.showSettingsForChecks()
         settle()
-        // A person cannot make a shortcut for an ask they cannot name, and they are not going to type a shape
-        // they have to get from somebody's source file. The line is the app's own shapes, whole.
+        // A person cannot make a shortcut for an ask they cannot name, and they are not going to type a
+        // shape they have to get from somebody's source file. The line is the app's own shapes, whole.
         val said = activity.voiceLine.text.toString()
         for (ask in VoiceAsks.asks()) {
             assertTrue("the Settings page is missing ${ask.shape}: $said", ask.shape in said)

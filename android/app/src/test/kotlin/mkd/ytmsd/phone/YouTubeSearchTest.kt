@@ -2,11 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // The parse layer of the phone's YouTube engine, checked with no network and no device.
-//
-// The engine is yt-dlp under Chaquopy, whose interpreter runs only on a device - so the offline seam a
-// check can use is the parsing Kotlin does on the JSON `search` / `resolve` return: recorded answers in,
-// [YouTubeHit]s and a [StreamInfo] out. The device side is proven by running the app; this file proves the
-// Kotlin half of the pipeline is shaped right.
 package mkd.ytmsd.phone
 
 import org.junit.Assert.assertEquals

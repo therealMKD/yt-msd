@@ -4,20 +4,20 @@
 #
 # Nothing in this script changes how yt-msd behaves - it only moves source text around:
 #
-#   GUI Source Code/yt-msd-gui.pyw    the source you run today; it stays the master copy
-#   GUI Source Code/yt_msd_gui.pyx    the Cython source: the .pyw text with a directive header on top
-#   build_dir_cython/yt_msd_gui.c     the C source Cython writes from the .pyx (gitignored)
+# GUI Source Code/yt-msd-gui.pyw    the source you run today; it stays the master copy
+# GUI Source Code/yt_msd_gui.pyx    the Cython source: the .pyw text with a directive header on top
+# build_dir_cython/yt_msd_gui.c     the C source Cython writes from the .pyx (gitignored)
 #
 # The .pyx is named "yt_msd_gui.pyx" because Cython rejects "yt-msd-gui" - a hyphen is not a
 # legal module name, and Cython will not take a .pyw as input.
 #
 # Commands
-#   python build_gui_cython.py sync         write / refresh the .pyx from the .pyw
-#   python build_gui_cython.py verify       prove the .pyx body is still identical to the .pyw
-#   python build_gui_cython.py c            transpile the .pyx -> build_dir_cython/yt_msd_gui.c
-#   python build_gui_cython.py c --embed    same, plus a main() so cl.exe can link an .exe from it
-#   python build_gui_cython.py check        transpile into a temp folder and report Cython's
-#                                           errors/warnings without leaving anything in the repo
+# python build_gui_cython.py sync         write / refresh the .pyx from the .pyw
+# python build_gui_cython.py verify       prove the .pyx body is still identical to the .pyw
+# python build_gui_cython.py c            transpile the .pyx -> build_dir_cython/yt_msd_gui.c
+# python build_gui_cython.py c --embed    same, plus a main() so cl.exe can link an .exe from it
+# python build_gui_cython.py check        transpile into a temp folder and report Cython's
+# errors/warnings without leaving anything in the repo
 #
 # Not done here (later steps): compile the .c with MSVC into a .pyd extension (setuptools) or
 # into an .exe (cl.exe), then package it. MSVC and the Windows SDK are auto-detected by
@@ -25,13 +25,13 @@
 # toolchain (Cython 3.3.0, MSVC 14.44 / 14.50, Python 3.15).
 #
 # Verified on this machine while setting this up:
-#   - the 9900-line source transpiles with no errors and no warnings;
-#   - "cython --embed" + cl.exe gives a program whose __name__ is "__main__", so the
-#     "if __name__ == \"__main__\":" block at the end of the source runs exactly as it does now;
-#   - the one thing to watch at that stage: in an --embed build, sys.modules["__main__"] is the
-#     interpreter's own module object rather than this module's globals, so the single place that
-#     reads sys.modules[__name__] (the python-vlc import-error text) would fall back to its
-#     default wording. Building a .pyd plus a small launcher keeps that lookup working.
+# - the 9900-line source transpiles with no errors and no warnings;
+# - "cython --embed" + cl.exe gives a program whose __name__ is "__main__", so the
+# "if __name__ == \"__main__\":" block at the end of the source runs exactly as it does now;
+# - the one thing to watch at that stage: in an --embed build, sys.modules["__main__"] is the
+# interpreter's own module object rather than this module's globals, so the single place that
+# reads sys.modules[__name__] (the python-vlc import-error text) would fall back to its
+# default wording. Building a .pyd plus a small launcher keeps that lookup working.
 
 import os
 import subprocess
@@ -43,8 +43,8 @@ PYX = os.path.join(ROOT, "GUI Source Code", "yt_msd_gui.pyx")
 BUILD_DIR = os.path.join(ROOT, "build_dir_cython")
 MODULE_NAME = "yt_msd_gui"
 
-# "verify" cuts on this line: everything after it must stay byte-identical to the .pyw, which
-# is what keeps the compiled build behaviourally identical to the script.
+# "verify" cuts on this line: everything after it must stay byte-identical to the.pyw, which is what
+# keeps the compiled build behaviourally identical to the script.
 END_MARKER = "# ---- END OF CYTHON HEADER - the unchanged yt-msd-gui.pyw source follows ----"
 
 HEADER = """# Open Source Software under the Apache License, Version 2.0
@@ -193,5 +193,3 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
-
-

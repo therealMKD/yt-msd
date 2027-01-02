@@ -1,10 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// The names. Every command, status, discovery type and version rule in this Kotlin copy is compared with
-// the Python module it mirrors - `GUI Source Code/yt_msd/sync/protocol.py` - read off the file, on this
-// machine, on every run. Two copies of a protocol drift by one word at a time, and a phone that types a word
-// a host has renamed is a phone that fails on a network it cannot see.
+// The names.
 package dev.ytmsd.protocol
 
 import dev.ytmsd.protocol.testing.PhoneSession
@@ -102,9 +99,9 @@ class ProtocolNamesTest {
         assertEquals(null, Protocol.versionRefusalFor(frame(1)))
         assertTrue((Protocol.versionRefusalFor(frame(2)) ?: "").isNotEmpty())
 
-        // A host that named no version is a 3.0-to-3.5 host. Reading the absence of that fact as the fact
-        // itself - "no version means version 1" - is the mistake the Python module warns about, and this
-        // copy makes it nowhere.
+        // A host that named no version is a 3.0-to-3.5 host. Reading the absence of that fact as the
+        // fact itself - "no version means version 1" - is the mistake the Python module warns about,
+        // and this copy makes it nowhere.
         assertEquals(null, Protocol.answeredProtocolVersion(null))
         assertEquals(null, Protocol.answeredProtocolVersion(kotlinx.serialization.json.buildJsonObject {
             put("cmd", Protocol.CMD_AUTH)
@@ -115,10 +112,9 @@ class ProtocolNamesTest {
 
     @Test
     fun `the copy recipe and the short-list count are the names and the answers the host gives them`() {
-        // Two facts a phone cannot work out off its own disk, and so has to be told: which recipe the host's
-        // small copies come out of, and how many of its own files the host could not read while it was listing
-        // them. Both are the host's words for the same risk - a phone agreeing about a folder it is not looking
-        // at - and both are read off the wire by name here so a rename on the PC shows up as a failure.
+        // Two facts a phone cannot work out off its own disk, and so has to be told: which recipe the
+        // host's small copies come out of, and how many of its own files the host could not read while
+        // it was listing them.
         val python = pythonAssignments()
         assertEquals(Protocol.COPY_REV_KEY, python["PHONE_COPY_REV_KEY"])
         assertEquals(Protocol.INDEX_INCOMPLETE_KEY, python["INDEX_INCOMPLETE_KEY"])
@@ -136,9 +132,10 @@ class ProtocolNamesTest {
         fun shortList(count: Any): kotlinx.serialization.json.JsonObject =
             kotlinx.serialization.json.buildJsonObject { put(Protocol.INDEX_INCOMPLETE_KEY, count.toString()) }
 
-        // A host that names no recipe is a host from before the field, which is the recipe every copy it ever
-        // made came out of - the one without a recording's own picture in it. That absence has one reading, and
-        // a phone that read it as "current" is a phone holding files it should be re-pulling.
+        // A host that names no recipe is a host from before the field, which is the recipe every copy
+        // it ever made came out of - the one without a recording's own picture in it. That absence has
+        // one reading, and a phone that read it as "current" is a phone holding files it should be
+        // re-pulling.
         assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(null))
         assertEquals(Protocol.LEGACY_COPY_REV, Protocol.answeredCopyRev(
             kotlinx.serialization.json.buildJsonObject { put("status", Protocol.STATUS_OK) }))
@@ -150,16 +147,17 @@ class ProtocolNamesTest {
         // A host older than this build's own recipe still says what it runs, rather than being guessed at.
         assertEquals(3, Protocol.answeredCopyRev(recipe(3)))
 
-        // Only a newer recipe makes a phone ask again. A host that names the recipe the copy already came out
-        // of is a host that would send the same bytes, and a host that names an older one than the phone holds
-        // is a host that went backwards - which the phone's own copy cannot be out of date about.
+        // Only a newer recipe makes a phone ask again. A host that names the recipe the copy already
+        // came out of is a host that would send the same bytes, and a host that names an older one than
+        // the phone holds is a host that went backwards - which the phone's own copy cannot be out of
+        // date about.
         assertTrue(Protocol.copyRevOutdated(Protocol.COPY_REV, Protocol.LEGACY_COPY_REV))
         assertTrue(!Protocol.copyRevOutdated(Protocol.LEGACY_COPY_REV, Protocol.LEGACY_COPY_REV))
         assertTrue(!Protocol.copyRevOutdated(Protocol.LEGACY_COPY_REV, Protocol.COPY_REV))
         assertTrue(Protocol.copyRevOutdated(3, Protocol.COPY_REV))
 
-        // A host that says nothing about its own folder is a host that read all of it. Only a number above
-        // zero is a short list, and nothing negative or misspoken is read as one.
+        // A host that says nothing about its own folder is a host that read all of it. Only a number
+        // above zero is a short list, and nothing negative or misspoken is read as one.
         assertEquals(0, Protocol.indexUnreadable(null))
         assertEquals(0, Protocol.indexUnreadable(
             kotlinx.serialization.json.buildJsonObject { put("status", Protocol.STATUS_OK) }))

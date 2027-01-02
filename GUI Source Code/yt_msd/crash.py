@@ -13,19 +13,6 @@ from yt_msd.paths import program_folder
 
 # ============================================================
 # CRASH REPORTING - where an unhandled error goes
-#
-# The installed program is a windowed exe: no console, no terminal behind it, and a
-# windowed PyInstaller build gives print() nowhere to go. An error that no part of
-# the program caught has had nowhere to say itself out loud - the window simply
-# stopped doing whatever it was doing, and the only way to read the reason was to
-# run the .pyw from a terminal with "py yt-msd-gui.pyw".
-#
-# So an unhandled error is written to yt-msd-crash.log in the folder the program
-# sits in (or in %LOCALAPPDATA%\yt-msd when that folder cannot be written to) and,
-# while the window is still there, shown in a dialog that names the failure and
-# points at the log. This lives in the source rather than in the build, so the .pyw
-# and the compiled exe behave the same; install_crash_reporting() is called by the
-# entry block below, before any of the program's own work starts.
 # ============================================================
 
 CRASH_LOG_NAME = "yt-msd-crash.log"
@@ -52,14 +39,7 @@ def traceback_text(exc_type, exc_value, exc_traceback):
 
 
 def crash_log_folders():
-    r"""The folders the crash log may live in, best first.
-
-    First is the folder the program itself sits in, which is where gui_config.json
-    already is; the installer puts that under %LOCALAPPDATA%, so it is writable
-    without an administrator. %LOCALAPPDATA%\yt-msd is the fallback for a copy run
-    from somewhere it may not be allowed to write to - C:\Program Files, a read-only
-    share, a USB drive that was pulled out mid-run.
-    """
+    r"""The folders the crash log may live in, best first."""
     folders = []
     if getattr(sys, "frozen", False):
         folders.append(os.path.dirname(os.path.abspath(sys.executable)))
@@ -81,8 +61,9 @@ def crash_log_folders():
 
 
 def trim_crash_log(path):
-    """Drop the older half of the log once it passes CRASH_LOG_MAX, so a program
-    that fails most days does not end up with a file no one can open."""
+    """Drop the older half of the log once it passes CRASH_LOG_MAX, so a program that fails most days does
+    not end up with a file no one can open.
+    """
     try:
         if os.path.getsize(path) <= CRASH_LOG_MAX:
             return
@@ -99,8 +80,9 @@ def trim_crash_log(path):
 
 
 def crash_log_entry(what, detail):
-    """One entry: when, which program, which build, how it was started, and the
-    traceback itself. Enough to read an error without the machine it happened on."""
+    """One entry: when, which program, which build, how it was started, and the traceback itself.
+    Enough to read an error without the machine it happened on.
+    """
     build = "installed program" if getattr(sys, "frozen", False) else "python source"
     lines = [
         "=" * 72,
@@ -117,10 +99,9 @@ def crash_log_entry(what, detail):
 
 def write_crash_log(what, detail):
     """Append one crash to yt-msd-crash.log, in the first folder that will take it.
-    Returns the path written, or None when no folder would.
-
-    Nothing here is allowed to fail loudly: this runs when the program is already
-    failing, and a second fault while reporting the first would hide it.
+    Returns the path written, or None when no folder would. Nothing here is allowed to fail loudly:
+    this runs when the program is already failing, and a second fault while reporting the first
+    would hide it.
     """
     entry = crash_log_entry(what, detail)
     for folder in crash_log_folders():
@@ -139,10 +120,8 @@ def write_crash_log(what, detail):
 
 class CrashReporter(QObject):
     """The bridge a background thread uses to reach the GUI thread.
-
-    A widget may only be created in the thread that runs the event loop, so a thread
-    that fails cannot raise a dialog itself. It emits this signal instead, and Qt
-    delivers it in the thread this object was created in - the GUI thread.
+    A widget may only be created in the thread that runs the event loop, so a thread that fails
+    cannot raise a dialog itself.
     """
     report_requested = Signal(str, str, str)
 
@@ -156,9 +135,10 @@ class CrashReporter(QObject):
 
 
 def crash_dialog_allowed():
-    """At most MAX_CRASH_DIALOGS_PER_MINUTE dialogs a minute. A fault inside a
-    repaint or a one-second timer would otherwise raise a new dialog on every tick
-    of it, and the log keeps every one of them."""
+    """At most MAX_CRASH_DIALOGS_PER_MINUTE dialogs a minute.
+    A fault inside a repaint or a one-second timer would otherwise raise a new dialog on every tick
+    of it, and the log keeps every one of them.
+    """
     now = time.time()
     recent = [shown for shown in _crash_state["dialog_times"] if now - shown < 60.0]
     if len(recent) >= MAX_CRASH_DIALOGS_PER_MINUTE:
@@ -171,8 +151,9 @@ def crash_dialog_allowed():
 
 
 def open_crash_log(path):
-    """Open the log in whatever edits .log files. Only the button on the dialog
-    calls this, and nothing depends on it working."""
+    """Open the log in whatever edits.log files.
+    Only the button on the dialog calls this, and nothing depends on it working.
+    """
     try:
         os.startfile(path)
         return True
@@ -182,8 +163,10 @@ def open_crash_log(path):
 
 
 def show_crash_dialog(what, detail, path):
-    """The dialog: what stopped, the traceback behind "Show Details", and where the
-    same text was written. Returns True when a dialog was raised."""
+    """The dialog: what stopped, the traceback behind "Show Details", and where the same text was
+    written.
+    Returns True when a dialog was raised.
+    """
     if not _crash_state["dialogs_allowed"] or _crash_state["in_dialog"]:
         return False
     if QApplication.instance() is None or not crash_dialog_allowed():
@@ -216,9 +199,10 @@ def show_crash_dialog(what, detail, path):
 
 
 def report_crash(what, detail, want_dialog=True):
-    """Write the failure down, then say so: a dialog while the window is up, the
-    traceback on stderr when it is not - the renamer console, a "--console" run of
-    the exe, or a failure so early there is no window yet."""
+    """Write the failure down, then say so: a dialog while the window is up, the traceback on stderr when
+    it is not - the renamer console, a "--console" run of the exe, or a failure so early there is no
+    window yet.
+    """
     path = None
     if not _crash_state["writing_log"]:
         _crash_state["writing_log"] = True
@@ -257,8 +241,9 @@ def handle_unhandled_error(exc_type, exc_value, exc_traceback):
 
 
 def handle_thread_error(args):
-    """threading.excepthook - a background job that died on its own. The window
-    carries on; the job that was running in that thread does not."""
+    """threading.excepthook - a background job that died on its own.
+    The window carries on; the job that was running in that thread does not.
+    """
     name = getattr(args.thread, "name", "") or "unnamed"
     report_crash("Background thread error (%s)" % name,
                  traceback_text(args.exc_type, args.exc_value, args.exc_traceback))
@@ -266,9 +251,9 @@ def handle_thread_error(args):
 
 
 def handle_unraisable_error(args):
-    """sys.unraisablehook - an error Python could not hand to anyone: inside a __del__,
-    inside a garbage-collection pass, inside the clean-up done at exit. Those are
-    written down and left alone, because they are rarely the reason something stopped.
+    """sys.unraisablehook - an error Python could not hand to anyone: inside a __del__, inside a
+    garbage-collection pass, inside the clean-up done at exit.
+    Those are written down and left alone, because they are rarely the reason something stopped.
     """
     try:
         detail = "%s\n%s" % (getattr(args, "err_msg", "Unraisable exception"),
@@ -283,7 +268,8 @@ def handle_unraisable_error(args):
 
 def install_crash_reporting():
     """Point every route an unhandled error can take at the log and the dialog.
-    Called once from the entry block, before the window or the renamer starts."""
+    Called once from the entry block, before the window or the renamer starts.
+    """
     global _crash_reporter
     sys.excepthook = handle_unhandled_error
     threading.excepthook = handle_thread_error
@@ -296,7 +282,8 @@ def install_crash_reporting():
 
 
 def silence_crash_dialogs():
-    """Stop raising dialogs, which is what the window does on its way out: a dialog
-    raised during shutdown would hold the process open until someone dismissed it.
-    The logging side keeps working."""
+    """Stop raising dialogs, which is what the window does on its way out: a dialog raised during
+    shutdown would hold the process open until someone dismissed it.
+    The logging side keeps working.
+    """
     _crash_state["dialogs_allowed"] = False

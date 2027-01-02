@@ -11,14 +11,7 @@ from yt_msd.ytdlp.runner import find_yt_dlp_executable
 
 
 
-# The lines yt-dlp prints when it names the file it ended up with. Which of
-# them appear, and whether the path is wrapped in quotes, depends on the
-# yt-dlp version and on whether the audio needed converting: the "no conversion
-# needed" message is quoted in some releases and bare in others, and newer
-# releases dropped its [ExtractAudio] prefix. Every form is matched here and
-# the quotes are taken off afterwards. Getting this wrong looked exactly like a
-# song being skipped - the file was on disk, the GUI could not match it, and
-# the track was quietly queued up again for the next pass.
+# The lines yt-dlp prints when it names the file it ended up with.
 _YTDLP_FINAL_PATH_PATTERNS = [
     re.compile(r'^\[ExtractAudio\] Destination:\s*(.+)$'),
     re.compile(r'^\[ExtractAudio\] Not converting audio\s+"(.+?)"\s*;'),
@@ -47,10 +40,9 @@ def _clean_reported_path(text):
 
 def _match_reported_path(line):
     """('final'|'staged', path) for a yt-dlp line naming a file, else (None, '')."""
-    # Fast reject: every path pattern anchors at a specific prefix. The vast
-    # majority of yt-dlp output lines are progress updates ([download] 25%,
-    # [info] ..., [hlsnative] ...) that can never match any pattern. Checking
-    # the prefix first avoids trying 8 regexes on every line.
+    # Fast reject: every path pattern anchors at a specific prefix. The vast majority of yt-dlp output
+    # lines are progress updates ([download] 25%, [info]..., [hlsnative]...) that can never match any
+    # pattern. Checking the prefix first avoids trying 8 regexes on every line.
     if not line.startswith(('[ExtractAudio]', '[Merger]', '[download]', 'Not converting')):
         return None, ''
     for pattern in _YTDLP_FINAL_PATH_PATTERNS:
@@ -67,23 +59,15 @@ def _match_reported_path(line):
 
 def run_yt_dlp_download(args, progress_cb=None, cancelled_cb=None, proc_cb=None):
     """Run a real yt-dlp download and report its progress while it runs.
-
-    Returns the path of the finished file. Returning None does NOT mean the
-    download failed - it means yt-dlp finished without naming a file this
-    version recognises, and the caller has to look the file up itself.
-    Raises when yt-dlp is missing, when the download failed, or when the user
-    cancelled - the same contract the old progress hooks had.
-
-    proc_cb: optional callable receiving the Popen object immediately after
-    spawn, so the caller can kill the subprocess from outside if cancelled.
+    Returns the path of the finished file.
     """
     exe = find_yt_dlp_executable()
     if not exe:
         raise YtDlpMissingError("yt-dlp is not installed on this system")
     started = time.monotonic()
     trace.command("yt-dlp", [exe] + list(args))
-    # stderr is folded into stdout: two pipes would let ffmpeg's chatter fill a
-    # full buffer and stall the download.
+    # stderr is folded into stdout: two pipes would let ffmpeg's chatter fill a full buffer and stall
+    # the download.
     proc = subprocess.Popen([exe] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
                             bufsize=1, env=_child_utf8_env(), **_hidden_window_kwargs())
@@ -113,8 +97,8 @@ def run_yt_dlp_download(args, progress_cb=None, cancelled_cb=None, proc_cb=None)
             errors.append(line)
         if trace.enabled():
             # The line has just been sorted for the progress bar; the echo reads that same sort the
-            # other way. A bare [download] percentage is the only kind worth thinning - everything
-            # else names something that happened, and there are few enough of those.
+            # other way. A bare [download] percentage is the only kind worth thinning - everything else
+            # names something that happened, and there are few enough of those.
             trace.child_line("yt-dlp", line, chatter=(kind is None and line.startswith("[download]")))
         if cancelled_cb and cancelled_cb():
             cancelled = True
@@ -134,9 +118,8 @@ def run_yt_dlp_download(args, progress_cb=None, cancelled_cb=None, proc_cb=None)
     if proc.returncode != 0:
         trace.result("failed: %s" % (errors[-1] if errors else "exit code %d" % proc.returncode))
         raise RuntimeError(errors[-1] if errors else f"yt-dlp exited with code {proc.returncode}")
-    # Return whichever path is really there: the converted file when there is
-    # one, the plain download when the conversion message was never printed.
-    # A half-parsed path is worse than no path at all.
+    # Return whichever path is really there: the converted file when there is one, the plain download
+    # when the conversion message was never printed. A half-parsed path is worse than no path at all.
     for candidate in (final_path, staged_path):
         if candidate and os.path.isfile(candidate):
             trace.result("finished: %s (%.1fs)" % (candidate, time.monotonic() - started))
@@ -147,10 +130,9 @@ def run_yt_dlp_download(args, progress_cb=None, cancelled_cb=None, proc_cb=None)
 
 
 
-# A single track gets a few tries of its own before it is handed back to the
-# queue-wide re-check. Retrying one track is far cheaper than re-running the
-# whole queue, and the short waits between tries are what let a throttled
-# request recover. The queue-wide passes stay on top of this as the safety net.
+# A single track gets a few tries of its own before it is handed back to the queue-wide re-check.
+# Retrying one track is far cheaper than re-running the whole queue, and the short waits between tries
+# are what let a throttled request recover. The queue-wide passes stay on top of this as the safety net.
 DOWNLOAD_ITEM_ATTEMPTS = 3
 
 

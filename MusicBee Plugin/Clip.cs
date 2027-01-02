@@ -1,27 +1,5 @@
-// The clip half of the yt-msd plugin: finding the files MusicBee has been told to
-// start or stop early, and saying so in a file yt-msd can read.
-//
-// MusicBee's start and end times are library values, not tags. Nothing about them is
-// written into the file, which is why a track that plays from 0:12 on the desktop plays
-// from 0:00 on every other device, and why the only way to make the cut real is to cut
-// the file somewhere else and then tell MusicBee to stop clipping it. This plugin is the
-// only thing in this project that runs inside MusicBee's process, so it is the only thing
-// that can read those two numbers - and, later, the only thing that can clear them.
-//
-// The official header vendored in this folder does not name either field. MusicBee keeps
-// its own field numbers in MusicBee.Media.TagCode, and reading that enum out of
-// MusicBee.exe gives:
-//
-//     70  PlaybackStartTime
-//     71  PlaybackEndTime
-//
-// That is the same numbering the header's MetaDataType already uses - TrackTitle 65,
-// Album 30, Artist 32, Artwork 40, Origin 67, Publisher 73 all match exactly - the header
-// simply stops naming fields after Origin and resumes at Publisher, leaving 68 to 72
-// unlabelled. Passing the number is therefore enough, and Setting_GetFieldName is the
-// proof: it answers with MusicBee's own label for whatever number it is handed.
-//
-// This pass only reads. It writes mb_YtMsd.clip.json next to the plugin and nothing else.
+// The clip half of the yt-msd plugin: finding the files MusicBee has been told to start or stop early,
+// and saying so in a file yt-msd can read. MusicBee's start and end times are library values, not tags.
 
 using System;
 using System.Collections.Generic;
@@ -34,15 +12,15 @@ namespace MusicBeePlugin
 {
     public partial class Plugin
     {
-        // MusicBee.Media.TagCode.PlaybackStartTime and .PlaybackEndTime. Not in the
-        // vendored header, so spelled as numbers, with the label of each one logged at
-        // runtime in case a future MusicBee ever moves them.
+        // MusicBee.Media.TagCode.PlaybackStartTime and.PlaybackEndTime. Not in the vendored header, so
+        // spelled as numbers, with the label of each one logged at runtime in case a future MusicBee
+        // ever moves them.
         private const MetaDataType StartCutField = (MetaDataType)70;
         private const MetaDataType EndCutField = (MetaDataType)71;
 
-        // How many of the found rows get written to the log, and how many untouched
-        // files are sampled. The sample is what shows what "no cut point" looks like -
-        // an empty string, or a zero, which are not the same thing to a parser.
+        // How many of the found rows get written to the log, and how many untouched files are sampled.
+        // The sample is what shows what "no cut point" looks like - an empty string, or a zero, which
+        // are not the same thing to a parser.
         private const int ClipLogRows = 8;
         private const int ClipLogSample = 3;
 
@@ -79,8 +57,8 @@ namespace MusicBeePlugin
             worker.Start();
         }
 
-        // The waiting stays off MusicBee's thread; only the library calls are handed back
-        // to it, which is the same split the rescan uses.
+        // The waiting stays off MusicBee's thread; only the library calls are handed back to it, which
+        // is the same split the rescan uses.
         private void RunClipScan()
         {
             int found = -1;
@@ -123,9 +101,9 @@ namespace MusicBeePlugin
                           Environment.NewLine + Environment.NewLine + "Nothing was changed.";
             }
 
-            // Reported to the console as well as to a message box: a repair run asks for this
-            // without anyone standing in front of MusicBee, and the number it needs is the number
-            // the receipt carries.
+            // Reported to the console as well as to a message box: a repair run asks for this without
+            // anyone standing in front of MusicBee, and the number it needs is the number the receipt
+            // carries.
             lastClipFound = found;
             Log("clip scan: found=" + found + (error == null ? "" : " error=" + error));
 
@@ -144,10 +122,10 @@ namespace MusicBeePlugin
 
             Log("clip scan: " + libraryFiles.Length + " file(s) in the library");
 
-            // MusicBee's own label for each number is the proof that 70 and 71 are still
-            // the two fields this was written against. Logged, and written into the report,
-            // so a renumbering by some future MusicBee shows up as a wrong label rather
-            // than as the wrong number of seconds cut off a file.
+            // MusicBee's own label for each number is the proof that 70 and 71 are still the two fields
+            // this was written against. Logged, and written into the report, so a renumbering by some
+            // future MusicBee shows up as a wrong label rather than as the wrong number of seconds cut
+            // off a file.
             string startLabel = FieldName((int)StartCutField);
             string endLabel = FieldName((int)EndCutField);
             Log("clip scan: fields " + (int)StartCutField + "=" + startLabel + " (" +
@@ -173,10 +151,9 @@ namespace MusicBeePlugin
                     unreadable++;
                 }
 
-                // Untouched files are sampled because the shape of "no cut point" - an
-                // empty string, or a zero, or a null from a field that cannot be read -
-                // is what a parser has to tell apart, and a library full of cuts would
-                // otherwise never say.
+                // Untouched files are sampled because the shape of "no cut point" - an empty string, or
+                // a zero, or a null from a field that cannot be read - is what a parser has to tell
+                // apart, and a library full of cuts would otherwise never say.
                 if (samples.Count < ClipLogSample && !HasCut(start) && !HasCut(end))
                 {
                     samples.Add(new string[] { Normalise(url), start ?? "", end ?? "", PropertyOf(url, FilePropertyType.Duration) });
@@ -209,11 +186,7 @@ namespace MusicBeePlugin
             return rows.Count;
         }
 
-        // What fields 66 to 73 actually are and hold, on one file, in MusicBee's own
-        // words. The two numbers this tool needs sit in the middle of that range, and the
-        // numbers either side of them are known labels - so if 70 answers as something
-        // that is not PlaybackStartTime, or if a cut point appears under a different
-        // number, this log line says so on the one run that is ever needed.
+        // What fields 66 to 73 actually are and hold, on one file, in MusicBee's own words.
         private void ProbeFields(string fileUrl)
         {
             Log("clip probe: " + Normalise(fileUrl));
@@ -227,9 +200,8 @@ namespace MusicBeePlugin
                 PropertyOf(fileUrl, FilePropertyType.Bitrate) + "]");
         }
 
-        // Both fields in one call where MusicBee will answer that way, one at a time
-        // where it will not, because a batch that answers false tells us nothing about
-        // whether either value exists.
+        // Both fields in one call where MusicBee will answer that way, one at a time where it will not,
+        // because a batch that answers false tells us nothing about whether either value exists.
         private string ReadClipField(string fileUrl, MetaDataType field)
         {
             try
@@ -267,9 +239,9 @@ namespace MusicBeePlugin
             }
         }
 
-        // What MusicBee calls a field number, and what sort of value it thinks it holds.
-        // Logged every scan: if a MusicBee update ever renumbers its fields, this is the
-        // line that shows it, rather than a wrong number of seconds cut off a file.
+        // What MusicBee calls a field number, and what sort of value it thinks it holds. Logged every
+        // scan: if a MusicBee update ever renumbers its fields, this is the line that shows it, rather
+        // than a wrong number of seconds cut off a file.
         private string FieldName(int code)
         {
             try
@@ -294,10 +266,9 @@ namespace MusicBeePlugin
             }
         }
 
-        // A cut point is anything MusicBee reports that is neither blank nor zero. Blank
-        // is a file that was never told to start early; a zero is the answer for a file
-        // that once had a cut point and lost it, and cutting a file at 0:00 is a way of
-        // deleting it.
+        // A cut point is anything MusicBee reports that is neither blank nor zero. Blank is a file that
+        // was never told to start early; a zero is the answer for a file that once had a cut point and
+        // lost it, and cutting a file at 0:00 is a way of deleting it.
         private static bool HasCut(string value)
         {
             if (string.IsNullOrEmpty(value) || value.Trim().Length == 0)
@@ -315,9 +286,9 @@ namespace MusicBeePlugin
             return !text.Equals("0:00") && !text.Equals("00:00");
         }
 
-        // The report yt-msd reads. The labels and the untouched sample are in it so the
-        // desktop half can refuse to cut anything on a MusicBee whose fields have moved,
-        // and so the shape of "no cut point" is visible in the same file as the cuts.
+        // The report yt-msd reads. The labels and the untouched sample are in it so the desktop half
+        // can refuse to cut anything on a MusicBee whose fields have moved, and so the shape of "no cut
+        // point" is visible in the same file as the cuts.
         private void WriteClipReport(List<string[]> rows, List<string[]> samples,
                                      string startLabel, string endLabel)
         {

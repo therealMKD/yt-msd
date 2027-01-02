@@ -1,38 +1,5 @@
 """Run the gate - all fourteen probe scripts - at once, and say what the whole of it did.
-
-The gate is fourteen scripts and 2042 checks. Run one after the other, in the order the README lists them,
-the wall clock is seven minutes: most scripts start by copying the 7,765-line `.pyw` and importing it,
-then build widgets, bind sockets, convert fixture audio, and a check at a time is what it is -
-`time.sleep` across all fourteen scripts together is under five seconds, so the time is not waiting, it is
-work, and one script's work is the work of one core.
-
-That is the whole reason this file exists. The fourteen scripts touch nothing each other touches: most
-copy the entry point to a module of its own name (`yt_msd_under_test.py`, `yt_msd_sync_under_test.py`,
-...), each keeps its fixtures in a folder of its own (`copy/sync_fixture/`, `copy/windows_fixture/`,
-...), the sockets are loopback on port 0, the registry is a `partial_module` stand-in, the local pipe
-belongs to `probe_shell.py` alone, and `check_glyphs.py` writes `captions.png` and nothing else. Any
-two of them can run at the same moment and cannot see each other. So they run at the same moment, one
-per core, and the gate takes as long as its slowest script - which is how a wave is measured against
-the gate before it is accepted, without a seven-minute wait.
-
-The order the scripts land in is not the order they were started in, and the summary says so rather
-than pretending: one line per script with its check count, its seconds and its answer, then the total.
-The line per check still comes from the script itself, in `copy/logs/<script>.log`, and a failing
-script prints its own last lines here, because "probe_windows failed" is not an answer.
-
-Usage, from `GUI Source Code`:
-
-    python "GUI Test Suite\\run_suite.py"                      # every check, all at once
-    python "GUI Test Suite\\run_suite.py" --only playback sync
-    python "GUI Test Suite\\run_suite.py" --jobs 4             # leave cores for the rest of the machine
-    python "GUI Test Suite\\run_suite.py" --serial            # the seven-minute way, for comparing
-    python "GUI Test Suite\\run_suite.py" --list
-    python "GUI Test Suite\\run_suite.py" --machine           # `GATE <script> exit= checks=` lines,
-                                                              # the shape run_gate.ps1 logs
-    python "GUI Test Suite\\run_suite.py" --only probe_sync.py probe_windows.py
-                                                              # a probe may be named by file name
-
-Exits 0 when every script ran and every check passed, 1 otherwise, so it is safe to chain.
+The gate is fourteen scripts and 2042 checks.
 """
 import argparse
 import concurrent.futures
@@ -47,11 +14,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC_DIR = os.path.dirname(HERE)                       # `GUI Source Code`, where the README says to run from
 LOG_DIR = os.path.join(HERE, "copy", "logs")
 
-# The gate, in the README's order, with the count each script is expected to report. These are the counts the
-# gate header quotes: they sum to 1923, measured across the thirteen on 1 Jan 2027. A script that reports a
-# different number prints its own count with the expected one beside it; `--list` prints this table.
-# A script's real count is read out of its own last line; these numbers only say what to compare it to,
-# and a difference is printed rather than silenced.
+# The gate, in the README's order, with the count each script is expected to report. These are the
+# counts the gate header quotes: they sum to 1923, measured across the thirteen on 1 Jan 2027. A script
+# that reports a different number prints its own count with the expected one beside it; `--list` prints
+# this table.
 GATE = [
     ("playback", "probe_playback.py", 703),
     ("sync", "probe_sync.py", 257),
@@ -70,10 +36,7 @@ GATE = [
 ]
 
 # A script that has not finished in this long has hung: a socket that will not answer, a worker parked
-# on a gate nobody will open. It is stopped, its log is printed, and the run reports it. Measured
-# 2026-11-30, warm, the slowest script of the gate is `probe_sync.py` at 28 s and `probe_playback.py` at
-# 19 s; the cap is that with the room a cold cache, a OneDrive scan and a machine doing other things
-# needs, so a slow run is a long run and only a hung run is a timeout.
+# on a gate nobody will open. It is stopped, its log is printed, and the run reports it.
 PROBE_TIMEOUT_SECONDS = 1200.0
 
 # A script's own final line: `565 / 565 checks passed`, and with a word in front of `checks` where the
@@ -82,25 +45,20 @@ PASSED_RE = re.compile(r"(\d+)\s*/\s*(\d+)\s+[a-z ]*checks passed", re.IGNORECAS
 
 # Three of the twelve probes bind loopback sockets in the sync port range - 63350 to 63370 - and two of
 # them ask the program what port it found free, which is a question about the whole machine and not
-# about the probe. `probe_windows.py`'s `WN-J7` asserts the chain saved 63351 because 63350 was taken;
-# run the three at once and which of them is holding what at the moment the question is asked is a
-# race. They are given a lock between them: never two of those three at the same moment, and every
-# other probe at any moment. Measured 2026-11-30 on 32 threads: the trio serially is 37 s, the nine
-# others run inside that, and the gate is under a minute instead of seven minutes.
+# about the probe.
 PORT_SENSITIVE = {"sync", "phone_wire", "windows"}
 
 # Held for the whole of every probe's run - one permit each, `len(GATE)` permits in all, so all twelve
-# overlap and nothing is serialised. It exists for the retry: a probe that failed while eleven others were
-# converting audio, painting widgets and tearing sockets down is run again with every permit taken, which
-# is the run with nothing else on the machine, and that is what separates a check the load broke from a
-# check that is broken. A check that passes alone was broken by the load; a check that fails alone failed.
+# overlap and nothing is serialised.
 _slots = threading.Semaphore(len(GATE))
 _port_range = threading.Lock()
 
 
 def _alone(count):
     """Take `count` more permits - all the machine's, when every other probe has finished and returned
-    the permit it was holding. Returns them with `_together`."""
+    the permit it was holding.
+    Returns them with `_together`.
+    """
     for _ in range(count):
         _slots.acquire()
 
@@ -125,9 +83,9 @@ def _spawn(name, script, expected):
     log_path = os.path.join(LOG_DIR, os.path.splitext(script)[0] + ".log")
     began = time.time()
     timed_out = False
-    # `PYTHONIOENCODING` because the logs are read back as UTF-8 below, and a child writing to a pipe
-    # on Windows writes the console's code page - which turns a check label naming ADÉLA into a
-    # question mark before it ever reaches the log.
+    # `PYTHONIOENCODING` because the logs are read back as UTF-8 below, and a child writing to a pipe on
+    # Windows writes the console's code page - which turns a check label naming ADÉLA into a question
+    # mark before it ever reaches the log.
     child_env = dict(os.environ, PYTHONIOENCODING="utf-8")
     with open(log_path, "wb") as sink:
         proc = subprocess.Popen([sys.executable, os.path.join(HERE, script)],
@@ -153,13 +111,7 @@ def _spawn(name, script, expected):
 
 def run_one(name, script, expected):
     """One script's run: in company with the others, and alone once more when it failed in company.
-
-    The lock a probe takes is the only ordering it gets. The three that bind loopback ports in the sync
-    range take a lock between themselves, so the port one probe finds free is not the port a probe
-    running beside it is holding. Every probe holds one permit for as long as it runs, and that is what
-    makes a second run mean something: the retry takes the permits the others are holding - which means
-    it starts when they have all finished - so a probe that failed with nine others on the machine is run
-    again with none of them on it.
+    The lock a probe takes is the only ordering it gets.
     """
     def in_company():
         with _slots:                              # one permit for this probe's own run
@@ -181,12 +133,7 @@ def run_one(name, script, expected):
 
 
 def report(record, machine=False):
-    """One script's line: its counts, its time, its answer, and when it failed, its own last words.
-
-    `machine=True` prints the line `build_dir_cython/run_gate.ps1` has always written to
-    `gate-protocol.log` - `GATE probe_sync.py exit=0 checks=257` - so a log read by name and by
-    regex keeps reading the same way while the scripts behind it run at once.
-    """
+    """One script's line: its counts, its time, its answer, and when it failed, its own last words."""
     if machine:
         print(f"GATE {record['script']} exit={record['returncode']} checks={record['total']}", flush=True)
         if not record["ok"]:

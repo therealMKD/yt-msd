@@ -1,19 +1,5 @@
-// yt-msd MusicBee plugin - the thin shim.
-//
-// Everything yt-msd does (downloading, renaming, tagging, loudness) stays inside the
-// yt-msd program. This plugin only:
-//
-//   1. adds "Tools > yt-msd" to MusicBee's menu bar - which also gives a
-//      hotkey-assignable command - so the program can be opened from inside
-//      MusicBee instead of being hunted for, and
-//   2. once that program is closed, walks the configured music folders and hands
-//      every file MusicBee does not already know about to Library_AddFileToLibrary.
-//
-// MusicBee's plugin API has no "rescan these folders" call - Library_AddFileToLibrary
-// is the closest it offers, and it is what keeps new downloads showing up.
-//
-// MusicBeeInterface.cs (the official plugin API definition) is vendored in this
-// folder. See README.md here for building, installing and configuring.
+// yt-msd MusicBee plugin - the thin shim. Everything yt-msd does (downloading, renaming, tagging,
+// loudness) stays inside the yt-msd program.
 
 using System;
 using System.Diagnostics;
@@ -26,17 +12,17 @@ namespace MusicBeePlugin
     public partial class Plugin
     {
         private const string PluginName = "yt-msd";
-        // MusicBee menu paths are '/' separated and use MusicBee's own menu node
-        // names (mnuTools, mnuAdvanced, mnuView, mnuLayout, mnuTagTools). Only one
-        // level is read, so the item always lands directly in that menu.
+        // MusicBee menu paths are '/' separated and use MusicBee's own menu node names (mnuTools,
+        // mnuAdvanced, mnuView, mnuLayout, mnuTagTools). Only one level is read, so the item always
+        // lands directly in that menu.
         private const string MenuPath = "mnuTools/yt-msd";
         private const string HotkeyName = "Open yt-msd";
 
         private MusicBeeApiInterface mb = new MusicBeeApiInterface();
         private PluginInfo about = new PluginInfo();
 
-        // MusicBee's own main form. Library calls belong on MusicBee's UI thread, so
-        // the rescan is marshalled back onto it after yt-msd has exited.
+        // MusicBee's own main form. Library calls belong on MusicBee's UI thread, so the rescan is
+        // marshalled back onto it after yt-msd has exited.
         private Control uiHost;
         private Form taskOwner;
 
@@ -77,8 +63,8 @@ namespace MusicBeePlugin
             RegisterClipMenu();
             RegisterClearMenu();
 
-            // And the way in for a console program: the repair pass cannot click a menu, so it
-            // writes a request beside this plugin and this watches for it.
+            // And the way in for a console program: the repair pass cannot click a menu, so it writes a
+            // request beside this plugin and this watches for it.
             StartTaskWatcher();
 
             return about;
@@ -86,15 +72,13 @@ namespace MusicBeePlugin
 
         public void Close(PluginCloseReason reason)
         {
-            // yt-msd runs in its own process, so there is nothing to shut down here - except the
-            // watch for its requests, and the ready file that tells it this plugin is loaded.
             StopTaskWatcher();
         }
 
-        // MusicBee checks that this entry point exists when it loads the plugin, even
-        // for a plugin that only asks for the startup notification - without it the
-        // plugin is rejected with "Dll entry point: ReceiveNotification was not found".
-        // yt-msd does its work in its own process, so there is nothing to react to.
+        // MusicBee checks that this entry point exists when it loads the plugin, even for a plugin that
+        // only asks for the startup notification - without it the plugin is rejected with "Dll entry
+        // point: ReceiveNotification was not found". yt-msd does its work in its own process, so there
+        // is nothing to react to.
         public void ReceiveNotification(string sourceFileUrl, NotificationType type)
         {
         }
@@ -113,8 +97,8 @@ namespace MusicBeePlugin
             }
         }
 
-        // Verification helper: mb_YtMsd.log is written next to the loaded plugin so a
-        // menu registration can be confirmed without a debugger attached.
+        // Verification helper: mb_YtMsd.log is written next to the loaded plugin so a menu registration
+        // can be confirmed without a debugger attached.
         private void Log(string message)
         {
             try
@@ -182,10 +166,9 @@ namespace MusicBeePlugin
                 ProcessStartInfo start = new ProcessStartInfo(config.ExePath);
                 start.WorkingDirectory = Path.GetDirectoryName(config.ExePath);
                 start.UseShellExecute = true;
-                // yt-msd opens windows at a fixed size when you start it yourself.
-                // Opened from here it gets this flag instead, and the GUI starts
-                // compact and remembers the size it was closed at. Nothing about a
-                // normal launch of yt-msd changes.
+                // yt-msd opens windows at a fixed size when you start it yourself. Opened from here it
+                // gets this flag instead, and the GUI starts compact and remembers the size it was
+                // closed at. Nothing about a normal launch of yt-msd changes.
                 start.Arguments = "--from-musicbee";
 
                 Process process = Process.Start(start);
@@ -198,9 +181,9 @@ namespace MusicBeePlugin
                 {
                 }
 
-                // Refresh while yt-msd is still open, so a download shows up in
-                // MusicBee without waiting for yt-msd to be closed. interval=0 in
-                // mb_YtMsd.ini turns this off and refreshes only on exit.
+                // Refresh while yt-msd is still open, so a download shows up in MusicBee without
+                // waiting for yt-msd to be closed. interval=0 in mb_YtMsd.ini turns this off and
+                // refreshes only on exit.
                 while (!process.HasExited)
                 {
                     if (config.IntervalSeconds <= 0)
@@ -224,9 +207,8 @@ namespace MusicBeePlugin
 
                 process.WaitForExit();
 
-                // yt-msd has gone; this is the pass that used to freeze MusicBee.
-                // The folder walk happens here on the plugin's own thread and only
-                // the library calls are handed to MusicBee.
+                // The folder walk happens here on the plugin's own thread and only the library calls
+                // are handed to MusicBee.
                 added += Rescan(config);
             }
             catch (Exception ex)

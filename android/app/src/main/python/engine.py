@@ -92,8 +92,8 @@ def resolve(video_id):
     if audio:
         return json.dumps({"url": audio[0]["url"], "type": "progressive", "headers": headers})
 
-    # No direct audio URL (a format yt-dlp could not sign, a live stream): fall back to the DASH manifest,
-    # which the player's own DASH source fetches.
+    # No direct audio URL (a format yt-dlp could not sign, a live stream): fall back to the DASH
+    # manifest, which the player's own DASH source fetches.
     manifest = info.get("manifest_url")
     if manifest:
         return json.dumps({"url": manifest, "type": "dash", "headers": headers})

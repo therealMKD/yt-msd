@@ -8,13 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * What a person says, and the file on the phone it comes to.
- *
- * The scores and the order of preference are the whole of the rule, so they are said outright here rather
- * than being left to be seen from the window: the same words on the same rows have to come to the same file
- * every time, which is the one thing a person can learn.
- */
+/** What a person says, and the file on the phone it comes to. */
 class VoiceRequestsTest {
 
     private val study = "192.168.1.5:846:abcd"
@@ -144,8 +138,9 @@ class VoiceRequestsTest {
             VoiceRequest.PlayWords("neon", null),
             VoiceLinks.parse("ytmsd://play?words=neon"),
         )
-        // A link written in the lower case a voice or a shortcut tends to write: the words are kept exactly
-        // as they arrived, because whose files `adéla` is is the resolver's question and not the link's.
+        // A link written in the lower case a voice or a shortcut tends to write: the words are kept
+        // exactly as they arrived, because whose files `adéla` is is the resolver's question and not
+        // the link's.
         assertEquals(
             VoiceRequest.PlayCollection("adéla", true),
             VoiceLinks.parse("ytmsd://collection?name=ad%C3%A9la&shuffle=1"),
@@ -170,8 +165,9 @@ class VoiceRequestsTest {
 
     @Test
     fun `a link written by hand, with no slashes after the scheme, is the same ask`() {
-        // A person putting an ask into their launcher's own shortcut app types the shortest thing that works,
-        // and `ytmsd:play?words=neon` is that. Refusing it would be a rule about URIs and not about people.
+        // A person putting an ask into their launcher's own shortcut app types the shortest thing that
+        // works, and `ytmsd:play?words=neon` is that. Refusing it would be a rule about URIs and not
+        // about people.
         assertEquals(VoiceRequest.PlayWords("neon", null), VoiceLinks.parse("ytmsd:play?words=neon"))
         assertEquals(VoiceRequest.NowPlaying, VoiceLinks.parse("ytmsd:nowplaying"))
         assertEquals(VoiceRequest.ShowCollection(study), VoiceLinks.parse("ytmsd:show?name=$study"))
@@ -186,8 +182,9 @@ class VoiceRequestsTest {
         val all = VoiceCollections.everything(collections)!!
         assertEquals(VoiceCollections.EVERYTHING, all.key)
         assertTrue("the whole phone is not one artist's files", !all.isArtist)
-        // Every held file of both chains, in the order the tabs are in: the row the phone has not taken is
-        // not offered, and the artist collections are the same files a second time and so are not added.
+        // Every held file of both chains, in the order the tabs are in: the row the phone has not taken
+        // is not offered, and the artist collections are the same files a second time and so are not
+        // added.
         assertEquals(
             listOf(
                 "Neon.mp3", "Neon (Live From Tokyo).mp3", "ADÉLA - Ain't In LA.mp3", "Still.mp3",
@@ -229,9 +226,9 @@ class VoiceRequestsTest {
                 "a placeholder this check has no word for, so the page shows a link nobody can fill in: $written",
                 '<' !in written && '>' !in written,
             )
-            // Filled in, a shape on the page has to be a link the app answers. A placeholder that drifted from
-            // the parser's names is a Settings page full of links that do nothing, and a person finds that out
-            // by making a shortcut from the page and pressing it.
+            // Filled in, a shape on the page has to be a link the app answers. A placeholder that
+            // drifted from the parser's names is a Settings page full of links that do nothing, and a
+            // person finds that out by making a shortcut from the page and pressing it.
             assertTrue(
                 "the app writes down an ask it does not answer: $written",
                 VoiceLinks.parse(written) != null,
@@ -272,9 +269,9 @@ class VoiceRequestsTest {
     }
 
     /**
-     * This module's own folder, from wherever the check happens to be run - Gradle puts a check's working
-     * folder here and an editor usually puts it at the top of the tree, and a check that quietly skipped
-     * reading a file because of that would be a check that passed on nothing.
+     * This module's own folder, from wherever the check happens to be run - Gradle puts a check's
+     * working folder here and an editor usually puts it at the top of the tree, and a check that quietly
+     * skipped reading a file because of that would be a check that passed on nothing.
      */
     private fun sourceRoot(): String {
         var folder: File? = File("").absoluteFile

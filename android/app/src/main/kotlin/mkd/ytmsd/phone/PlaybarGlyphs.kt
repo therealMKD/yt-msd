@@ -1,17 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The desktop's play-bar icons, drawn. The desktop has no icon files: its bar spells its controls as codepoints
-// in its captions - `QPushButton("\uE768")` and friends - and Segoe MDL2 Assets is the font that turns them into
-// shapes. That font is a Windows font, it is on no Android device, and it cannot be shipped here: its licence is
-// Microsoft's. A private-use codepoint with no glyph in the font that receives it draws a box - the tofu box the
-// desktop itself hit and wrote down twice, once for the stop-after caption (`U+E76A`) and once for a theme chip
-// (`U+E771`).
-//
-// So the shapes are drawn, in paths, from the six codepoints the desktop's bar uses. The name of each glyph below
-// *is* the codepoint the desktop puts in its caption. Drawing them needs no licence, costs nothing at run time,
-// scales to any density, and takes the colour the bar asks for - which is what the desktop's `color:` line does
-// to a glyph.
+// The desktop's play-bar icons, drawn.
 package mkd.ytmsd.phone
 
 import android.graphics.Canvas
@@ -47,25 +37,24 @@ enum class Glyph {
     SQUARE,
 
     /**
-     * `U+E713` - the gear the desktop's settings button is captioned with (`topIconBtn` in
-     * `GUI Source Code/yt-msd-gui.pyw`, `QPushButton("\uE713")`). Segoe MDL2 Assets is a Windows font and
-     * draws a tofu box here, so the cog is drawn: a ring with teeth and a hole, the same reading the
-     * header's play-bar controls get.
+     * `U+E713` - the gear the desktop's settings button is captioned with (`topIconBtn` in `GUI Source
+     * Code/yt-msd-gui.pyw`, `QPushButton("\uE713")`).
+     * Segoe MDL2 Assets is a Windows font and draws a tofu box here, so the cog is drawn: a ring with
+     * teeth and a hole, the same reading the header's play-bar controls get.
      */
     GEAR,
 
     /**
      * `U+E721` - the magnifying glass the desktop's search box is captioned with (Segoe MDL2 Assets'
-     * `Search`). The player page's tabs carry a press to open a search field, and the phone has the font
-     * no more than it has the gear's, so the glass is drawn: a lens and a handle, the same reading the
-     * gear and the play-bar shapes get.
+     * `Search`).
      */
     SEARCH,
 
     /**
-     * `U+E894` - the X the desktop uses for clearing/closing (`Cancel` in Segoe MDL2 Assets). The search
-     * field carries a press at its right end that empties it; the phone has no font for the codepoint, so
-     * the cross is drawn: two strokes crossing, the same reading the gear and the glass get.
+     * `U+E894` - the X the desktop uses for clearing/closing (`Cancel` in Segoe MDL2 Assets).
+     * The search field carries a press at its right end that empties it; the phone has no font for the
+     * codepoint, so the cross is drawn: two strokes crossing, the same reading the gear and the glass
+     * get.
      */
     CLEAR;
 
@@ -73,10 +62,9 @@ enum class Glyph {
 
         /**
          * Paint [glyph] centred in a square box of [size] pixels, in [colour].
-         *
-         * Shapes are drawn in a 24-unit box and scaled, so they keep their proportions at the three sizes the bar
-         * uses: a 20-unit glyph in a 36-unit button, a 30-unit glyph in the 44-unit play button, and the 20-unit
-         * square in its 24-unit button.
+         * Shapes are drawn in a 24-unit box and scaled, so they keep their proportions at the three
+         * sizes the bar uses: a 20-unit glyph in a 36-unit button, a 30-unit glyph in the 44-unit play
+         * button, and the 20-unit square in its 24-unit button.
          */
         fun draw(canvas: Canvas, glyph: Glyph, colour: Int, size: Float) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -96,17 +84,16 @@ enum class Glyph {
                     canvas.drawRoundRect(RectF(13.8f, 3.6f, 18.4f, 20.4f), 1.4f, 1.4f, paint)
                 }
                 REPLAY -> {
-                    // A circular arrow, the way the desktop's `U+E72C` reads: a near-complete ring open at
-                    // the top, with the arrowhead at the upper-left end of the ring pointing clockwise, so
-                    // the shape says "go round, from the top". A ring with the gap at the bottom reads as a
-                    // broken circle, not a replay, which is what the previous drawing looked like.
+                    // A circular arrow, the way the desktop's `U+E72C` reads: a near-complete ring open
+                    // at the top, with the arrowhead at the upper-left end of the ring pointing
+                    // clockwise, so the shape says "go round, from the top".
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = 2.2f
                     paint.strokeCap = Paint.Cap.ROUND
                     paint.color = colour
                     canvas.drawArc(RectF(4f, 4f, 20f, 20f), 305f, 290f, false, paint)
-                    // The head sits at the arc's end (235 degrees, upper-left) aimed along the clockwise
-                    // tangent - up and to the right, into the gap at the top of the ring.
+                    // The head sits at the arc's end (235 degrees, upper-left) aimed along the
+                    // clockwise tangent - up and to the right, into the gap at the top of the ring.
                     path.moveTo(10.0f, 3.6f); path.lineTo(8.8f, 7.4f); path.lineTo(6.0f, 3.5f); path.close()
                     paint.style = Paint.Style.FILL
                     canvas.drawPath(path, paint)
@@ -146,11 +133,8 @@ enum class Glyph {
                     canvas.drawRoundRect(RectF(4.6f, 4.6f, 19.4f, 19.4f), 1f, 1f, paint)
                 }
                 GEAR -> {
-                    // A cog drawn as an outline: a ring of eight teeth and a centre hole, so it reads on
-                    // any background the way the desktop's gear reads on its pane. The cog is one closed
-                    // polygon; the first tooth vertex must MOVE the pen there, not draw to it - a Path
-                    // starts at (0,0), and with no moveTo the first lineTo stencils a stroke from the
-                    // top-left corner across the gear, which read as a fat slash through the cog.
+                    // A cog drawn as an outline: a ring of eight teeth and a centre hole, so it reads
+                    // on any background the way the desktop's gear reads on its pane.
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = 2f
                     paint.strokeJoin = Paint.Join.ROUND
@@ -181,9 +165,9 @@ enum class Glyph {
                     canvas.drawCircle(cx, cy, 3.1f, paint)
                 }
                 SEARCH -> {
-                    // A magnifying glass: the lens is a stroked circle and the handle a short stroke from
-                    // its lower-right, the way the desktop's `U+E721` reads. Drawn with strokes so it keeps
-                    // the same weight as the gear's outline at every scale.
+                    // A magnifying glass: the lens is a stroked circle and the handle a short stroke
+                    // from its lower-right, the way the desktop's `U+E721` reads. Drawn with strokes so
+                    // it keeps the same weight as the gear's outline at every scale.
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = 2.2f
                     paint.strokeCap = Paint.Cap.ROUND
@@ -193,8 +177,9 @@ enum class Glyph {
                     canvas.drawPath(path, paint)
                 }
                 CLEAR -> {
-                    // An X: two strokes crossing the box corner to corner, the way the desktop's `U+E894`
-                    // reads as "clear". Strokes with round caps, the same weight as the glass and the gear.
+                    // An X: two strokes crossing the box corner to corner, the way the desktop's
+                    // `U+E894` reads as "clear". Strokes with round caps, the same weight as the glass
+                    // and the gear.
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = 2.4f
                     paint.strokeCap = Paint.Cap.ROUND
@@ -223,13 +208,7 @@ enum class Glyph {
     }
 }
 
-/**
- * A [Glyph] as a `Drawable`, centred in its bounds at [sizePx] pixels.
- *
- * The header's settings press is a framework `Button`, and a `Button` takes a drawable, not a `View`;
- * this wraps the drawn gear so the header's settings button carries the desktop's `U+E713` cog and not a
- * codepoint that draws a tofu box without the Windows font.
- */
+/** A [Glyph] as a `Drawable`, centred in its bounds at [sizePx] pixels. */
 class GlyphDrawable(
     private val glyph: Glyph,
     private val colour: Int,
@@ -244,12 +223,7 @@ class GlyphDrawable(
         canvas.restore()
     }
 
-    // The gear rides in a framework Button as a top compound drawable. A TextView places a compound drawable
-    // by its intrinsic size: the base Drawable reports its bounds (0x0 for a fresh one), so a compound
-    // drawable built from this class was given a 0x0 footprint pinned to the top of the content, and the
-    // gear - drawn centred in that 0x0 box - sat on the top edge, its top half clipped off the header.
-    // Naming the intrinsic size the size it is drawn at gives the compound drawable a real 24-unit square,
-    // so the Button's content is that square and Gravity.CENTER drops it onto the box's middle line.
+    // The gear rides in a framework Button as a top compound drawable.
     override fun getIntrinsicWidth(): Int = sizePx
     override fun getIntrinsicHeight(): Int = sizePx
 

@@ -1,26 +1,7 @@
 r"""Every icon caption this app paints, checked against the font that has to draw it.
-
 Segoe MDL2 Assets is a private-use font, and the published chart lists codepoints this machine's
-copy of it does not contain: U+E76A, the chart's own "Replay", paints a hollow .notdef box rather
-than an arrow. That is why the replay button carries U+E72C and the stop-after button carries the
-plain text square U+25A0 (AI Readme gotcha 35). A caption is only proven by asking Qt whether the
-codepoint has a glyph, and by looking at what it paints - never by trusting a chart.
-
-What this checks: that every private-use codepoint the source paints is one this font can draw;
-that the transport buttons' five captions are named, distinct, drawable, and solid where the chart's
-own Play, Previous and Next are outlines; that the stop-after caption is an ordinary text glyph; and
-that the real buttons, built from the QSS rules copied out of the source, paint something other than
-the fallback box - a filled square rather than a hollow one, three stop-after states that look
-different from one another, and an armed "once" painted grey rather than in the accent, so a red
-accent cannot put it in the same red as "always".
-
-    python "GUI Source Code\GUI Test Suite\check_glyphs.py"
-
-Writes `captions.png` beside this file - the app's own captions at the sizes the app uses, next to
-the box they must not be - and prints a pass/fail count. Nothing is ever shown on screen: a widget
-is painted with grab(), which does not need it to be shown. QT_QPA_PLATFORM is deliberately left
-alone, because the offscreen plugin's font database does not carry any private-use codepoint and
-would report every one of these captions as missing.
+copy of it does not contain: U+E76A, the chart's own "Replay", paints a hollow.notdef box rather
+than an arrow.
 """
 import ast
 import os
@@ -41,9 +22,8 @@ CHART_PLAY = 0xE768                        # and the two it calls "Previous" / "
 CHART_PREV, CHART_NEXT = 0xE892, 0xE893    # draw as outlines, which is why the app does not use them
 PUA = lambda cp: 0xE000 <= cp <= 0xF8FF    # the private-use range an icon font lives in
 
-# The source is no longer one file: the .pyw is the entry point and the code it used to hold
-# now sits in the yt_msd package beside it. A caption rule can live in either place, so the
-# glyph check reads the entry point plus every module extracted from it.
+# A caption rule can live in either place, so the glyph check reads the entry point plus every module
+# extracted from it.
 def _read_sources():
     texts = [open(SRC, encoding="utf-8").read()]
     pkg = os.path.join(os.path.dirname(SRC), "yt_msd")
@@ -103,8 +83,8 @@ check("G8 this machine's icon font can draw the stop-after caption too",
 # 3. the real buttons, built from the QSS rules as the app itself writes them
 _VARS = {"fg": "#111111", "secondary_fg": "#111111", "bg": "#f6f6f6", "btn_hover": "#e6e6e6",
          "accent": "#0A84FF", "accent_fg": "#ffffff", "hover_bg": "#e6e6e6", "hover_fg": "#111111",
-         # Two greys of their own, so a rule that reaches for the accent by mistake cannot pass for
-         # the grey the app asks for by name.
+         # Two greys of their own, so a rule that reaches for the accent by mistake cannot pass for the
+         # grey the app asks for by name.
          "stop_once_bg": "#777777", "stop_once_fg": "#ffffff"}
 PLAY_SELECTORS = ["playerPlayBtn"]
 PLAYER_SELECTORS = ["playerBtn"]
@@ -113,9 +93,10 @@ STOP_SELECTORS = ['stopAfterBtn', 'stopAfterBtn[stop_after_state="once"]',
 
 
 def _qss(selectors, measure):
-    """Those blocks copied out of the app source, with the theme names filled in.  `measure`
-    repeats them with a white ground and dark ink, which is what makes the shape underneath
-    measurable; the font family, size and weight stay exactly as the app asks for them."""
+    """Those blocks copied out of the app source, with the theme names filled in.
+    `measure` repeats them with a white ground and dark ink, which is what makes the shape
+    underneath measurable; the font family, size and weight stay exactly as the app asks for them.
+    """
     blocks = []
     for sel in selectors:
         at = _source.index("QPushButton#" + sel + " {{")
@@ -139,8 +120,9 @@ def _shot(caption, selectors, object_name, size, state=None, measure=True):
 
 
 def _painted(image):
-    """The pixels this button puts ink on, measured against a white ground so that the ink is
-    the only thing that is not already white."""
+    """The pixels this button puts ink on, measured against a white ground so that the ink is the only
+    thing that is not already white.
+    """
     canvas = QImage(image.width(), image.height(), QImage.Format.Format_ARGB32)
     canvas.fill(QColor(255, 255, 255))
     painter = QPainter(canvas)
@@ -184,9 +166,9 @@ check("G10 and none of them paints the hollow box a codepoint this font lacks pa
 check("G11 and they are three different pictures rather than one picture painted three times",
       len({frozenset(v) for v in _play_painted.values()}) == 3, {n: len(v) for n, v in _play_painted.items()})
 
-# The chart's own Play, measured the same way, so "filled" here means the thing it is filled
-# against: U+E768 covers the same ground and paints an outline of a triangle, and a play button
-# whose triangle is hollow reads as a button with nothing loaded in it.
+# The chart's own Play, measured the same way, so "filled" here means the thing it is filled against:
+# U+E768 covers the same ground and paints an outline of a triangle, and a play button whose triangle is
+# hollow reads as a button with nothing loaded in it.
 _play_outline_shot = _shot(chr(CHART_PLAY), PLAY_SELECTORS, "playerPlayBtn", 44)
 _play_outline_painted = _painted(_play_outline_shot)
 check("G11a this machine still paints the chart's Play as an outline, so the trap is still real",
@@ -211,11 +193,7 @@ check("G13 the once and always states paint their own backgrounds, copied from t
       and _ground(_stop_raw["always"]) == QColor("#E31E24"),
       {s: _ground(_stop_raw[s]).name() for s in _stop_raw})
 
-# "Stop after this one" in grey, not in the accent. The rule is read out of the app's own sheet
-# first, because the failure this is about is a rule that reaches for {accent}; then it is measured
-# with the accent the report was made with, because a listener who chose red got the armed-once
-# button in the same red as "stop after everything" - the one pair in the bar that has to be told
-# apart at a glance, since they stop the list in two different places.
+# "Stop after this one" in grey, not in the accent.
 _once_rule_at = _source.index('QPushButton#stopAfterBtn[stop_after_state="once"] {{')
 _once_rule = _source[_once_rule_at:_source.index("}}", _once_rule_at)]
 check("G13a the 'once' rule asks for no accent colour at all",
@@ -228,11 +206,8 @@ check("G13b with a red accent, 'once' and 'always' still paint two different gro
       _red_once != _ground(_stop_raw["always"]) and _red_once != _ground(_stop_raw["off"]),
       f"once={_red_once.name()}, always={_ground(_stop_raw['always']).name()}")
 
-# The two buttons either side of the play button, at the 20px their own rule asks for on the 36px
-# button the player bar gives them. Centre-inking cannot tell these two apart - the bar at the side
-# of the triangle is already the middle of what is painted - so what is measured is how much ink the
-# same ground carries: an outlined triangle and a solid one cover the same box, and the solid one
-# holds most of it again.
+# The two buttons either side of the play button, at the 20px their own rule asks for on the 36px button
+# the player bar gives them.
 _transport = {"PREV": _consts.get("PREV_GLYPH", ""), "NEXT": _consts.get("NEXT_GLYPH", "")}
 _transport_painted = {name: _painted(_shot(caption, PLAYER_SELECTORS, "playerBtn", 36))
                       for name, caption in _transport.items()}
@@ -306,4 +281,3 @@ print(f"{CHECKS - len(FAILS)} / {CHECKS} glyph checks passed - sheet: {SHEET}")
 if FAILS:
     print("FAILED: " + "; ".join(FAILS))
     raise SystemExit(1)
-

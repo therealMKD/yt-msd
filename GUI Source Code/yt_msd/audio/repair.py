@@ -1,34 +1,9 @@
 # Open Source Software under the Apache License, Version 2.0
 # Part of the yt_msd package (yt_msd.audio.repair).
 """The repair pass: making a folder of files match what MusicBee already says about them.
-
-A library that has been through MusicBee's own editing accumulates three kinds of drift, and each
-of them is invisible from the other two. The **file names** fall behind the artist and title tags
-that were typed into MusicBee's tag editor. The **covers and album names** are missing from the
-files that were downloaded before this program could fetch them. And the **start and end times** —
-the ones a person sets in MusicBee to skip an intro — live in MusicBee's library and never in the
-file, so they are honoured on that one computer and nowhere else.
-
-`--repair` walks one folder and puts all three right in one run:
-
-  1. **Ask MusicBee which files it clips.** Only its process can read those two fields. If
-     MusicBee is not installed the answer is that there is nothing to cut, and the rest of the
-     run goes ahead without it. If it is installed and shut, it is started.
-  2. **Rename every file to the artist and title it carries.** Tags win, filename loses, because
-     the tags are the thing that was edited on purpose.
-  3. **Fetch what is missing** — a cover for a file with none, and the album name that arrives
-     with it. Never a redo: a person pointing this at his whole library is not asking to have four
-     hundred covers chosen over again.
-  4. **Cut the clipped files** with ffmpeg, exactly where MusicBee was told to cut them, then ask
-     the plugin to clear the two fields so the same seconds are not lost a second time.
-  5. **Check the loudness**, and re-encode only the files that were never normalized at all.
-
-The order is not the order the steps were asked for, and two of the swaps are load-bearing. The
-clip scan comes first because it reads MusicBee's library by file path, so it has to happen while
-the paths on disk are still the paths MusicBee holds; the renames are followed through the report
-by hand afterwards. The library refresh comes immediately after the renames for the same reason
-in reverse: by the time the clear asks MusicBee to stop clipping a renamed file, MusicBee has to
-have met that file under its new name, or it will answer that the file is not in its library."""
+A library that has been through MusicBee's own editing accumulates three kinds of drift, and each of
+them is invisible from the other two.
+"""
 
 import os
 import re
@@ -52,17 +27,11 @@ from yt_msd.util.timefmt import _format_audio_duration
 # spelled it and the two never disagree about whether a file still needs renaming.
 RENAME_JOINER = " - "
 
-# How many files make a repair pass worth warning about before it starts. A hundred is where a run
-# stops being something you watch and becomes something you leave: the pass prints every file it
-# touches, so past this many the screen scrolls for minutes on end, and a folder that scrolls for
-# ten minutes without a word about taking ten minutes is indistinguishable from one that hung.
+# How many files make a repair pass worth warning about before it starts.
 LONG_RUN_NOTICE_FILES = 100
 
-# Every character a Windows file name cannot hold. They become spaces rather than vanishing,
-# because `AC/DC - Highway` that loses its slash becomes `ACDC - Highway`, which is a different
-# artist's file. A name that turns out to be a reserved device name (`Nul`, `Com1`) is refused by
-# the file system when the rename is attempted, and that refusal is reported with the reason the
-# operating system gave rather than worked around by inventing a name here.
+# Every character a Windows file name cannot hold. They become spaces rather than vanishing, because
+# `AC/DC - Highway` that loses its slash becomes `ACDC - Highway`, which is a different artist's file.
 _ILLEGAL_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 # The kinds of answer `rename_target` gives, so a caller can count them without reading prose.
@@ -73,12 +42,7 @@ RENAME_CLASH = "clash"
 
 
 def sanitize_filename(text):
-    """A tag value made into something a folder can actually hold a name made of.
-
-    Characters the file system refuses become spaces, runs of whitespace come down to one, and a
-    trailing dot or space goes — Windows will not accept a name ending in either, and a rename that
-    failed for that reason would otherwise look like a bug in this pass rather than a rule about
-    file systems."""
+    """A tag value made into something a folder can actually hold a name made of."""
     words = _ILLEGAL_FILENAME_CHARS.sub(" ", str(text or ""))
     words = re.sub(r"\s+", " ", words)
     return words.strip().strip(". ")
@@ -86,10 +50,8 @@ def sanitize_filename(text):
 
 def tag_filename(artist, title):
     """The name a file's own tags say it should have, or `""` when the tags do not say.
-
-    Both halves are required. A file with a title and no artist is not renamed to ` - Title`,
-    because that sorts every half-tagged recording in the library into one heap at the top of the
-    folder listing, which is worse than the name it already has."""
+    Both halves are required.
+    """
     artist = sanitize_filename(artist or "")
     title = sanitize_filename(title or "")
     if not artist or not title:
@@ -99,15 +61,9 @@ def tag_filename(artist, title):
 
 def rename_target(path, artist=None, title=None, exists=None):
     """Where this file should live given the tags it carries: `(target, kind, detail)`.
-
     `kind` is one of `RENAME_MOVE` (there is a name to move to), `RENAME_SAME` (it already has it),
-    `RENAME_NO_TAGS` (the tags do not name it) or `RENAME_CLASH` (something else already does). A
-    clash is refused rather than resolved: two files wanting one name is a decision about a
-    person's library that this program is not in a position to make, and the one thing it must not
-    do is overwrite a recording to settle it.
-
-    Tags are passed in rather than read here so the caller opens each file once — the same single
-    read the clip plan and the cover search both want."""
+    `RENAME_NO_TAGS` (the tags do not name it) or `RENAME_CLASH` (something else already does).
+    """
     exists = (lambda target: target.exists()) if exists is None else exists
     wanted = tag_filename(artist, title)
     if not wanted:
@@ -122,14 +78,9 @@ def rename_target(path, artist=None, title=None, exists=None):
 
 def run_rename_to_tags(files, say=None):
     """Rename every file in `files` to the artist and title it carries.
-
     Returns `(renamed, already_named, no_tags, clashes, moves)`, where `moves` is the old-path to
     new-path map the clip report is followed through afterwards.
-
-    Nothing is renamed into an existing name and nothing is renamed on incomplete tags. That is the
-    point of the shape: this pass is meant to be pointed at a whole library, and a library of nine
-    hundred files contains recordings whose tags are wrong in ways no program can see. Those come
-    out of the run exactly as they went in, counted, and named in the output."""
+    """
     say = say or (lambda text: None)
     renamed = same = no_tags = clashes = 0
     moves = {}
@@ -166,23 +117,18 @@ def run_rename_to_tags(files, say=None):
 
 
 def step(number, title, detail=""):
-    """One step's heading. Numbered out of five so a person who walks back to a two-hour run can
-    tell where it got to without scrolling for the last thing it printed."""
+    """One step's heading.
+    Numbered out of five so a person who walks back to a two-hour run can tell where it got to
+    without scrolling for the last thing it printed.
+    """
     _safe_print(f"\n{Colors.CYAN}{Colors.BOLD}[{number}/5] {title}{Colors.END}"
                 f"{'  ' + Colors.DIM + detail + Colors.END if detail else ''}\n")
 
 
 def remap_report_entries(entries, moves):
     """The report's rows, with every path followed to wherever the rename pass put the file.
-
-    Returns `(entries, followed)`. The row keeps the path it was reported under in
-    `original_path`, which is what lets the clear queue be written against both names: MusicBee's
-    library still holds the entry under the name it knew the file by, and that entry — not the
-    fresh one the rescan adds — is the one still carrying the start and end times.
-
-    A row whose path was not moved and is not on disk any more is passed through untouched. It is
-    refused by name further down, with a reason, which is the honest answer: this program does not
-    guess at where a file a person moved by hand has gone."""
+    Returns `(entries, followed)`.
+    """
     if not moves:
         return list(entries), 0
     remapped = []
@@ -202,14 +148,11 @@ def remap_report_entries(entries, moves):
 
 
 def folder_report_entries(entries, folder, include_subfolders=False):
-    """The report's rows that name a file inside the folder this run was pointed at, and the count
-    of the rows that name one somewhere else.
-
+    """The report's rows that name a file inside the folder this run was pointed at, and the count of
+    the rows that name one somewhere else.
     `--sub` decides this exactly as it decides every other pass's file list, because MusicBee
-    answers about the whole library while a repair run is about a folder. The rows left out are
-    counted and said out loud rather than dropped: a person who is told `241 files cut` about a
-    library of 462 clips deserves to know the other 221 are still clipped, and that `--clip` is the
-    word for all of them."""
+    answers about the whole library while a repair run is about a folder.
+    """
     root = os.path.normcase(str(Path(folder).resolve()))
     inside, outside = [], 0
     for entry in entries:
@@ -229,9 +172,9 @@ def folder_report_entries(entries, folder, include_subfolders=False):
 
 def repair_clip_entries(folder, include_subfolders=False, moves=None, say=None):
     """Read the plugin's report, follow the renames through it, narrow it to this folder.
-
     Returns `(entries, report_path, outside)`, or `(None, None, 0)` when there is no report worth
-    reading — in which case the reason has been printed and the caller skips the cut step."""
+    reading — in which case the reason has been printed and the caller skips the cut step.
+    """
     say = say or (lambda text: None)
     try:
         entries, path, notes = read_clip_report()
@@ -254,11 +197,10 @@ def repair_clip_entries(folder, include_subfolders=False, moves=None, say=None):
 
 def plugin_step(task, say=None):
     """Ask MusicBee for one library job, print its answer, and hand back the receipt.
-
     `None` comes back when the job could not be done, and every caller here has a desktop-only half
     of the same step that is still worth doing — so a refusal is printed and carried on past, never
-    swallowed. What MusicBee could not do is named in its own words from the receipt, because
-    "the plugin said no" is not something a person can act on."""
+    swallowed.
+    """
     say = say or (lambda text: None)
     try:
         receipt = run_plugin_task(task, say=say)
@@ -279,23 +221,9 @@ def plugin_step(task, say=None):
 def run_repair_pass(folder, include_subfolders=False, art_source=ART_SOURCE_AUTO,
                     album_names=True, norm_mode="ask", auto_confirm=False, ask=input,
                     redo_art=False, say=None):
-    """Everything a MusicBee-edited folder has drifted out of, put back in one run. Returns the
-    counts the session summary is built out of.
-
-    The five steps are deliberately in this order and not the order a person would list them in,
-    and the reason is that MusicBee's library is keyed by file path:
-
-      The **scan** has to come before the **renames**, or the report names a thousand files that no
-      longer exist under the names written in it. The **refresh** has to come after them and before
-      the **clear**, or MusicBee is asked to forget the start time of a file it has never met under
-      its new name and answers that the file is not in its library. **Covers** come before the cuts
-      because a cover written before a re-encode is a cover destroyed by it. And the **loudness**
-      comes last because it is the only step that reads files the other four have just finished
-      changing.
-
-    Every step that needs MusicBee can be skipped on its own. A folder on a machine with no
-    MusicBee still gets its names, its covers and its loudness; it simply does not get cut, and
-    says so twice - once when it is skipped and once in the summary."""
+    """Everything a MusicBee-edited folder has drifted out of, put back in one run.
+    Returns the counts the session summary is built out of.
+    """
     folder = Path(folder)
     say = say or print
     began = time.monotonic()
@@ -312,10 +240,7 @@ def run_repair_pass(folder, include_subfolders=False, art_source=ART_SOURCE_AUTO
 
     # Counted here, before any of it, for one reason: the count is the only honest thing that can be
     # said about how long the run will take, and it cannot be said after the fact to a person who
-    # already left. Measured 1 Jan 2027 - 626 files with `-sub`, a fast desktop, about fifteen
-    # minutes end to end, which is a second and a half a file once every file is decoded for its
-    # loudness and the clipped ones are re-encoded. Same reason the file list is not walked again in
-    # step two: the renames that pass does happen after this count, and the count is about the walk.
+    # already left.
     files = audio_files(folder, include_subfolders, TAGGABLE_EXTENSIONS)
     if len(files) > LONG_RUN_NOTICE_FILES:
         say(f"{Colors.YELLOW}     {len(files)} files here: this could take ten minutes or longer.")
@@ -343,8 +268,8 @@ def run_repair_pass(folder, include_subfolders=False, art_source=ART_SOURCE_AUTO
 
     step(2, "Renaming files to their own tags",
          "tags win; a file already named for its tags is left alone")
-    # `files` is the list counted before step one, which is the same walk over the same folder -
-    # nothing between the two steps can add a file, since every step so far only read.
+    # `files` is the list counted before step one, which is the same walk over the same folder - nothing
+    # between the two steps can add a file, since every step so far only read.
     if not files:
         say(f"{Colors.YELLOW}No MP3 or M4A files found in this folder"
             f"{'' if include_subfolders else ' (subfolders are not included - use -sub for that)'}."
@@ -357,8 +282,8 @@ def run_repair_pass(folder, include_subfolders=False, art_source=ART_SOURCE_AUTO
     counts["rename"] = (renamed, same, no_tags, clashes)
 
     if clipping and moves:
-        # Before the clear, and only because the clear matches files by path: MusicBee has to have
-        # met these files under the names it is about to be asked to clear them by.
+        # Before the clear, and only because the clear matches files by path: MusicBee has to have met
+        # these files under the names it is about to be asked to clear them by.
         say(f"  {Colors.DIM}Telling MusicBee about the new names...{Colors.END}")
         plugin_step("rescan", say=say)
 
@@ -410,14 +335,8 @@ def run_repair_pass(folder, include_subfolders=False, art_source=ART_SOURCE_AUTO
 
 def repair_summary_lines(counts):
     """The SESSION SUMMARY's lines about a repair run, in the order the run did them.
-
-    A step that was skipped gets a line of its own rather than silence. `MusicBee cuts: skipped` is
-    the difference between a run that did three of five things and a run that quietly did nothing at
-    all, and it is the line a person reads at the end of an hour he was not watching.
-
-    The clock goes last and only when it is real: a summary of a run whose length was never timed -
-    one stood in for a check, or one assembled from a partial `counts` - says nothing about time
-    rather than saying nothing at all wrongly."""
+    A step that was skipped gets a line of its own rather than silence.
+    """
     lines = []
     if counts.get("rename"):
         renamed, same, no_tags, clashes = counts["rename"]

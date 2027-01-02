@@ -2,39 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // What a person asks a phone for in words, and what the phone does with it.
-//
-// Every way in that does not begin with a thumb ends with the same thing: a sentence, or nothing, and a
-// window that has to decide what the sentence means. An assistant says "play the worship playlist on
-// shuffle"; a shortcut carries a link; a check wants to say "next" without a bar to press. Each of those
-// arrives here as a [VoiceRequest], which is the one shape the window is asked about, and each is answered
-// by the rules already in the app - the tab, the rows on it, the queue's walk, the shuffle's pool - and not
-// by a second set of them. A voice path with its own idea of what "play" does is a second player nobody
-// can see, and the person finds out when the bar and the sound disagree.
-//
-// There are two rules here, and they are kept apart on purpose.
-//
-//   [VoiceLinks] reads and writes the link a request travels in (`ytmsd://play?words=...&shuffle=1`). A
-//     link is the only thing an outside program can carry, so everything else - a shortcut, a widget, a
-//     future assistant function - is a rendering of one of these. It is parsed by hand and not by
-//     `android.net.Uri` for a reason that is easy to miss: a chain key is `ip:port:code`, and an authority
-//     carrying two colons is not a thing a URI parser reads as anything but a bad port.
-//   [VoiceResolver] turns words into a thing on this phone - one recording, or one named collection of
-//     them - out of the [VoiceCollection]s the phone is holding. It is deterministic and it never guesses
-//     between two equal answers by chance: equal scores are broken by the shorter name, then the alphabet,
-//     so the same words on the same phone mean the same track every time - which is what makes it checkable.
-//
-// The named collections are the honest ones this phone can name today: one PC's library, under the name the
-// person gave that PC, and one artist's files across the phone, under the artist the files carry. Desktop
-// playlists do not reach the phone - the sync carries files and not playlists (`Protocol`'s index entries) -
-// so nothing here pretends otherwise, and words that match nothing on the phone are said so out loud and
-// handed to the phone's own YouTube search rather than played as a guess.
-//
-// A link is also the one thing every future way-in has in common, which is why nothing else is a door. The
-// launcher's long press is a `res/xml/shortcuts.xml` full of these links, the Settings page's list of shapes
-// and the shortcuts are both written out of [VoiceAsks], and the phone's own assistant or function-calling -
-// when the app is allowed to describe itself to it - is a schema whose verbs are the same [VoiceAsks] ones.
-// None of them needs a new rule: they need the sentence, and this file is where a sentence becomes a thing on
-// the phone.
 package mkd.ytmsd.phone
 
 import java.net.URLDecoder
@@ -53,8 +20,9 @@ enum class VoiceTransport {
 sealed class VoiceRequest {
 
     /**
-     * Play the recording the words name. [shuffle] is the person's "on shuffle" - null means they did not
-     * say, and the session's own shuffle is left exactly where the person left it.
+     * Play the recording the words name.
+     * [shuffle] is the person's "on shuffle" - null means they did not say, and the session's own
+     * shuffle is left exactly where the person left it.
      */
     data class PlayWords(val words: String, val shuffle: Boolean?) : VoiceRequest()
 
@@ -101,14 +69,14 @@ object VoiceLinks {
     val VERBS = listOf(PLAY, COLLECTION, SHOW, SEARCH, TRANSPORT, SHUFFLE, NOW_PLAYING)
 
     /**
-     * The request [raw] carries, or null for a link that is not this app's business - including the null a
-     * window is handed when nothing linked to it, which is how an ordinary launch says nothing at all.
+     * The request [raw] carries, or null for a link that is not this app's business - including the null
+     * a window is handed when nothing linked to it, which is how an ordinary launch says nothing at all.
      */
     fun parse(raw: String?): VoiceRequest? {
         val trimmed = raw?.trim().orEmpty()
-        // The slashes a link's shape usually carries are the framework's, not this app's: a person writing a
-        // shortcut out by hand writes `ytmsd:play?words=neon`, and a rule that needed the two of them would
-        // be a rule that refused the one shape a person is most likely to type.
+        // The slashes a link's shape usually carries are the framework's, not this app's: a person
+        // writing a shortcut out by hand writes `ytmsd:play?words=neon`, and a rule that needed the two
+        // of them would be a rule that refused the one shape a person is most likely to type.
         val rest = when {
             trimmed.startsWith("$SCHEME://") -> trimmed.removePrefix("$SCHEME://")
             trimmed.startsWith("$SCHEME:") -> trimmed.removePrefix("$SCHEME:")
@@ -182,12 +150,9 @@ object VoiceLinks {
 
 /**
  * One recording a person might name, inside the collection it was found in.
- *
- * The chain travels with it because the same recording name can exist on two PCs - `Sermon 12.mp3` on the
- * study PC and on that PC's twin - and an answer that named only the file would not say whose folder to
- * stand on. [words] is the text the recording answers to, built once when the collection was built: the
- * rows of a thousand-file tab are searched on every ask, and a row that re-derived its own words per ask
- * would re-open the alphabet of the phone's file names for no reason.
+ * The chain travels with it because the same recording name can exist on two PCs - `Sermon 12.mp3` on
+ * the study PC and on that PC's twin - and an answer that named only the file would not say whose
+ * folder to stand on.
  */
 data class VoiceRef(val chainKey: String, val name: String, val words: String)
 
@@ -212,21 +177,15 @@ object VoiceCollections {
 
     /**
      * The key a person asks the whole phone with, and the words the phone answers it in.
-     *
-     * No chain key and no artist key can be this: a chain key is `ip:port:code`, and an artist key carries
-     * [ARTIST_PREFIX] in front of the artist.
+     * No chain key and no artist key can be this: a chain key is `ip:port:code`, and an artist key
+     * carries [ARTIST_PREFIX] in front of the artist.
      */
     const val EVERYTHING = "everything"
     const val EVERYTHING_LABEL = "every tab"
 
     /**
      * The chain tabs as collections, in the order the strip shows them, then the artists.
-     *
-     * Three rules. The search tab is left out: its rows are the words a YouTube search answered with, and a
-     * collection of them is a collection of nothing the phone is holding. Only files this phone actually
-     * holds are in a collection - a voice path has no double-tap to take a file with, so a row the phone has
-     * not taken yet cannot be played (see [Track.isOnPhone]). And the artists come from the words the files
-     * carry, not from a folder shape the phone does not have.
+     * Three rules.
      */
     fun forTabs(tabs: List<PlayerTab>, rowsOf: (chainKey: String) -> List<Track>): List<VoiceCollection> {
         val chains = tabs.filterNot { it.isSearch }
@@ -240,10 +199,9 @@ object VoiceCollections {
             }
         }
         val artists = owned.groupBy({ VoiceResolver.normalize(it.first.name) }, { it }).map { (said, pairs) ->
-            // One artist, however many ways the files spell it: `Adéla` in a tag and `ADÉLA` at the front of
-            // a name are one person's files, and two collections a quarter apart is a person choosing
-            // between spellings out loud. The tag's own spelling wins, because a tag is the file answering
-            // for itself and the name's is this app's reading of it.
+            // One artist, however many ways the files spell it: `Adéla` in a tag and `ADÉLA` at the
+            // front of a name are one person's files, and two collections a quarter apart is a person
+            // choosing between spellings out loud.
             val spelling = pairs.map { it.first }.sortedWith(
                 compareByDescending<VoiceArtist> { it.tagged }
                     .thenBy { it.name.length }
@@ -255,13 +213,8 @@ object VoiceCollections {
     }
 
     /**
-     * Every chain's held files as the one collection a person calls [EVERYTHING], or null when the phone is
-     * holding nothing at all - which is a sync that has not run rather than a wrong name.
-     *
-     * A person's own ask is usually "play something of mine" and not "play Adéla", and there is no tab that
-     * shows all of it - the strip is one PC per tab. So the whole phone is named here, out of the tab
-     * collections and not the artist ones, because the artists are the same files counted again. A chain
-     * actually called Everything still answers first, because the caller asks the tabs before it asks this.
+     * Every chain's held files as the one collection a person calls [EVERYTHING], or null when the phone
+     * is holding nothing at all - which is a sync that has not run rather than a wrong name.
      */
     fun everything(collections: List<VoiceCollection>): VoiceCollection? {
         val refs = collections.filterNot { it.isArtist }.flatMap { it.refs }
@@ -270,11 +223,7 @@ object VoiceCollections {
 
     /**
      * The artist this file says it belongs to, or null when the file does not say.
-     *
-     * The tag first, because a tag is the file's own answer. The name is consulted only the way
-     * [FileTags.label] consults it - no title tag, and a ` - ` in the name that says the name is an artist
-     * and a title - so a file that carries nothing but a name is not put into some artist's collection on
-     * the strength of a guess, and the two rules cannot drift apart.
+     * The tag first, because a tag is the file's own answer.
      */
     fun artistOf(track: Track): VoiceArtist? {
         val tagged = track.tags.artist.trim()
@@ -326,11 +275,6 @@ object VoiceResolver {
     /**
      * The words as this rule reads them: lower case, every character that is not a letter or a digit a
      * space, runs of spaces one space, nothing at either end.
-     *
-     * It is why `ADÉLA - Ain't In LA.mp3` answers to "ain't in la": the extension, the separator, the
-     * apostrophe and the case are all noise a person does not say out loud, and an accent is not - `é` is a
-     * letter, so `adéla` answers and `adela` does not. That is a decision: a person who cannot type the
-     * accent can still say the rest of the name and get the file, and we choose not to guess across it.
      */
     fun normalize(words: String): String = buildString {
         var space = false
@@ -366,15 +310,8 @@ object VoiceResolver {
 
     /**
      * The thing [words] names, out of [collections].
-     *
      * A collection named exactly is the better answer, because "play the worship playlist" over a file
-     * called `Worship.mp3` is a person playing their playlist and not that one file. Past that, the best
-     * recording wins, and a collection answers only when no recording answered at all.
-     *
-     * Two answers on the same score are broken by the shorter name - `Neon` over `Neon (Live From Tokyo)` -
-     * then the alphabet, and never by the order the rows happened to arrive in. That is the whole reason
-     * this is a rule and not a loop: the same words on the same phone have to mean the same file, or a
-     * person cannot learn what to say.
+     * called `Worship.mp3` is a person playing their playlist and not that one file.
      */
     fun choose(words: String, collections: List<VoiceCollection>): VoiceChoice {
         val said = normalize(words)
@@ -412,11 +349,7 @@ object VoiceResolver {
 
 /**
  * What the phone says about an ask, in the window's own voice.
- *
- * A press on the bar is felt; an ask from outside the window is only heard. So the sentence is not a
- * courtesy here - it is the feedback. Where the bar already has words for the same thing they are reused
- * from [PlaybackWords] rather than written again, because a phone that says two different things about one
- * control is two programs describing one control differently.
+ * A press on the bar is felt; an ask from outside the window is only heard.
  */
 object VoiceWords {
 
@@ -444,8 +377,9 @@ object VoiceWords {
     fun noTabWords(name: String): String = "There is no tab for \"$name\"."
 
     /**
-     * The middle button, said out loud. The only transport ask the window has no sentence of its own for:
-     * the file that starts names itself on the line, and the app has always said who stopped the playing.
+     * The middle button, said out loud.
+     * The only transport ask the window has no sentence of its own for: the file that starts names
+     * itself on the line, and the app has always said who stopped the playing.
      */
     val pausedWords = "Paused."
 
@@ -466,17 +400,9 @@ object VoiceWords {
 
 /**
  * The asks this app answers from outside itself, written down in one place.
- *
- * Every way of asking is a link, and every link is read by [VoiceLinks] - a launcher shortcut, a press in
- * another app, the phone's own assistant today, and whatever the phone's own function-calling turns out to
- * want tomorrow. That is the reason this list exists: the shapes on the Settings page and the shortcuts on
- * the launcher's long press are built out of here, and so is the schema whatever the phone's assistant ends
- * up needing - so none of them can name a verb the parser does not have or miss one it does. `VoiceRequestsTest`
- * is what makes that true rather than merely intended.
- *
- * The shapes carry placeholders rather than sample words, because a person copying one is going to change
- * what is inside them anyway - and the check fills each one with words it knows this phone answers, so a
- * shape that stopped parsing is a failed check and not a Settings page full of links that do nothing.
+ * Every way of asking is a link, and every link is read by [VoiceLinks] - a launcher shortcut, a press
+ * in another app, the phone's own assistant today, and whatever the phone's own function-calling turns
+ * out to want tomorrow.
  */
 object VoiceAsks {
 

@@ -5,7 +5,6 @@ import threading
 
 # ============================================================
 # INTEGRATED MP3 RENAMER, TAGGER & LOUDNESS NORMALIZER
-# (Ported from mp3renamer5000.py — interactive CLI mode & algorithms)
 # ============================================================
 
 class Colors:

@@ -1,43 +1,4 @@
-"""The windows regression harness.
-
-Sections WN-A..WN-P cover the windows half of `GUI Source Code/yt-msd-gui.pyw`: the settings window
-and where each of its controls writes, the three windows that build a sync chain (host, client,
-removable drive), the sync manager that lists and pauses and removes them, the playlist picker, the
-tray progress bubble, the three update windows, the rename-from-metadata window, the two things
-the program promises the machine - which file Windows is told to start, and which yt-dlp it looks for
-- the question a sync asks before it deletes more than its chain allows, the three answers that question
-has once Restore Host exists and the windows that carry them - the code a Host puts on its own screen and
-the box a client types it into - and the window that searches
-the network for a host along with the once-only notice a Host is given about chains that were already
-visible when this choice existed, and the start of the main window itself - a saved search with no
-saved session behind it, which is how a new install starts, the box a copy shows the first time it
-starts as a version it has not reported before and the record that keeps it a once-only box, and the
-message a Host sends the clients of its chains when it comes up along with what a client does when it
-reads one; and the small copies this machine's host makes for the phones that pull its library - the
-folder they are kept in, the start and the close that throw them away, the sweep that runs while the
-window is open, and the names a sweep is allowed to delete.
-
-Recipe (AI Readme section 20): the `.pyw` is copied to a throwaway `.py` in this folder's `copy/` and
-imported, and the windows are driven directly against a stand-in for the main window they are opened
-from. Anything replaced goes through harness_seam.py; nothing is written into the entry point by hand.
-
-Three things are stood in for, each because the suite's own rules say so rather than because the
-program is awkward:
-
-  - QMessageBox and the startup-registry lookups. A modal box blocks, and the registry is the real
-    Windows startup entry. Both are replaced through the seam for the length of the check that needs
-    them and restored straight afterwards, so a handler that asks for confirmation is still asked,
-    and still answers, without a box opening or the machine being changed.
-  - `SyncManagerDialog._check_firewall_rule`, which binds an ephemeral port on every interface and
-    sends a probe packet, and `get_local_ip` / `get_current_wifi_ssid`, which read the machine's own
-    network. This suite keeps probe_sync's rule - no LAN address bound, no probe packet - so the
-    firewall probe is stubbed on a subclass of the real dialog and the two network reads are patched.
-  - `TrayProgressPopup.show` and `.move`, which place a real bubble in the corner of the real screen.
-    Its labels are checked; the bubble itself is not put on the desktop.
-
-Everything written lands in fixture folders under `copy/windows_fixture/`, rebuilt at the start of
-the run and deleted at the end: sync-chain config files, the tracks the rename window is given.
-"""
+"""The windows regression harness."""
 import ast
 import importlib.util
 import json
@@ -67,17 +28,15 @@ _spec = importlib.util.spec_from_file_location("yt_msd_windows_under_test", TMP_
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
 
-# Everything this suite replaces goes through the seam, never by writing into the entry
-# point. Writing there lands on a re-exported copy that nothing calls once a name has
-# moved into yt_msd.*, and the check then passes while testing nothing.
+# Everything this suite replaces goes through the seam, never by writing into the entry point. Writing
+# there lands on a re-exported copy that nothing calls once a name has moved into yt_msd.*, and the
+# check then passes while testing nothing.
 import harness_seam as seam
 
 seam.install(mod, SRC_DIR)
 
 # The shape a code has belongs to the layer that checks a code against, and the entry point does not
-# re-export it, so this is the one place this suite names a package name directly. The four host
-# functions are the host's own restore and push registries: a check about a code on a host's screen is
-# worth running against the thing that hands out codes rather than against a hand-written copy of one.
+# re-export it, so this is the one place this suite names a package name directly.
 from yt_msd.sync.lan import RESTORE_CODE_LENGTH
 from yt_msd.sync.host import cancel_push_offer as _close_push_offer
 from yt_msd.sync.host import cancel_restore_offer as _close_restore_offer
@@ -101,9 +60,9 @@ def check(label, cond, detail=""):
         print(f"FAIL {label} {detail}")
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Fixtures: everything this suite writes lives here, and goes away at the end
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 FIXTURE_ROOT = Path(COPY_DIR) / "windows_fixture"
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)
 FIXTURE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -118,24 +77,24 @@ def fixture(name):
 
 
 def audio_file(folder, name, body=b"\xff\xfb\x90\x64 fake track"):
-    """A file with an audio suffix. Its contents are bytes rather than real audio, so
-    the windows that read tags out of them find none - which is the case they have to
-    survive by guessing from the name."""
+    """A file with an audio suffix.
+    Its contents are bytes rather than real audio, so the windows that read tags out of them find
+    none - which is the case they have to survive by guessing from the name.
+    """
     folder.mkdir(parents=True, exist_ok=True)
     path = Path(folder) / name
     path.write_bytes(body)
     return path
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # The stand-ins these windows talk to
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 class AppStandIn(QWidget):
     """A stand-in for the main window each of these windows is opened from.
-
-    It holds the settings a window reads when it is built, and it records every call a window
-    makes back onto it, so a check can say where a change landed: on the app, on the tuning
-    seam, on the config file, or nowhere.
+    It holds the settings a window reads when it is built, and it records every call a window makes
+    back onto it, so a check can say where a change landed: on the app, on the tuning seam, on the
+    config file, or nowhere.
     """
 
     def __init__(self, **overrides):
@@ -213,8 +172,8 @@ class AppStandIn(QWidget):
         self._note("reset_to_defaults")
 
     def relaunch_with_tags(self, tags=None):
-        # The words are recorded rather than started: the settings dialog hands the box's own text
-        # over and the window is the half that turns them into a second copy of itself.
+        # The words are recorded rather than started: the settings dialog hands the box's own text over
+        # and the window is the half that turns them into a second copy of itself.
         self.relaunch_tags_asked = tags
         self._note("relaunch_with_tags")
 
@@ -224,10 +183,8 @@ class AppStandIn(QWidget):
 
 class _Answers:
     """Stands in for QMessageBox while a check drives a handler that would otherwise block.
-
     The handler still asks, and still gets an answer either way, so the branch that waits for a
-    confirmation is exercised. It is patched through the seam for the length of the call below and
-    restored straight afterwards.
+    confirmation is exercised.
     """
     answer_yes = True
     asked = []
@@ -271,11 +228,9 @@ def answering(answer_yes, drive):
 _QT_APP = QApplication.instance() or QApplication([])
 
 
-# ===========================================================================
+# ==========================================================================
 # WN-A: the settings window - where each control writes
-# ===========================================================================
-# The startup checkbox reads the machine's startup entry, and ticking it writes one. Neither
-# happens in this suite: both names are replaced through the seam for the length of this section.
+# ==========================================================================
 _startup_seen = {"value": True, "written": []}
 seam.patch("is_run_on_startup_enabled", lambda: _startup_seen["value"])
 seam.patch("set_run_on_startup", lambda enabled: _startup_seen["written"].append(enabled))
@@ -408,13 +363,9 @@ check("WN-A25 this section left the tuning seam as it found it",
       (mod.TUNING.silence_pad_dur, mod.TUNING.silence_trim, mod.TUNING.custom_norm_cmd) == _TUNE_BEFORE,
       (mod.TUNING.silence_pad_dur, mod.TUNING.silence_trim, mod.TUNING.custom_norm_cmd))
 
-# ON THIS MACHINE: the words the next copy is started with, and the button that uses them. A flag
-# with no checkbox of its own has no other way in, and neither those words nor a folder path typed
-# among them is allowed to be corrected, folded or filtered between the keyboard and the settings
-# file. The folder this copy was started from is off the page now - the tags box beside Relaunch Now
-# is where a person names a folder for the next copy - so these checks ask that the page carries no
-# path of its own, that the heading still heads the box, and that the dialog module has stopped
-# asking where the program lives now that it has nothing to show the answer in.
+# ON THIS MACHINE: the words the next copy is started with, and the button that uses them. A flag with
+# no checkbox of its own has no other way in, and neither those words nor a folder path typed among them
+# is allowed to be corrected, folded or filtered between the keyboard and the settings file.
 _MACHINE_TAGS = "  -art  --console  D:\\Music\\h  "
 _machine_app = AppStandIn(relaunch_tags=_MACHINE_TAGS)
 _machine_w = mod.SettingsDialog(_machine_app)
@@ -470,12 +421,7 @@ check("WN-A32 the tags round-trip through the settings file untouched: they are 
       and _w_text.index("'relaunch_tags': getattr(self") < _w_text.index("def relaunch_with_tags"),
       _w_text.count("split_startup_tags("))
 
-# The same box, read for what it promises rather than what it stores. The words written into it used to
-# be answered by one thing only - a relaunch - and the sentence on the box said so. Now a second copy
-# asks them of the window: the renamer the MP3 Renamer button starts, which is a separate process, reads
-# no settings file, and is the only place `-sub` and `-redoart` can be asked for from a window at all. A
-# tooltip that still said the typing sits unused until the relaunch button is pressed would be a
-# confident lie, and this is the check that says so.
+# The same box, read for what it promises rather than what it stores.
 _tags_tip_at = _dialog_text.index("relaunch_tags_edit.setToolTip(")
 _tags_tip = _dialog_text[_tags_tip_at:_dialog_text.index("relaunch_tags_edit.textChanged")]
 check("WN-A32b and the box says out loud what its words are used for now: the switches in it are handed to the copy the MP3 Renamer button starts, and the box no longer promises that a person's typing does nothing until a relaunch",
@@ -483,10 +429,7 @@ check("WN-A32b and the box says out loud what its words are used for now: the sw
       and "do nothing at all" not in _dialog_text,
       _tags_tip[:200])
 
-# The two halves of the truth the box carries now. A switch of the renamer's is the renamer's wherever
-# it is written - a shortcut, a terminal, this box - and the button that starts one gets out of the way
-# while the console works the folder, rather than watching, hosting and playing files out of it from
-# the other side of the same folder.
+# The two halves of the truth the box carries now.
 check("WN-A48 and the box says the whole of it now: -art after yt-msd.exe opens the renamer console on its own, and the MP3 Renamer button closes this copy until that console is done",
       "-art D:" in _tags_tip and "renamer console" in _tags_tip
       and "closes this copy" in _tags_tip,
@@ -498,12 +441,7 @@ check("WN-A49 and it says the relaunch part too, which is the part that used to 
       and "prints it and closes" not in _dialog_text,
       _dialog_text[_dialog_text.index("Write -help in the box"):][:170])
 
-# Which storefront a cover is looked up from. The box above this one says whether to look at all; this
-# says where, and the difference is only visible on the run: `Apple only` never asks Deezer at all, and a
-# limit on the single storefront being asked has nobody to be handed to, so the renamer waits in front of
-# the file rather than moving past it. So the words in this dropdown and the values behind them have to be
-# the shipped ones: the values are what the settings file and `--art-source` speak, and a label that ever
-# became the stored value would be a setting the next copy of the program cannot read.
+# Which storefront a cover is looked up from.
 _art_app = AppStandIn()
 _art_w = mod.SettingsDialog(_art_app)
 _art_options = [(_art_w.album_art_source_combo.itemData(_row),
@@ -567,12 +505,8 @@ check("WN-A38 and the entry point carries the choice the whole way: read back th
       and "self.album_art_source_combo.findData(" in _w_text,
       (_w_text.count("album_art_source"), _w_text.count("normalize_art_source(")))
 
-# The box about the album name, which is the third of the three the album-art block holds and the only one
-# of them that writes a tag. A cover arrives with the name of the record it came off, and that name is a
-# storefront's guess about a release - deluxe editions, soundtracks, singles labelled with the album they
-# were promoted off - so a person can tell this program to leave his tags alone. Checked the way the two
-# neighbours are: where the box sits, what it opens showing, where a tick lands, and whether the flag that
-# carries it to the renamer copy is really written there.
+# The box about the album name, which is the third of the three the album-art block holds and the only
+# one of them that writes a tag.
 _art_off = mod.SettingsDialog(AppStandIn(album_art_names=False))
 _names_app = AppStandIn()
 _names_w = mod.SettingsDialog(_names_app)
@@ -607,8 +541,7 @@ check("WN-A50b and unticking it writes the bool - and not the words beside it - 
 
 # What the covers cost, and the button that takes them back. The folder is pointed at a fixture for the
 # length of these checks: a suite that cleared this machine's real cover cache would be a suite nobody
-# runs twice. The rest of this section does build settings windows against the real folder, which is
-# harmless - `cache_report` only ever lists and sizes it, and creates nothing.
+# runs twice.
 _CACHE_APP = AppStandIn()
 _CACHE_FOLDER = fixture("art cache")
 _CACHE_KEY_ONE = "0123456789abcdef0123456789abcdef01234567"
@@ -650,8 +583,8 @@ with seam.patched("artwork_cache_folder", lambda: _CACHE_FOLDER):
     check("WN-A44 none of it is a setting, so none of it is saved: the line, the count and the clearing ask the app for nothing",
           _CACHE_APP.called("save_config") == 0, _CACHE_APP.calls)
 
-    # A window kept and re-shown rather than rebuilt, so the number in it cannot be from before the
-    # pass that filled the folder. `open_settings_dialog` does exactly this: `show()` on the copy it kept.
+    # A window kept and re-shown rather than rebuilt, so the number in it cannot be from before the pass
+    # that filled the folder. `open_settings_dialog` does exactly this: `show()` on the copy it kept.
     _cache_w.showEvent(QShowEvent())
     check("WN-A45 a folder with nothing this cache wrote in it says so in words, not as a bare zero",
           _cache_w.art_cache_lbl.text() == "no covers cached", _cache_w.art_cache_lbl.text())
@@ -669,9 +602,9 @@ with seam.patched("artwork_cache_folder", lambda: _CACHE_FOLDER):
           (_Answers.asked, sorted(p.name for p in _CACHE_FOLDER.iterdir())))
 
 
-# ===========================================================================
+# ==========================================================================
 # WN-B: the windows that build a chain
-# ===========================================================================
+# ==========================================================================
 CHAINS_CFG = fixture("chains")
 HOST_FOLDER = fixture("hosted folder")
 audio_file(HOST_FOLDER, "one.mp3")
@@ -796,16 +729,13 @@ check("WN-B20 a chain made without touching that box is saved as visible, which 
       mod.SyncConfigManager(str(CHAINS_CFG)).hosted_chains[0]["visible"] is True,
       mod.SyncConfigManager(str(CHAINS_CFG)).hosted_chains)
 
-# ===========================================================================
+# ==========================================================================
 # WN-C: the window that runs the chains
-# ===========================================================================
+# ==========================================================================
 class QuietSyncDialog(mod.SyncManagerDialog):
     """The real sync-manager window with its opening firewall probe replaced by a note.
-
-    Opening that window normally binds an ephemeral port on every interface and sends a probe
-    packet to see whether Windows will allow it. This suite keeps probe_sync's rule - no LAN
-    address bound, no probe packet put on the network - so the probe is stubbed here, and the
-    first check below confirms the window really does reach for it every time it opens.
+    Opening that window normally binds an ephemeral port on every interface and sends a probe packet
+    to see whether Windows will allow it.
     """
 
     def __init__(self, parent_app):
@@ -1019,12 +949,8 @@ _VIS_DLG = QuietSyncDialog(_vis_app)
 
 def _visibility_badge(card):
     """The one widget on a hosted card that answers "can a search find this chain".
-
     It answers by being pressable: the word on the card and the control that changes the answer are
-    the same QPushButton, so there is nothing to press that is not the state itself. None is returned
-    when the card does not carry exactly one such widget, which is part of what the checks below are
-    about - a label with a button beside it would be two widgets, and both words together would be one
-    card answering the question twice.
+    the same QPushButton, so there is nothing to press that is not the state itself.
     """
     found = [btn for btn in card.findChildren(QPushButton) if btn.text() in ("Visible", "Private")]
     return found[0] if len(found) == 1 else None
@@ -1081,9 +1007,9 @@ _legacy_dlg.accept()
 seam.restore("get_local_ip")
 seam.restore("get_current_wifi_ssid")
 
-# ===========================================================================
+# ==========================================================================
 # WN-D: the smaller windows
-# ===========================================================================
+# ==========================================================================
 _playlist_app = AppStandIn(recent_playlists=[{"name": "Morning Mix", "url": "https://example/morning"},
                                              "https://example/older"])
 _pl = mod.PlaylistDialog(_playlist_app)
@@ -1100,10 +1026,7 @@ check("WN-D3 it builds without an app to ask, so the picker is usable on its own
 
 class QuietTrayPopup(mod.TrayProgressPopup):
     """The tray bubble with its bubble kept off the desktop.
-
     Showing it normally moves it to the bottom-right corner of the real screen and puts it there.
-    The labels are what this suite is about, so the placement and the showing are recorded here
-    instead of performed on the user's screen.
     """
 
     def __init__(self, parent=None):
@@ -1142,9 +1065,9 @@ check("WN-D8 its own close button dismisses it", _tray.isHidden(), _tray.isHidde
 
 
 
-# ===========================================================================
+# ==========================================================================
 # WN-D (continued): the three update windows
-# ===========================================================================
+# ==========================================================================
 _avail = mod.UpdateAvailableDialog(None, "3.6", "v3.6", mod.APP_VERSION)
 check("WN-D9 a copy started from its source file is offered the source file, not a setup program",
       _avail.packaged is False and _avail.wanted_asset == mod.SOURCE_ASSET,
@@ -1196,9 +1119,9 @@ _ytdlp._on_update()
 check("WN-D19 accepting it closes the window accepted, carrying the never-notify answer with it",
       _ytdlp.never_notify is True and _ytdlp.result() == 1, (_ytdlp.never_notify, _ytdlp.result()))
 
-# ===========================================================================
+# ==========================================================================
 # WN-E: the rename-from-metadata window
-# ===========================================================================
+# ==========================================================================
 RENAME_DIR = fixture("rename")
 TRACKS = [
     audio_file(RENAME_DIR, "01 around the world.mp3"),
@@ -1233,9 +1156,9 @@ check("WN-E5 one of the two boxes empty still produces a name, because half a ti
       _rename_dlg._new_stem_for(_rename_dlg.rows[1]))
 _rename_dlg.rows[2]["artist_edit"].setText("")
 _rename_dlg.rows[2]["title_edit"].setText("")
-# The name column is 164 px wide whatever the display is doing, so on a large Windows scaling
-# setting - or on Qt's offscreen plugin - the sentence this window shows is elided. The whole
-# sentence is on the tooltip, which is what WN-E4 established the window keeps.
+# The name column is 164 px wide whatever the display is doing, so on a large Windows scaling setting -
+# or on Qt's offscreen plugin - the sentence this window shows is elided. The whole sentence is on the
+# tooltip, which is what WN-E4 established the window keeps.
 check("WN-E6 both boxes empty says so on the window instead of proposing an empty file name",
       _rename_dlg.rows[2]["new_lbl"].text().startswith("(enter an a")
       and "(enter an artist or a title)" in _rename_dlg.rows[2]["new_lbl"].toolTip(),
@@ -1244,8 +1167,8 @@ _rename_dlg.rows[2]["artist_edit"].setText("Bad: /name*?")
 check("WN-E7 a name Windows cannot hold is made into one it can before it is offered",
       all(bad not in _rename_dlg._new_stem_for(_rename_dlg.rows[2]) for bad in ':/?*'),
       _rename_dlg._new_stem_for(_rename_dlg.rows[2]))
-# Both boxes on this row are cleared again before the rename is applied, so the window
-# is left with one row that has nothing to name its file from.
+# Both boxes on this row are cleared again before the rename is applied, so the window is left with one
+# row that has nothing to name its file from.
 _rename_dlg.rows[2]["artist_edit"].setText("")
 
 _still_there = []
@@ -1272,13 +1195,9 @@ check("WN-E11 every rename reported names the file it started from, so a user ca
       _rename_dlg.results)
 
 
-# ===========================================================================
+# ==========================================================================
 # WN-G: the promises made to the machine - which file Windows is told to start, which yt-dlp is looked for
-# ===========================================================================
-# Both of these ask something of the machine the program is running on, so both are driven against
-# a recorder rather than against this machine: `winreg` is replaced with `partial_module`, which
-# keeps every name of the real `winreg` except the five calls below, so the real HKCU startup entry
-# is neither read nor changed while the program's own startup code is being read.
+# ==========================================================================
 _REAL_WINREG = seam.original("winreg")
 _REGISTRY_OPENS = []
 _REGISTRY_WRITES = []
@@ -1373,9 +1292,9 @@ for _package_file in _package_files:
 check("WN-G9 no module under yt_msd reads its own __file__ for a location - since the split that names a module inside the package, and every promise made to the machine is about the file the program was started as",
       _own_file_reads == {}, _own_file_reads)
 
-# ===========================================================================
+# ==========================================================================
 # WN-F: the seam - a replacement lands where these windows read it
-# ===========================================================================
+# ==========================================================================
 _owner_pairs = {
     "SettingsDialog": ("get_accent_color", "set_run_on_startup", "cache_words"),
     "SyncManagerDialog": ("is_client_chain_paused", "get_local_ip"),
@@ -1418,8 +1337,8 @@ check("WN-F4 a card decides whether to offer Pause or Resume by asking the progr
       any(text == "Resume Sync" for text in _button_texts(_card_for(_patched_sync, _SEAM_CLIENT["id"]))),
       _button_texts(_card_for(_patched_sync, _SEAM_CLIENT["id"])))
 seam.restore("is_client_chain_paused")
-# The manager keeps the cards it already built when nothing about the chains changed, so
-# the card built under the patch is rebuilt here to show what the real helper answers.
+# The manager keeps the cards it already built when nothing about the chains changed, so the card built
+# under the patch is rebuilt here to show what the real helper answers.
 _patched_sync.refresh_cards(force=True)
 check("WN-F5 the same card, rebuilt by the same code, offers Pause again once the real helper is back",
       any(text.startswith("Pause Sync") for text in _button_texts(_card_for(_patched_sync, _SEAM_CLIENT["id"]))),
@@ -1454,11 +1373,9 @@ check("WN-F8 nothing this suite patched is left patched for the next suite to ru
 print("=" * 72)
 print("WN-H. what MainApp is assembled from, since wave 6 lifted five of its methods out")
 
-# Wave 6 moved five methods into modules MainApp now inherits. Nothing else in this suite would
-# notice if that wiring were wrong: the checks drive MainApp's methods as unbound functions on
-# stand-ins, so a shadowed method, a duplicated one or a base in the wrong place would leave every
-# one of them green. These ask the wiring question directly, without building a window - MainApp's
-# constructor starts VLC, watchers and LAN services, which is more than a class composition needs.
+# Wave 6 moved five methods into modules MainApp now inherits. Nothing else in this suite would notice
+# if that wiring were wrong: the checks drive MainApp's methods as unbound functions on stand-ins, so a
+# shadowed method, a duplicated one or a base in the wrong place would leave every one of them green.
 _lifted = {"__init__": "BootstrapMixin", "setup_ui": "LayoutMixin", "apply_theme": "StylesheetMixin",
            "reset_to_defaults": "SettingsResetMixin", "start_batch_download": "BatchDownloadMixin"}
 _bases = [c.__name__ for c in mod.MainApp.__mro__]
@@ -1484,16 +1401,9 @@ _signals = {n: type(getattr(mod.MainApp, n)).__name__
 check("WN-H5 the signals MainApp wires its worker threads to are still declared on the class itself",
       all("Signal" in t for t in _signals.values()), _signals)
 
-# ===========================================================================
+# ==========================================================================
 # WN-I: the question a sync asks before it deletes
-# ===========================================================================
-# `ask_sync_confirm` is the door a sync worker walks through when it has more files to delete than
-# its chain allows: it is called on the worker's thread, parks that thread, and the answer is given
-# by the GUI-thread slot. The worker half of that is proved in probe_sync (SY-M); what is proved
-# here is the gate itself - the park, the answer, the default, and the wording the user is shown.
-# Restore Host puts two more questions through that same gate - the delete-or-keep-or-restore choice,
-# and the four characters a client has to read off a host's screen - and the windows that carry all
-# three answers are checked here too.
+# ==========================================================================
 class _GateSignal:
     """A signal that answers itself, some time after it is emitted, as a queued one does on the GUI thread."""
 
@@ -1515,14 +1425,7 @@ class _GateSignal:
 
 class _GateApp:
     """The gate without the window: every half of it is the program's own method, taken unbound.
-
-    Building a MainApp to reach two methods would need a player, a tray and a config file. What is
-    under test is the parking and the answering, so the attributes those methods touch are the
-    only ones here.
-
-    All three questions a sync can ask - the Yes/No limit, the delete-or-keep-or-restore choice, and
-    the four characters a client reads off a host - share `sync_confirm_waiters` and the lock around
-    it in the program, so they share them here. Each of the three signals knows which slot answers it.
+    Building a MainApp to reach two methods would need a player, a tray and a config file.
     """
 
     ask_sync_confirm = mod.MainApp.ask_sync_confirm
@@ -1576,9 +1479,7 @@ check("WN-I6 a question nobody answers is a No, and the wait is bounded, so a sy
       _answer_stalled is False and _gate_stalled.sync_confirm_waiters == {}, _answer_stalled)
 
 # The two windows Restore Host adds are stood in for while the gate that carries them is exercised -
-# `exec()` blocks, and a check that drives a gate must not wait on a window. Each stand-in records the
-# words it was built with and closes with the answer the check hands it, which is all the gate ever
-# reads back out of the real window.
+# `exec()` blocks, and a check that drives a gate must not wait on a window.
 class _DecisionBoxStandIn:
     """The delete-or-keep-or-restore window, without a window on the screen."""
     built = []
@@ -1612,8 +1513,9 @@ class _CodeBoxStandIn:
 
 
 def _ask_on_worker(app, method_name, *args):
-    """Ask one of the gate's questions the way a sync worker asks it - on a thread of its own, parked
-    on an answer - and hand back whatever the gate finally returns."""
+    """Ask one of the gate's questions the way a sync worker asks it - on a thread of its own, parked on
+    an answer - and hand back whatever the gate finally returns.
+    """
     out = [None]
 
     def _drive():
@@ -1732,9 +1634,9 @@ with seam.patched("SyncDeleteDecisionDialog", _D_box):
 check("WN-I15 a decision window for a request nothing is waiting on is never built, so a late slot call cannot invent an answer",
       _D_box.built == [], _D_box.built)
 
-# The four characters a client reads off a host's screen. They never travel down the connection the
-# sync is parked on, so this window is the only road they have - and the host, not this PC, is the one
-# that gives up on them.
+# The four characters a client reads off a host's screen. They never travel down the connection the sync
+# is parked on, so this window is the only road they have - and the host, not this PC, is the one that
+# gives up on them.
 _C_box.built.clear()
 _C_box.hands_back = "K7PZ"
 _gate_code = _GateApp(answer_after=0.1)
@@ -1841,8 +1743,8 @@ check("WN-I23b Cancel hands back no code even when a whole one was typed - the h
       (_code_cancelled.code, _code_cancelled.result()))
 
 # The window a Host shows its own code on. It is deliberately not modal - a host that froze its own
-# screen while somebody typed four characters on another machine could not cancel the offer it had
-# just made either - so it is built here and driven through its own timer and its own buttons.
+# screen while somebody typed four characters on another machine could not cancel the offer it had just
+# made either - so it is built here and driven through its own timer and its own buttons.
 _restore_cancellations = []
 
 
@@ -1911,8 +1813,9 @@ class _HostChainManagerStandIn:
 
 
 class _HostServerStandIn:
-    """The host server as the main window talks to it: which chains are mid-rebuild or mid-push, what
-    the last push to each one did, and what a cancel call is answered with."""
+    """The host server as the main window talks to it: which chains are mid-rebuild or mid-push, what the
+    last push to each one did, and what a cancel call is answered with.
+    """
 
     def __init__(self, restoring=(), cancel_returns=True, pushing=(), last_counts=()):
         self.restoring = {str(code) for code in restoring}
@@ -1945,9 +1848,10 @@ class _HostServerStandIn:
 
 
 class _HostRestoreApp(AppStandIn):
-    """The main window as the receiving end of a Restore Host: a hosted chain, the server behind it,
-    the two signals a restore reaches (both recorded), and the receiving half of MainApp's own methods,
-    taken unbound - nothing here is a re-implementation of them."""
+    """The main window as the receiving end of a Restore Host: a hosted chain, the server behind it, the
+    two signals a restore reaches (both recorded), and the receiving half of MainApp's own methods,
+    taken unbound - nothing here is a re-implementation of them.
+    """
 
     _host_chain_for_code = mod.MainApp._host_chain_for_code
     _host_restore_dialog = mod.MainApp._host_restore_dialog
@@ -1982,9 +1886,10 @@ class _HostRestoreApp(AppStandIn):
 
 class _HostCodeWindowStandIn(QDialog):
     """The host's code window without a window on the screen: the same methods and the same registry,
-    so a check can see which chains have a code showing and what took it off. `show()` is not the real
-    one, because a host's code window stays open for minutes and this suite does not put windows on the
-    desktop."""
+    so a check can see which chains have a code showing and what took it off.
+    `show()` is not the real one, because a host's code window stays open for minutes and this suite
+    does not put windows on the desktop.
+    """
 
     def __init__(self, parent_window, sync_code, chain_name, client_ip, code, expires_in, on_cancel=None,
                  purpose='restore'):
@@ -2021,7 +1926,8 @@ _host_restore_app = _HostRestoreApp([{"sync_code": "4999", "name": "Studio",
                                       "folder_path": _HOST_RESTORE_FOLDER}],
                                     current_path=_HOST_RESTORE_FOLDER)
 # The host's own restore registry, holding a genuine offer for this chain: the socket thread fills this
-# in when a client asks, and the window is built out of it rather than out of what arrived over the wire.
+# in when a client asks, and the window is built out of it rather than out of what arrived over the
+# wire.
 _restore_offer = _issue_restore_offer("4999", "192.168.1.9")
 
 with seam.patched("HostRestoreCodeDialog", _HostCodeWindowStandIn):
@@ -2134,10 +2040,8 @@ with seam.patched("send_lan_update_notification",
 
 class _TrustQuestionStandIn(QDialog):
     """The host's push-permission question without a window on the desktop.
-
-    `asked` records every question this section caused, in the order it was asked, and `answers` is what
-    the harness chose for each address before the window was raised. A real window here would block the
-    suite on a person who is not there.
+    `asked` records every question this section caused, in the order it was asked, and `answers` is
+    what the harness chose for each address before the window was raised.
     """
 
     asked = []
@@ -2296,14 +2200,9 @@ with seam.patched("send_lan_update_notification",
           _notifications == [("4999", 63351)] and _host_push_app.said("Notified clients on LAN"),
           (_notifications, _host_push_app.status_signal.emitted))
 
-# ===========================================================================
+# ==========================================================================
 # WN-J: finding a host without being told where it is
-# ===========================================================================
-# What a host answers a search, and what a scan makes of that answer, is proved in probe_sync (SY-N),
-# where loopback sockets stand in for the network. What is proved here is the window that hands the
-# job over and then uses what comes back: the boxes it fills in, the port it remembers, the thread it
-# will not let outlive it, and the once-only notice a Host is given about chains that were already
-# visible before this choice existed.
+# ==========================================================================
 _scan_dlg = mod.ConnectClientChainDialog(None, CM)
 check("WN-J1 joining a chain is offered a search of the network as well as an address to type",
       _scan_dlg.scan_btn.text() == "Find Hosts On My Network"
@@ -2365,10 +2264,8 @@ class _ConnectedSignal:
 
 class _ScanStub:
     """A HostScanThread that does not search, so the window's handling of it can be watched.
-
     Letting the real one run here would put a search for real hosts onto this machine's network,
-    which is the one thing this suite keeps out of the suite. What is watched instead is that the
-    window hands the job over, says it is doing it, and stops it before the window goes away.
+    which is the one thing this suite keeps out of the suite.
     """
 
     def __init__(self, requested_code='', parent=None):
@@ -2507,26 +2404,9 @@ check("WN-J25 and it is wired where the sync subsystem is built: the signal is c
       and "_notify_legacy_visible_chains" in _bootstrap_attrs,
       sorted(name for name in _bootstrap_attrs if "visibility" in name))
 
-# ===========================================================================
+# ==========================================================================
 # WN-K: a name the program never gave itself
-# ===========================================================================
-#
-#   setup_ui puts the last search back in the box, puts the saved session back on the screen
-#   when "remember my place" is on, and then starts a background re-search to refresh the
-#   cache. That re-search is told which track it must not cancel, and the name holding it used
-#   to be assigned only inside the session branch. A start with the session option off - which
-#   is how the program ships, save_place defaults to False in ui/bootstrap.py - never reached
-#   the line that assigned it, and the window died in setup_ui with an UnboundLocalError
-#   before it was drawn. The installed copy on a second machine proved it, and none of the
-#   1081 checks here ever did, because every start they described either had a session to
-#   restore or had no saved search to re-search.
-#
-#   The same shape sits at the end of this section, in the rename pass.
-#
-#   These checks run the shipped text. The restore half of setup_ui touches no widget - it
-#   reads the saved settings and calls back into the app - so those lines are lifted out of
-#   yt_msd/ui/layout.py whole, put behind a stub holding only the attributes they ask for, and
-#   run the way __init__ runs them. Nothing is opened, no folder written, no network asked.
+# ==========================================================================
 _layout_lines = (Path(SRC_DIR) / "yt_msd" / "ui" / "layout.py").read_text(encoding="utf-8").splitlines()
 _restore_first = next(i for i, line in enumerate(_layout_lines) if "# Restore last search" in line)
 _restore_last = next(i for i, line in enumerate(_layout_lines) if "keep_fetch_vid_id=" in line)
@@ -2548,8 +2428,9 @@ class _SearchBox:
 
 
 class _StartUp:
-    """Only the attributes the restore half of setup_ui asks for, and a record of each call
-    it makes, so a check can say what the start did as well as that it survived."""
+    """Only the attributes the restore half of setup_ui asks for, and a record of each call it makes, so a
+    check can say what the start did as well as that it survived.
+    """
 
     def __init__(self, last_search="", save_place=False, session_data=None, recent_playlists=()):
         self.last_search = last_search
@@ -2651,19 +2532,9 @@ check("WN-K14 and the branch that skips a file with no name still gets its turn,
 
 
 
-# ============================================================================
+# ==========================================================================
 # WN-L: the window that joins a chain, and the size it gives itself
-# ============================================================================
-# *Connect To Remote Chain* used to be `setFixedSize(520, 640)` with a found-host list inside it that
-# only exists once a search answers. A window that is not allowed to grow pays for the list by taking
-# room off everything else, and that is what it did: the search button cut short at the side, the line
-# beside it cut short, and the hosts a search had really found cut off and unclickable. The window now
-# asks its own layout how much room its rows want (AI Readme gotcha 55).
-#
-# What follows is measured off the real widgets. A window that has never been put on the screen still
-# knows the room each of its rows asks for - its minimum size, its layout's total, the width a button's
-# own text needs in the font it will be drawn in - and those numbers are the whole difference between a
-# row that fits and a row that is cut.
+# ==========================================================================
 from PySide6.QtGui import QFontMetrics
 
 _wl_cfg = fixture("connect sizing config")
@@ -2706,9 +2577,9 @@ _wl_dlg.scan_btn.setText("Find Hosts On My Network")
 check("WN-L7 what the search did is said on a line of its own across the window, wrapping when it is long",
       _wl_dlg.layout().indexOf(_wl_dlg.scan_status) >= 0 and _wl_dlg.scan_status.wordWrap(),
       (_wl_dlg.layout().indexOf(_wl_dlg.scan_status), _wl_dlg.scan_status.wordWrap()))
-# The name a host gives its own chain, and what a client does with it. The example is a host
-# hosting two chains, "Other" and "Christian": the search lists both, and whichever row is picked is
-# the chain the client is joining - its name goes into the box the local folder is named from.
+# The name a host gives its own chain, and what a client does with it. The example is a host hosting two
+# chains, "Other" and "Christian": the search lists both, and whichever row is picked is the chain the
+# client is joining - its name goes into the box the local folder is named from.
 _wl_base = fixture("connect base")
 _wl_dlg.folder_edit.setText(str(_wl_base))
 _wl_dlg._on_scan_host({"ip": "192.168.1.50", "port": 63351, "sync_code": "7788",
@@ -2798,18 +2669,9 @@ check("WN-L20 the window that makes a hosted chain keeps its own rows inside the
 
 
 
-# ===========================================================================
+# ==========================================================================
 # WN-M: the box that says this copy has just become a new version, and the host's
-#       "every chain, fetch now" message
-# ===========================================================================
-# Two things that both begin when a machine starts. A copy that has just become a new version says
-# so once, from a record it keeps in its own settings file; and a machine that hosts chains tells the
-# clients of those chains there is something to fetch, instead of leaving each of them to find out
-# when its own interval comes round. What is proved below is the deciding and the message: which
-# version counts as news, where the record of it lives, what its link points at, which codes go out,
-# and what a client makes of them when it reads one. No update is downloaded by any check here, and
-# no packet is put on the LAN: both senders are replaced through the seam, and the real socket traffic
-# is proved over loopback in probe_sync instead.
+# ==========================================================================
 version_notes_are_due = seam.original("version_notes_are_due")
 release_notes_url = seam.original("release_notes_url")
 _UPDATE_REPO = seam.original("UPDATE_REPO")
@@ -2877,10 +2739,8 @@ check("WN-M10 it is closed by its own button and does not hold the window it was
       [btn.text() for btn in _notes_box.findChildren(QPushButton)])
 
 
-# The box is built by a startup timer, so driving it means standing in for the box itself: a real one
-# on screen for every check below is what the rest of this suite avoids. What is recorded is what the
-# startup handler decided - which version it reported, which version it believed this machine had
-# already seen, and whether it put the window on screen.
+# The box is built by a startup timer, so driving it means standing in for the box itself: a real one on
+# screen for every check below is what the rest of this suite avoids.
 _built_boxes = []
 
 
@@ -2952,14 +2812,7 @@ class _ComboText:
 
 
 class _SavedConfigApp(QWidget):
-    """A window carrying only what save_config and load_config read out of it.
-
-    The record of what has been reported is only worth keeping if it survives the settings file, and
-    the settings file is the one thing every way of updating yt-msd leaves where it is - the installer
-    skips it, the swap helper writes beside it, and an update downloaded inside the app writes beside
-    it too. So this is the real save_config and the real load_config, driven against a file under the
-    fixture folder, rather than a check that the key appears somewhere in the source.
-    """
+    """A window carrying only what save_config and load_config read out of it."""
     def __init__(self, config_path):
         super().__init__(None)
         self.config_path = str(config_path)
@@ -3037,11 +2890,7 @@ check("WN-M22 writing it joins the file the sync chains live in instead of rewri
       and _after_save.get("sync_settings", {}).get("auto_sync_interval_minutes") == 30,
       _after_save)
 
-# The host's side of the moment both machines come up. The message itself - what it is shaped like on
-# the wire, and what a beacon does when it reads one - is proved over loopback sockets in probe_sync;
-# what belongs here is the deciding done by the window: which chains get named, whether a machine that
-# hosts nothing or hosts nothing anybody may be told about says nothing, and what a client does with a
-# message that names one of the chains it follows.
+# The host's side of the moment both machines come up.
 sync_requests_sent = []
 chain_updates_sent = []
 
@@ -3199,16 +3048,9 @@ check("WN-M39 both senders this section stood in for are back with the program, 
       and "yt_msd.sync.discovery" in seam.owned_by("send_lan_sync_request"),
       seam.owned_by("send_lan_sync_request"))
 
-# ===========================================================================
+# ==========================================================================
 # WN-N: putting another machine's config on this one
-# ===========================================================================
-# Two ways a settings file written by another copy of yt-msd arrives on this machine: the Import button
-# in the settings window taking a bare gui_config.json, and the button on a client chain's card asking
-# the host at the other end of that chain for the settings it runs with. What belongs to those two
-# windows is proved here - which keys cross from one machine to another and which do not, what a file
-# has to be before it is taken for a settings file at all, and whether a config that arrives actually
-# stays arrived once the window has taken it. Which settings a client chain may ask for, and what a host
-# is willing to hand over, is proved over loopback sockets in probe_sync's SY-S.
+# ==========================================================================
 build_host_config_import = mod.build_host_config_import
 read_settings_file = mod.read_settings_file
 
@@ -3331,10 +3173,7 @@ check("WN-N13 a file that is not there is reported as that rather than as an emp
 
 
 # Now the arrival: an imported config put onto a window, and read back out of the file that window
-# writes. This is the part the reset-to-defaults once got wrong - a file written, and every setting the
-# window was still holding written straight back over it - so it is proved with the real save_config and
-# the real load_config against a real settings file, and with the real controls save_config reads its
-# format, its bitrate, its search text, its ticks and its panel widths out of.
+# writes.
 class _TuningStandIn:
     """The renamer's shared tuning settings, recorded instead of changed."""
     pushed = []
@@ -3350,7 +3189,8 @@ class _TuningStandIn:
 
 class _ImportApp(_SavedConfigApp):
     """A main window holding a real settings file, the real save_config and load_config, and the real
-    controls those two read - which is what a settings import has to leave in agreement."""
+    controls those two read - which is what a settings import has to leave in agreement.
+    """
 
     def __init__(self, config_path, **overrides):
         super().__init__(config_path)
@@ -3490,7 +3330,6 @@ def _import_config_dir(name):
 
 class _RecordingSplitter(QSplitter):
     """A panel divider that remembers the arrangement it was given.
-
     A real QSplitter that has never been shown rescales what it is asked for, so the check below is
     about what the import asked the window for and what the window kept privately afterwards - not
     about how Qt lays out two empty panels.
@@ -3540,8 +3379,8 @@ class _ConfigImportApp(_ImportApp):
             return mod.MainApp._apply_whole_config_import(self, dict(payload), source, keep_own_keys)
 
 
-# The settings file a client-chain import produces. This is the check that matters most here, because
-# it is the one the reset-to-defaults once failed: a settings file written, and every setting the window
+# The settings file a client-chain import produces. This is the check that matters most here, because it
+# is the one the reset-to-defaults once failed: a settings file written, and every setting the window
 # was still holding written straight back over it by the next save.
 _CHECKED_SETTINGS = ("format", "mode", "accent", "volume", "download_threads", "silence_pad_dur",
                      "recent_playlists", "last_search", "disable_update_checks", "normalization_mode",
@@ -3985,16 +3824,9 @@ check("WN-N51 both whole-config imports finish by making the window, the file an
       [name for name in ("_apply_whole_config_import", "_reload_settings_into_ui",
                          "_write_settings_file") if name not in _pyw_source])
 
-# ===========================================================================
+# ==========================================================================
 # WN-P: the small copies this machine's host makes for phones, and when this window throws them away
-#
-# A phone pull asks the host to make a 128k or 96k copy of a recording, and that copy is kept so the
-# next pull of the same recording is a file read. Left on its own the folder is permanent: this
-# machine's own cache reached a gigabyte inside a month, with two and three entries for recordings that
-# were re-downloaded, re-normalised, and switched from 128k to 96k. So the window owns the folder's
-# lifetime - thrown away on the way in, on the way out, and swept while it is open - and the checks
-# below drive the window's own handlers, on the cache module's real folder.
-# ===========================================================================
+# ==========================================================================
 _CACHE_FIXTURE = fixture("phone-copy cache")
 _CACHE_ROOT = _CACHE_FIXTURE / "phone-copies"
 _CACHE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -4020,11 +3852,9 @@ class _CacheHost:
 
 class _CacheWindow(bootstrap.BootstrapMixin):
     """The window, as far as the phone-copy rule reaches into it.
-
     The rule reads one thing off the window - the folder its host keeps small copies in - and
     `shutdown_for_exit` reaches for everything else through `getattr` inside a `try`, so this is the
-    whole of what the handlers touch. It inherits the real mixin, because the handlers being driven
-    are the mixin's own methods and `shutdown_for_exit` calls one of them by name.
+    whole of what the handlers touch.
     """
     def __init__(self, root):
         self.sync_host_server = _CacheHost(root)
@@ -4047,14 +3877,7 @@ check("WN-P2 a start throws away every small copy the last session left, in the 
       and transcode._LAST_USE == {},
       (_start_count, [p.name for p in _CACHE_ROOT.iterdir()], transcode.phone_copy_root()))
 
-# The names carry this build's recipe tag (`-r2-`). The sweep the window runs drops entries made by a
-# recipe this build does not run before it looks at anything's age
-# (`transcode.drop_phone_copies_from_other_recipes`, the second half of the pair WN-P8 reads), and an
-# entry whose name carries no tag at all is read as the first recipe there ever was - so three fixtures
-# in the pre-tag shape are all "another recipe's bytes", and the sweep takes the young one with the old
-# ones. The check would then be measuring the age rule over a folder the recipe rule had already emptied,
-# which is how it failed from `9ec4292` - when these fixtures were written - until the tag went into the
-# names in `8ad2465`.
+# The names carry this build's recipe tag (`-r2-`).
 _cache_idle = _cache_entry("idle-128k-r2-1700000000-4096.mp3", _HOUR_AGO)
 _cache_dead_part = _cache_entry("dead-96k-r2-1700000000-4096.mp3.part", _HOUR_AGO)
 _cache_young = _cache_entry("working-128k-r2-1700000000-4096.mp3", time.time())
@@ -4132,4 +3955,3 @@ print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:
     print("FAILED: " + "; ".join(FAILS))
     raise SystemExit(1)
-

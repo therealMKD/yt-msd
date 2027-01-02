@@ -1,10 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// The wire: a frame is a 4-byte big-endian length and then that many bytes of UTF-8 JSON, and a file is
-// the raw bytes that follow a host's `SENDING` answer on the same socket. This is `send_json_msg`,
-// `recv_json_msg`, `stream_file_to_socket` and `recv_file_from_socket` in `yt_msd.sync.transfer`, put in
-// the language the phone is written in.
+// The wire: a frame is a 4-byte big-endian length and then that many bytes of UTF-8 JSON, and a file
+// is the raw bytes that follow a host's `SENDING` answer on the same socket.
 package dev.ytmsd.protocol
 
 import java.io.BufferedInputStream
@@ -26,8 +24,11 @@ import kotlinx.serialization.json.put
 /** The bytes above one frame. */
 object Frames {
 
-    /** A frame this big is not a frame; it is a machine that has lost the plot. A host reads a length it
-     *  was handed without question, so the guard is on the reader that has to survive being lied to. */
+    /**
+     * A frame this big is not a frame; it is a machine that has lost the plot.
+     * A host reads a length it was handed without question, so the guard is on the reader that has to
+     * survive being lied to.
+     */
     const val MAX_FRAME_BYTES = 32 * 1024 * 1024
 
     fun encode(frame: JsonElement): ByteArray = frame.toString().toByteArray(Charsets.UTF_8)
@@ -101,15 +102,7 @@ class FrameChannel(val socket: Socket) {
     }
 }
 
-/**
- * Every frame of one exchange, written down in the order it went and came back.
- *
- * This is what makes a phone testable before the frames it speaks are ever compared: the desktop suite
- * records a whole session into `GUI Test Suite/fixtures/protocol/phone_session.json`, and the acceptance
- * check runs a session here and compares the two, frame for frame. `send` and `recv` are frames on the
- * socket; `send_bytes` and `recv_bytes` are the file bodies that ride between frames, recorded by their
- * size and checksum because the bytes themselves are the library and not the protocol.
- */
+/** Every frame of one exchange, written down in the order it went and came back. */
 class FrameTrace {
 
     private val records = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()

@@ -1,10 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone, checks).
 //
-// A parked warmer, inside the Robolectric sandbox. The plain-JVM `KeepaliveTest` proves the warmer pings
-// on a real machine; this check asks the same question where the phone app's checks live: with the paused
-// looper, the sandbox classloader, and the activity on the main thread. The interval is run at 1.2 s and
-// the park is waited on the main thread, the way the parked phone is waited on - nobody touches the socket.
+// A parked warmer, inside the Robolectric sandbox.
 package mkd.ytmsd.phone
 
 import dev.ytmsd.protocol.FrameRead

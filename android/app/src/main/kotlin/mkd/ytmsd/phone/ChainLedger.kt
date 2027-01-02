@@ -2,31 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // What this phone pulled, and what the host looked like when it pulled it.
-//
-// The desktop's client decides what it already has by asking its own disk: `SyncClientWorker.sync_chain`
-// compares the size the host named, and then the checksum of the file it holds, against the row the host's
-// `GET_INDEX` sent for that name. A phone cannot do that with the host's row alone. A chain keeping 96k
-// copies holds a different file under the same name - smaller, converted, and hashed with a checksum the
-// host only ever named in the `SENDING` answer and never in the index - so the phone's one test used to be
-// "there is a file here with this name, and it is smaller than the host's". That test passes for the copy the
-// host made three months ago, for a copy made before the host started carrying a recording's picture into its
-// small copies, and for a copy of a recording the host has since re-normalized. It asks no question at all of
-// a chain keeping the full file. So tracks the host stopped offering stayed on the phone beside their
-// replacements, tracks the host had changed were never brought again, and the recordings a person could see
-// missing from a tab stayed missing while the folder went on calling itself up to date.
-//
-// So the phone writes down what it pulled, in the folder beside the files it is a record of: the host's
-// checksum and size for that recording at the moment it was asked for, the number of bytes that landed, the
-// shape it was asked for in, and the revision of the conversion recipe the host was running. Every one of
-// those is comparable against the next `GET_INDEX` without reading the phone's own audio, which matters on a
-// phone: hashing a library of four hundred files on every timed sync is a phone spending its battery to prove
-// a point the record already settled.
-//
-// The file lives in the chain's folder, and it is not music. `Transfer.audioFiles` does not list it, the
-// player does not row it, and `ChainSync`'s deletion rule - which removes exactly the audio suffixes the
-// desktop's client worker removes - leaves it alone. It travels with the folder for the reason folders
-// travel: cross a chain off and its record goes with its files, leaving nothing behind to be mistaken for the
-// record of a chain that still exists.
 package mkd.ytmsd.phone
 
 import dev.ytmsd.protocol.FrameRead
@@ -41,12 +16,9 @@ import java.io.File
 
 /**
  * What this phone remembers about one file it pulled.
- *
- * [hostSha256] and [hostSize] are the host's own facts about a recording at the moment it was asked for -
- * what its `GET_INDEX` row said - and they are the half that answers "has the host's file changed since I
- * took this?". [storedSize] is the half that answers "is what is on this phone still what landed?". [quality]
- * and [copyRev] are the shape and the conversion recipe those bytes were made by, which are the two things a
- * small copy's own size cannot tell a phone apart.
+ * [hostSha256] and [hostSize] are the host's own facts about a recording at the moment it was asked
+ * for - what its `GET_INDEX` row said - and they are the half that answers "has the host's file
+ * changed since I took this?".
  */
 data class PulledRecord(
     val hostSha256: String,
@@ -58,11 +30,7 @@ data class PulledRecord(
 
 /**
  * One chain folder's record of what it pulled.
- *
- * Read afresh at the top of a sync and written once at the end of it. A sync that dies half way through loses
- * its record of the files it brought in that cycle, and the next cycle pulls those few again - the right trade
- * against rewriting a folder's whole record after every file, which on a folder of four hundred recordings is
- * four hundred rewrites of the same growing list.
+ * Read afresh at the top of a sync and written once at the end of it.
  */
 class ChainLedger(private val records: MutableMap<String, PulledRecord>) {
 
@@ -109,8 +77,8 @@ class ChainLedger(private val records: MutableMap<String, PulledRecord>) {
                 }
             })
         }
-        // Written beside its folder and moved onto it, so a phone that dies mid-write leaves behind the record
-        // the last finished sync trusted rather than half a list of names.
+        // Written beside its folder and moved onto it, so a phone that dies mid-write leaves behind the
+        // record the last finished sync trusted rather than half a list of names.
         val temporary = File(folder, FILE_NAME + ".tmp_sync")
         val target = File(folder, FILE_NAME)
         runCatching {
@@ -135,11 +103,8 @@ class ChainLedger(private val records: MutableMap<String, PulledRecord>) {
 
         /**
          * The record [folder] holds, or an empty one.
-         *
-         * A record that cannot be read - a folder half-copied off a bad cable, a file written by a build this
-         * phone has never seen - is read as no record at all. That is the safe reading: the worst a phone does
-         * with an empty record is ask its host for files it already holds, and the worst it can do with a
-         * record it has misread is delete files it should have kept.
+         * A record that cannot be read - a folder half-copied off a bad cable, a file written by a
+         * build this phone has never seen - is read as no record at all.
          */
         fun read(folder: File): ChainLedger {
             val kept = mutableMapOf<String, PulledRecord>()

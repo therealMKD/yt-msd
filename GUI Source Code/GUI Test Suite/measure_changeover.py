@@ -1,20 +1,6 @@
 """Where the time at a track change actually goes.
-
-Not part of the regression harness - this one deliberately touches the network,
-because the question being asked is "how long does each stage of a changeover
-take on a real machine?". Nothing here writes to the repo or to the music
-library; the only file involved is the yt-msd source, imported read-only.
-
-Stages measured, in the order the play path runs them:
-
-  1. resolve_stream_url()  - the yt-dlp subprocess call. This is the ONLY stage
-     the prefetch can move off the changeover, so its cost is the ceiling on
-     how much faster prefetching can possibly make anything.
-  2. media_new() + play() + libVLC opening the URL until the state turns
-     Playing. Prefetch does not touch this at all.
-  3. vlc_player.get_length() once Playing - the trigger in update_player_ui()
-     needs total_ms > 0, so if a stream reports no length the prefetch never
-     fires and there is no speed-up to be seen.
+Not part of the regression harness - this one deliberately touches the network, because the question
+being asked is "how long does each stage of a changeover take on a real machine?".
 """
 import importlib.machinery
 import importlib.util
@@ -58,8 +44,8 @@ def timed(fn):
 
 def main():
     # The source is imported here as a module rather than started as a program, so the helpers that
-    # answer "which folder was this program started from" answer about this tool. Nothing measured
-    # below depends on that answer - the yt-dlp this machine has is the winget one.
+    # answer "which folder was this program started from" answer about this tool. Nothing measured below
+    # depends on that answer - the yt-dlp this machine has is the winget one.
     mod = load_source()
 
     exe = mod.find_yt_dlp_executable()

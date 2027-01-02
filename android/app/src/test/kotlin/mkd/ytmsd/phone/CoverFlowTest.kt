@@ -1,15 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The album cover from the moment a track starts to the bytes kept under the app's own files: the asking of
-// the web, the keeping of the answer, the words beside the switch that says whether to keep it.
-//
-// The web is stood in for (see [CoverSource] and [SyncViewModel.coverSourceForChecks]). The point of these
-// checks is the phone's own conduct - asked once or asked every time, kept or not kept, the numbers published
-// beside the switch - and the point is not what a server answers, so the server is not brought in. The view
-// model is the real one, its work thread the real one, and the cache it writes is the real cache under the
-// app's own files: the checks read that folder back with their own [CoverCache] over the same folder, which
-// is the way the keeping is proved and not merely asserted.
+// The album cover from the moment a track starts to the bytes kept under the app's own files: the
+// asking of the web, the keeping of the answer, the words beside the switch that says whether to keep
 package mkd.ytmsd.phone
 
 import android.app.Application
@@ -38,9 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * The cover a track buys: the asking, the keeping, the numbers.
- */
+/** The cover a track buys: the asking, the keeping, the numbers. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -86,11 +77,10 @@ class CoverFlowTest {
     private fun app(): Application = ApplicationProvider.getApplicationContext()
 
     /**
-     * The view model, opened the way a window opens it, on a phone that keeps covers and has kept none.
-     *
-     * `init` is what gives a view model its files folder and its prefs: a view model that was never opened
-     * has no folder to keep a cover in, and a request made to it asks the web nothing. Every one of these
-     * tests begins here so no one of them inherits the covers a previous one kept.
+     * The view model, opened the way a window opens it, on a phone that keeps covers and has kept
+     * none.
+     * `init` is what gives a view model its files folder and its prefs: a view model that was never
+     * opened has no folder to keep a cover in, and a request made to it asks the web nothing.
      */
     @Before
     fun openTheViewModel() {
@@ -105,14 +95,7 @@ class CoverFlowTest {
     /** The cache the view model writes, read back by its own rules from the same folder. */
     private fun cache(): CoverCache = CoverCache(File(app().filesDir, CoverCache.FOLDER_NAME))
 
-    /**
-     * A track to start playing: a file with the name a downloader left on it, and the tags it carries.
-     *
-     * The tags matter to these checks more than they look to: a cover is kept under the artist and the title
-     * of its recording ([CoverCache.keyFor]), and a file whose tags carry no artist is a file no cover can be
-     * kept for. So a check that wants a cover kept writes the artist into the file, and a check that wants
-     * the phone's own rule about a name-only recording says so by leaving the artist out.
-     */
+    /** A track to start playing: a file with the name a downloader left on it, and the tags it carries. */
     private fun track(name: String, artist: String = DEFAULT_ARTIST, title: String? = null): File =
         files.newFile(name).apply { writeBytes(tagBytes(artist, title ?: nameOf(name))) }
 
@@ -166,9 +149,9 @@ class CoverFlowTest {
 
     @Test
     fun `the cover the web answers with is the cover the bar is told, named by the recording`() {
-        // The rule the bar exists for: a track starts, the picture the web has for it goes onto the bar,
-        // and the two words that name the recording go with it, so the bar's label and its spoken words
-        // say what the picture is a picture of.
+        // The rule the bar exists for: a track starts, the picture the web has for it goes onto the
+        // bar, and the two words that name the recording go with it, so the bar's label and its spoken
+        // words say what the picture is a picture of.
         val cover = coverOf(track("01 - Yesterday.mp3"))
         assertNotNull(cover)
         assertTrue("an answer is a picture", cover!!.isPicture)
@@ -193,9 +176,9 @@ class CoverFlowTest {
 
     @Test
     fun `a phone not keeping covers asks the web every time and keeps nothing`() {
-        // The switch is the keeping and not the asking. A phone with the keeping off is a phone that shows
-        // the cover of the track it is playing, in a room with a signal, and is a phone that has nothing
-        // to show the next time the same track starts.
+        // The switch is the keeping and not the asking. A phone with the keeping off is a phone that
+        // shows the cover of the track it is playing, in a room with a signal, and is a phone that has
+        // nothing to show the next time the same track starts.
         model.setAlbumArtCache(false)
         assertFalse(model.albumArtCache.value)
         val one = coverOf(track("01 - One.mp3", title = "One"))
@@ -209,9 +192,9 @@ class CoverFlowTest {
 
     @Test
     fun `turning the keeping off takes the kept covers and their numbers away`() {
-        // A person who says covers are not worth keeping does not want the ones this phone already kept.
-        // The bytes the switch just gave back are the number the Settings page writes beside it, so the
-        // switch and the number move together.
+        // A person who says covers are not worth keeping does not want the ones this phone already
+        // kept. The bytes the switch just gave back are the number the Settings page writes beside it,
+        // so the switch and the number move together.
         coverOf(track("01 - Yesterday.mp3"))
         awaits("a cover is kept", 1) { cache().coverCount() }
         model.setAlbumArtCache(false)
@@ -239,8 +222,8 @@ class CoverFlowTest {
 
     @Test
     fun `a file whose tags carry the artist and the title is looked up by them`() {
-        // The tags are the recording's own words and the name is what a downloader left, so the tags win
-        // and the cover is looked up by the words a person put on the file.
+        // The tags are the recording's own words and the name is what a downloader left, so the tags
+        // win and the cover is looked up by the words a person put on the file.
         val cover = coverOf(track("01 - Yesterday.mp3", artist = "A2O Lite", title = "Today"))
         assertEquals("A2O Lite", cover!!.artist)
         assertEquals("Today", cover.title)
@@ -253,9 +236,10 @@ class CoverFlowTest {
 
     @Test
     fun `a recording named by no artist is asked by the words after its track number, and kept as nothing`() {
-        // Two of the phone's rules in one track. The words a cover is looked up by are the file's own words
-        // when its tags carry none; and a cover is kept under the artist and the title, so a recording with
-        // no artist is a recording a cover cannot be kept for - the phone asks, shows, and keeps nothing.
+        // Two of the phone's rules in one track. The words a cover is looked up by are the file's own
+        // words when its tags carry none; and a cover is kept under the artist and the title, so a
+        // recording with no artist is a recording a cover cannot be kept for - the phone asks, shows,
+        // and keeps nothing.
         coverOf(track("01 - Yesterday.mp3", artist = ""))
         assertEquals("Yesterday", web.asked.first().title)
         assertEquals("", web.asked.first().artist)
@@ -268,8 +252,9 @@ class CoverFlowTest {
 
     @Test
     fun `the kept covers are the numbers written beside the switch`() {
-        // The Settings page writes a count and a size beside the switch. Both are the cache's own numbers,
-        // published by the view model - the page never counts the folder while a person reads it.
+        // The Settings page writes a count and a size beside the switch. Both are the cache's own
+        // numbers, published by the view model - the page never counts the folder while a person reads
+        // it.
         coverOf(track("01 - Yesterday.mp3"))
         awaits("a cover is kept", 1) { model.albumArtCount.value }
         assertEquals(PICTURE.size.toLong(), model.albumArtBytes.value)
@@ -281,9 +266,9 @@ class CoverFlowTest {
 
     @Test
     fun `covers of tracks that start in order are published in order`() {
-        // The asks of the web are queued on the view model's own thread. Two tracks that start one after
-        // the other are answered in that order, so a bar cannot be painted with the cover of a track it
-        // has already moved past.
+        // The asks of the web are queued on the view model's own thread. Two tracks that start one
+        // after the other are answered in that order, so a bar cannot be painted with the cover of a
+        // track it has already moved past.
         web.picture = { PICTURE }
         assertEquals("One", coverOf(track("01 - One.mp3", title = "One"))!!.title)
         assertEquals("Two", coverOf(track("01 - Two.mp3", title = "Two"))!!.title)
@@ -293,8 +278,9 @@ class CoverFlowTest {
 
     @Test
     fun `an answer the web gives is kept whole and read back whole`() {
-        // The bytes the phone keeps are the bytes the web sent, with nothing added and nothing rewritten:
-        // the cache is a kept answer, and a cover read back out of it paints the same picture.
+        // The bytes the phone keeps are the bytes the web sent, with nothing added and nothing
+        // rewritten: the cache is a kept answer, and a cover read back out of it paints the same
+        // picture.
         val cover = coverOf(track("01 - Yesterday.mp3"))
         awaits("a cover is kept", 1) { cache().coverCount() }
         val kept = cache().coverFor(DEFAULT_ARTIST, "Yesterday")
@@ -308,9 +294,10 @@ class CoverFlowTest {
 
     @Test
     fun `the next recording s cover is fetched and kept, and never touches the bar`() {
-        // The ask the bar is going to want in a minute, run while the current recording is still playing.
-        // The keeping is the whole of it: by the time the bar moves to this recording the answer is already
-        // on the phone, so the ask the bar itself makes is answered by the cache and not by the web.
+        // The ask the bar is going to want in a minute, run while the current recording is still
+        // playing. The keeping is the whole of it: by the time the bar moves to this recording the
+        // answer is already on the phone, so the ask the bar itself makes is answered by the cache and
+        // not by the web.
         val file = track("01 - Yesterday.mp3")
         model.prefetchCover(file)
         awaits("the prefetch is kept", 1) { cache().coverCount() }
@@ -322,9 +309,9 @@ class CoverFlowTest {
 
     @Test
     fun `a cover that arrives after the person moved on is not painted over the recording now playing`() {
-        // Two tracks that start faster than the web answers are one bar and one picture. The first ask is
-        // held in the web's hands while the person moves on; when it finally answers, it answers to a bar
-        // that has moved, so the bar keeps the cover of the recording it is actually standing on.
+        // Two tracks that start faster than the web answers are one bar and one picture. The first ask
+        // is held in the web's hands while the person moves on; when it finally answers, it answers to
+        // a bar that has moved, so the bar keeps the cover of the recording it is actually standing on.
         val movedPast = track("01 - One.mp3", title = "One")
         val standing = track("01 - Two.mp3", title = "Two")
         val inTheWebsHands = CountDownLatch(1)
@@ -355,10 +342,9 @@ class CoverFlowTest {
 
     @Test
     fun `an ask waiting its turn for a recording already moved past is dropped before the web is asked`() {
-        // The lag itself, and the reason it goes. Three tracks started one after the other, one thread asking
-        // for their covers, and the two recordings nobody is hearing any more would spend their four asks and
-        // their four seconds in the queue ahead of the one that matters. They are dropped at the front of the
-        // queue instead, unasked, and the recording a person stopped on is answered at once.
+        // The lag itself, and the reason it goes. Three tracks started one after the other, one thread
+        // asking for their covers, and the two recordings nobody is hearing any more would spend their
+        // four asks and their four seconds in the queue ahead of the one that matters.
         val first = track("01 - One.mp3", title = "One")
         val second = track("01 - Two.mp3", title = "Two")
         val third = track("01 - Three.mp3", title = "Three")
@@ -372,8 +358,8 @@ class CoverFlowTest {
                     inTheWebsHands.countDown()
                     letThrough.await(10, TimeUnit.SECONDS)
                     // The one ask that was already in the web's hands when the person moved on: it is
-                    // answered, and it is not what this check counts. What it counts is the asks still in
-                    // the queue, which are the ones that must never reach the web at all.
+                    // answered, and it is not what this check counts. What it counts is the asks still
+                    // in the queue, which are the ones that must never reach the web at all.
                     return PICTURE
                 }
                 askedOfWeb.add(query.title)
@@ -394,8 +380,9 @@ class CoverFlowTest {
 
     @Test
     fun `the bar is emptied the moment the phone moves to another recording`() {
-        // A cover that takes a moment to find must not spend that moment wearing the album of the recording
-        // that just stopped. The asking waits on however long the web takes; the clearing does not wait on it.
+        // A cover that takes a moment to find must not spend that moment wearing the album of the
+        // recording that just stopped. The asking waits on however long the web takes; the clearing
+        // does not wait on it.
         val inTheWebsHands = CountDownLatch(1)
         val letThrough = CountDownLatch(1)
         web.picture = { query ->
@@ -422,8 +409,8 @@ class CoverFlowTest {
     @Test
     fun `the cover inside the file is the cover the bar is told, and the web is never asked for it`() {
         // The person's own file is asked first, and the asking is the whole of the point: a storefront
-        // answers the two names a file carries and can answer with a different pressing, while the bytes
-        // inside the file are the cover of the thing being heard.
+        // answers the two names a file carries and can answer with a different pressing, while the
+        // bytes inside the file are the cover of the thing being heard.
         val own = ByteArray(900) { (it % 199).toByte() }
         var askedOfTheFile = listOf<CoverQuery>()
         model.embeddedSourceForChecks = object : CoverSource {
@@ -445,9 +432,9 @@ class CoverFlowTest {
 
     @Test
     fun `a file's own cover is not kept in the cover cache, and does not move the number beside the switch`() {
-        // The cache and its number are the web pictures this phone fetched for a recording. A file's own
-        // cover is already kept - inside the file - and counting it beside a switch about fetching covers
-        // off the web would be a number that does not answer the question the switch asks.
+        // The cache and its number are the web pictures this phone fetched for a recording. A file's
+        // own cover is already kept - inside the file - and counting it beside a switch about fetching
+        // covers off the web would be a number that does not answer the question the switch asks.
         val own = ByteArray(300) { (it % 71).toByte() }
         model.embeddedSourceForChecks = object : CoverSource {
             override fun coverFor(query: CoverQuery): ByteArray? = own
@@ -459,11 +446,8 @@ class CoverFlowTest {
 
     @Test
     fun `a file found to carry its own cover takes the kept web copy of it back out of the cache`() {
-        // The web is asked once, the answer is kept, and the same recording is played again - the road a
-        // chain's copy takes when its host starts carrying the recording's own picture into it. The phone
-        // asks the file before it asks the cache, so the second play never reaches the kept answer; and the
-        // kept answer is the same JPEG the file is now holding, so the ask that finds the file's own cover
-        // hands the duplicate back instead of leaving it on the phone for ever.
+        // The web is asked once, the answer is kept, and the same recording is played again - the road
+        // a chain's copy takes when its host starts carrying the recording's own picture into it.
         val file = track("01 - Yesterday.mp3")
         coverOf(file)
         awaits("the web answer is kept", 1) { cache().coverCount() }
@@ -481,8 +465,9 @@ class CoverFlowTest {
 
     @Test
     fun `a file that carries no cover is cached and fetched exactly as it always was`() {
-        // The file's own picture is asked *before* the cache, so every file without one walks the road it
-        // walked before this existed: the cache answers the second play, and the web answers the first.
+        // The file's own picture is asked *before* the cache, so every file without one walks the road
+        // it walked before this existed: the cache answers the second play, and the web answers the
+        // first.
         model.embeddedSourceForChecks = object : CoverSource {
             override fun coverFor(query: CoverQuery): ByteArray? = null
         }
@@ -513,9 +498,9 @@ class CoverFlowTest {
 
     @Test
     fun `a video starting takes the last recording's cover off the bar, and a cover still on its way never arrives`() {
-        // The bar is emptied on the press and not on the answer, and the number moves with it: an ask that
-        // is already in the web's hands carries the picture of the recording it was made for, and a bar
-        // standing on a video must not be moved onto it.
+        // The bar is emptied on the press and not on the answer, and the number moves with it: an ask
+        // that is already in the web's hands carries the picture of the recording it was made for, and
+        // a bar standing on a video must not be moved onto it.
         val thumb = ByteArray(420) { (it % 131).toByte() }
         model.thumbSourceForChecks = ThumbSource { thumb }
         val inTheWebsHands = CountDownLatch(1)
@@ -533,8 +518,8 @@ class CoverFlowTest {
         model.requestVideoCover("vid", "A row")
         assertNull("the bar was emptied as the video started", published())
         letThrough.countDown()
-        // The thumbnail's ask is queued behind the recording's on the cover thread, so when the first of
-        // the two reaches the bar, the other one has already made its own mind up about the bar.
+        // The thumbnail's ask is queued behind the recording's on the cover thread, so when the first
+        // of the two reaches the bar, the other one has already made its own mind up about the bar.
         awaits("the video's frame reaches the bar", true) { model.coverPublishesForChecks.size > before }
         assertEquals("and the recording the phone moved away from never painted it", 1,
             model.coverPublishesForChecks.size - before)

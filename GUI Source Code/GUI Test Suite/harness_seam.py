@@ -1,28 +1,6 @@
 """Reaching the code under test wherever the program currently keeps it.
-
-This suite drives the program by replacing parts of it - a fake yt-dlp, a fake
-pointer, a subprocess that never spawns one. A replacement only tests something if
-it lands on the code the program actually calls.
-
-While the program was one .pyw, writing `mod.run_yt_dlp_json = fake` was enough. It
-is not enough now. As waves move names into yt_msd.*, the .pyw keeps a re-exported
-copy that nothing calls, so a write to the entry point lands on a name no caller
-reads: the check still passes, and it tests nothing. That is the worst failure a
-test suite can have, because nothing about it is visible.
-
-So every replacement in this suite goes through patch() below. patch() finds each
-module that owns the name - the entry point and any yt_msd module that defines or
-imports it at module level - and writes to all of them, so whichever copy a caller
-looks up, it finds the replacement. restore() gives every module its own original
-back, which matters when two modules legitimately held different things under the
-same name.
-
-The owners are read out of the corpus with ast instead of written down here, so a
-name that moves in a later wave is followed automatically: when the split moves
-run_yt_dlp_json into a package module, nothing in this suite has to be edited.
-
-patch() refuses a name nothing owns. A typo, or a name that stopped being a
-module-level one, fails loudly here instead of quietly doing nothing.
+This suite drives the program by replacing parts of it - a fake yt-dlp, a fake pointer, a subprocess
+that never spawns one.
 """
 
 import ast
@@ -184,11 +162,8 @@ def is_patched(name):
 @contextmanager
 def patched(name, value):
     """Hold `value` in place for the length of a block, and hand the name back afterwards.
-
-    A replacement left in place is how one check quietly changes the next one, and a patch()/restore()
-    pair can have its restore skipped by an exception raised in between. A check that needs a name
-    replaced only while it is driving it uses this. restore() still hands back what was there before
-    the first patch, so a name patched twice still comes back to the program's own value.
+    A replacement left in place is how one check quietly changes the next one, and a
+    patch()/restore() pair can have its restore skipped by an exception raised in between.
     """
     patch(name, value)
     try:
@@ -204,18 +179,10 @@ def read(name):
 
 def partial_module(real, **overrides):
     """A stand-in that behaves exactly like `real` except for the names given here.
-
-    Replacing a whole module is usually more than the suite means to do. Patching
-    `subprocess` reaches every yt_msd module that imports it, including the audio
-    helpers that call subprocess.run for real; a hand-written stand-in carrying only
-    the few names one yt-dlp function happens to use breaks those. This keeps every
-    other attribute - DEVNULL, PIPE, run, STARTUPINFO, TimeoutExpired - the genuine
-    one, and swaps only what is named. Fake the narrowest thing the check is about.
+    Replacing a whole module is usually more than the suite means to do.
     """
     stand_in = types.ModuleType(f"harness_for_{getattr(real, '__name__', 'module')}")
     for key, value in overrides.items():
         setattr(stand_in, key, value)
     stand_in.__dict__["__getattr__"] = lambda key: getattr(real, key)
     return stand_in
-
-

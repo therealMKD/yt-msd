@@ -1,17 +1,6 @@
 """The local folder pane: how a folder arrives on the screen.
-
 Not the audio and not the player - this is the half of `MainApp` that turns a folder listing into
-rows. `MainApp` fills a folder in chunks, hands the event loop back between them, and sizes the
-chunks from what a row costs the machine it is running on. The five constants the wave moved out
-(yt_msd.ui.render) are the whole of that policy, and every one of them is checked here by moving it
-and watching the pane's next chunk change size, which is the only way to know the pane is reading
-the program's number rather than a copy the suite read.
-
-Recipe (GUI Test Suite README, "Running it"): the `.pyw` is copied to a throwaway `.py` in `copy/`
-and imported, and the methods are driven against a stand-in for the pane that holds nothing but what
-those methods touch. Nothing is replaced except the constants themselves, each restored before the
-next check. No files are written, no window is shown, no folder is scanned - the listing is handed
-in by hand.
+rows.
 """
 import os
 import shutil
@@ -54,7 +43,9 @@ def check(label, cond, detail=""):
 
 class PaneStandIn:
     """The folder pane, as far as the chunking cares about it: how tall its viewport is, and the
-    minimum height it is told. No Qt widget is built, so nothing is laid out or painted."""
+    minimum height it is told.
+    No Qt widget is built, so nothing is laid out or painted.
+    """
 
     def __init__(self, height=0):
         self.viewport_height = height
@@ -88,12 +79,9 @@ class TimerStandIn:
 
 
 def pane_app(pane_height=300, items=4000, chunk_age=None, chunk_rows=0):
-    """A MainApp that never ran __init__, holding only what the fill and the screenful question
-    touch, mid-render, with `chunk_age` and `chunk_rows` describing the chunk it just finished.
-
-    Those two are what the fill measures a row's cost from - the gap since the last chunk ended,
-    divided by the rows that chunk produced - so setting them by hand is what makes the size of the
-    next chunk something a check can predict."""
+    """A MainApp that never ran __init__, holding only what the fill and the screenful question touch,
+    mid-render, with `chunk_age` and `chunk_rows` describing the chunk it just finished.
+    """
     app = mod.MainApp.__new__(mod.MainApp)
     app.local_list = PaneStandIn(pane_height)
     app.local_content = PaneStandIn()
@@ -125,8 +113,8 @@ def pane_app(pane_height=300, items=4000, chunk_age=None, chunk_rows=0):
 print("=" * 72)
 print("LP. the size of a chunk, and who decides it")
 
-# The first chunk is what fits in the pane, floored at the constant so a folder smaller than a
-# screen is filled in one go.
+# The first chunk is what fits in the pane, floored at the constant so a folder smaller than a screen is
+# filled in one go.
 app = pane_app(pane_height=1200)
 check("LP1 the first chunk of a folder is a screenful when the pane can show more than the floor",
       app._local_screenful_rows() == 50, app._local_screenful_rows())
@@ -149,9 +137,9 @@ check("LP4 a folder of thirty files is filled by the first chunk alone, and the 
       len(app.local_rows) == 30 and app._local_render_pending is None and app.finished == [True],
       (len(app.local_rows), app._local_render_pending, app.finished))
 
-# After the first chunk the size is what a row costs this machine, within a budget and between a
-# floor and a ceiling. A chunk that took 0.4 s for 4000 rows costs a row 1e-4 s, so at the program's
-# 20 ms budget the next chunk is about two hundred rows.
+# After the first chunk the size is what a row costs this machine, within a budget and between a floor
+# and a ceiling. A chunk that took 0.4 s for 4000 rows costs a row 1e-4 s, so at the program's 20 ms
+# budget the next chunk is about two hundred rows.
 app = pane_app(pane_height=300, chunk_age=0.4, chunk_rows=4000)
 app._fill_local_chunk()
 check("LP5 the next chunk is as big as this machine's measured row cost allows - about two hundred rows at a 20 ms budget",
@@ -173,8 +161,8 @@ check("LP6c move the budget instead, ceiling where it was, and the chunk shrinks
       38 <= app._local_render_step <= 42, app._local_render_step)
 seam.restore("LOCAL_RENDER_CHUNK_BUDGET_S")
 
-# A machine where a row is expensive - 0.4 s for 40 of them - wants two rows at a 20 ms budget, and
-# is floored at thirty-two rather than dribbling the folder out a row at a time.
+# A machine where a row is expensive - 0.4 s for 40 of them - wants two rows at a 20 ms budget, and is
+# floored at thirty-two rather than dribbling the folder out a row at a time.
 app = pane_app(pane_height=300, chunk_age=0.4, chunk_rows=40)
 app._fill_local_chunk()
 check("LP7 an expensive folder is floored rather than dribbled out a row at a time",
@@ -187,11 +175,8 @@ check("LP8 move the floor to four and the same expensive folder gets four rows -
       app._local_render_step == 4, app._local_render_step)
 seam.restore("LOCAL_RENDER_CHUNK_MIN_ROWS")
 
-# The row height a screenful is measured against is the guess in the same group, and the one place
-# it is used is where a MainApp is built. Wave 6 moved that construction into
-# yt_msd/ui/bootstrap.py, so this reads the whole program rather than the entry point alone and
-# asks the same two questions of it: the seed is written exactly once, wherever the program now
-# keeps it, and it is the constructor MainApp now inherits that writes it.
+# The row height a screenful is measured against is the guess in the same group, and the one place it is
+# used is where a MainApp is built.
 _program_text = [(os.path.relpath(TMP_PY, HERE), open(TMP_PY, encoding="utf-8").read())]
 for _root, _dirs, _files in os.walk(os.path.join(SRC_DIR, "yt_msd")):
     for _name in sorted(_files):

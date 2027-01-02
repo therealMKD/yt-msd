@@ -4,10 +4,8 @@ from yt_msd.audio.probe import _probe_format_block
 from yt_msd.audio.tags import MutagenFile
 
 
-# Duration and tags for the local file list, cached for the whole session under a key
-# that describes what the file IS - (path, mtime_ns, size) - rather than what it is
-# called. A file that is edited, re-downloaded or replaced simply misses, and the
-# entries nobody is looking at any more are dropped once the cache reaches its cap.
+# Duration and tags for the local file list, cached for the whole session under a key that describes
+# what the file IS - (path, mtime_ns, size) - rather than what it is called.
 _LOCAL_META_CACHE_CAP = 6000
 
 _local_meta_cache = {}
@@ -15,9 +13,9 @@ _local_meta_cache = {}
 
 
 def _local_display_name(filename, title, artist):
-    """The name a local row shows when "Show artist/title" is switched on: "Artist -
-    Title", the title on its own when there is no artist, and the filename when the
-    file is not tagged."""
+    """The name a local row shows when "Show artist/title" is switched on: "Artist - Title", the title on
+    its own when there is no artist, and the filename when the file is not tagged.
+    """
     if title:
         return f"{artist} - {title}" if artist else title
     return filename
@@ -25,8 +23,9 @@ def _local_display_name(filename, title, artist):
 
 
 def _local_meta_cache_put(key, title, artist, duration, tags_resolved):
-    """Remember what was read for one file. Insertion order is the age order, so
-    trimming drops the oldest half rather than a random half."""
+    """Remember what was read for one file.
+    Insertion order is the age order, so trimming drops the oldest half rather than a random half.
+    """
     if len(_local_meta_cache) >= _LOCAL_META_CACHE_CAP:
         for stale in list(_local_meta_cache)[:_LOCAL_META_CACHE_CAP // 2]:
             del _local_meta_cache[stale]
@@ -36,12 +35,9 @@ def _local_meta_cache_put(key, title, artist, duration, tags_resolved):
 
 def _read_local_audio_meta(path):
     """Duration, and artist/title when the file has them, read in-process by mutagen.
-    Returns (title, artist, duration_seconds), or None when mutagen cannot open the
-    format at all - which is the signal to fall back to ffprobe for that file.
-
-    mutagen is already a dependency (it is the tagger) and it answers both questions
-    off the file header without starting a process: measured over 120 files it read
-    them in 0.04s against 7.66s for one ffprobe call each."""
+    Returns (title, artist, duration_seconds), or None when mutagen cannot open the format at all -
+    which is the signal to fall back to ffprobe for that file.
+    """
     try:
         audio = MutagenFile(path, easy=True)
     except Exception:
@@ -63,10 +59,9 @@ def _read_local_audio_meta(path):
     tags = getattr(audio, 'tags', None)
     if tags:
         def _tag_value(*names):
-            # The key a title lives under depends on the tag system behind the
-            # container: the easy interface normalises ID3 and MP4 to 'title' and
-            # 'artist', Vorbis comments (flac, ogg, opus) already use those names,
-            # and ASF (wma) uses its own.
+            # The key a title lives under depends on the tag system behind the container: the easy
+            # interface normalises ID3 and MP4 to 'title' and 'artist', Vorbis comments (flac, ogg,
+            # opus) already use those names, and ASF (wma) uses its own.
             for name in names:
                 try:
                     value = tags[name]
@@ -87,8 +82,9 @@ def _read_local_audio_meta(path):
 
 
 def _ffprobe_audio_meta(path):
-    """The fallback for a file mutagen cannot open or measure: one ffprobe call,
-    giving back (title, artist, duration_seconds) with anything unreadable as None."""
+    """The fallback for a file mutagen cannot open or measure: one ffprobe call, giving back (title,
+    artist, duration_seconds) with anything unreadable as None.
+    """
     fmt = _probe_format_block(path)
     if not fmt:
         return None, None, None

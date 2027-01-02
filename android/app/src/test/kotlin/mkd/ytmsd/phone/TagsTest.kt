@@ -1,11 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// What a file's own tag says, read from its bytes. The phone's row takes its words from the tags, and the
-// framework reads an MP3's ID3v2 text in Latin-1 whatever the tag declares - `ADÉLA` written in UTF-8 comes
-// back `ADÃ‰LA` on the phone measured 2026-11-30. So the words are read here, with the encoding each frame
-// names, and these checks build the tag bytes by hand: no fixture file in the tree, and every shape of tag an
-// MP3 arrives with is spelled out in bytes a person can read.
+// What a file's own tag says, read from its bytes.
 package mkd.ytmsd.phone
 
 import java.io.ByteArrayOutputStream
@@ -244,19 +240,17 @@ class TagsTest {
 
     @Test
     fun `a cover written the way this program writes one is read back whole`() {
-        // The desktop's own `write_art` (in `audio/artwork.py`) writes exactly this shape: an ID3v2.3 tag,
-        // a UTF-8 encoding byte, `image/jpeg`, the kind of the front of the cover, and a description of
-        // nothing at all. It is also the shape the phone now meets on a chain's small copy, because the
-        // host carries a recording's own cover into the copy it makes (`_carry_art` in `sync/transcode.py`)
-        // - which is the whole reason the phone does not have to ask the web for a picture it is holding.
+        // The desktop's own `write_art` (in `audio/artwork.py`) writes exactly this shape: an ID3v2.3
+        // tag, a UTF-8 encoding byte, `image/jpeg`, the kind of the front of the cover, and a
+        // description of nothing at all.
         val file = fileOf("desktop-written.mp3", tag(3, listOf(Triple("APIC", apic(3, encoding = 3), 0))))
         assertArrayEquals("the cover the desktop writes is not the cover the phone reads", cover, id3Picture(file))
     }
 
     @Test
     fun `the front of the cover is the picture taken when a tag carries more than one`() {
-        // A band's logo and a screenshot of a video are pictures too, and `APIC` says which is which:
-        // 3 is the front of the cover, which is the picture of an album, and the bar paints that one.
+        // A band's logo and a screenshot of a video are pictures too, and `APIC` says which is which: 3
+        // is the front of the cover, which is the picture of an album, and the bar paints that one.
         val front = ByteArray(300) { (it % 97).toByte() }
         val logo = ByteArray(220) { (it % 31).toByte() }
         val file = fileOf(
@@ -269,7 +263,8 @@ class TagsTest {
     @Test
     fun `a UTF-16 description is walked past, and not painted as the top of the picture`() {
         // Two null bytes end a UTF-16 description and one ends a Latin-1 one, which is why the reader
-        // counts code units here instead of bytes: cut one byte short, and the picture starts a byte late.
+        // counts code units here instead of bytes: cut one byte short, and the picture starts a byte
+        // late.
         val file = fileOf(
             "described.mp3",
             tag(4, listOf(Triple("APIC", apic(3, description = "The front", encoding = 1), 0))),
@@ -294,9 +289,9 @@ class TagsTest {
 
     @Test
     fun `the picture inside a file is asked of the reader that answers for that container`() {
-        // The ID3 half is read from the bytes here; an MP4, a FLAC or an OGG is the framework's, and its
-        // native calls do not exist on this machine's JVM - which is exactly the case the phone's own
-        // chain steps over, and the reason a check names its own source (see SyncViewModel).
+        // The ID3 half is read from the bytes here; an MP4, a FLAC or an OGG is the framework's, and
+        // its native calls do not exist on this machine's JVM - which is exactly the case the phone's
+        // own chain steps over, and the reason a check names its own source (see SyncViewModel).
         val file = fileOf(
             "with-art.mp3",
             tag(4, listOf(Triple("APIC", apic(3), 0), Triple("TIT2", utf8("Yesterday"), 0))),

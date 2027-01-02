@@ -23,35 +23,30 @@ from yt_msd.sync.transfer import (compute_file_sha256, filter_audio_files, get_d
 
 class _HostKeepalive:
     """Keeps a host patient while the client has stopped to ask the user something.
-
     A host reads the next command with a 30-second timeout (SyncHostServer._handle_client), so a
-    client that parks to show a dialog would find the connection closed and the whole sync
-    reported as a failure before anyone had answered. While it runs, this sends PING - the one
-    command every host since 3.0 answers - often enough that the host's read never times out, and
-    throws the reply away. It is only ever started for the length of one question, so an ordinary
-    sync sends exactly the commands it always sent, and nothing else may touch the socket while it
-    is running.
+    client that parks to show a dialog would find the connection closed and the whole sync reported
+    as a failure before anyone had answered.
     """
 
     def __init__(self, sock: socket.socket, interval: Optional[float] = None):
         self.sock = sock
-        # Read when it is asked for rather than bound when this is defined, so the value the
-        # program holds is the value used - and so the test harness can shorten it.
+        # Read when it is asked for rather than bound when this is defined, so the value the program
+        # holds is the value used - and so the test harness can shorten it.
         self.interval = SYNC_CONFIRM_PING_INTERVAL if interval is None else interval
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
     def _run(self):
-        # Event.wait rather than a sleep: a question answered at once stops this before it has
-        # sent anything.
+        # Event.wait rather than a sleep: a question answered at once stops this before it has sent
+        # anything.
         while not self._stop.wait(self.interval):
             try:
                 send_json_msg(self.sock, {'cmd': 'PING'})
                 recv_json_msg(self.sock, timeout=self.interval)
             except Exception:
-                # The host is not answering any more. Stop rather than keep writing into a
-                # connection nobody is reading; the sync finds that out when it resumes, and says
-                # so the way it always has.
+                # The host is not answering any more. Stop rather than keep writing into a connection
+                # nobody is reading; the sync finds that out when it resumes, and says so the way it
+                # always has.
                 return
 
     def start(self):
@@ -62,21 +57,18 @@ class _HostKeepalive:
     def stop(self):
         self._stop.set()
         if self._thread:
-            # Long enough that the thread has finished whatever send/recv pair it was in. Joining
-            # short would leave a PONG unread on a socket the sync is about to read a file answer
-            # from, and the client would mistake the answer to its PING for the answer to its pull.
+            # Long enough that the thread has finished whatever send/recv pair it was in. Joining short
+            # would leave a PONG unread on a socket the sync is about to read a file answer from, and
+            # the client would mistake the answer to its PING for the answer to its pull.
             self._thread.join(timeout=self.interval + 1.0)
 
 
-# The wording a sync_chain message carries when the user refused a batch of deletions. Named here
-# so the one place that builds it and the places that look for it cannot drift apart.
+# The wording a sync_chain message carries when the user refused a batch of deletions. Named here so the
+# one place that builds it and the places that look for it cannot drift apart.
 DELETIONS_DECLINED_NOTE = "deletion(s) left undone - you said no."
 
 
-# The three answers a client sync accepts to "the host has stopped offering these files". They are
-# words and not button numbers because the box that asks is built on the GUI thread and the sync that
-# acts on the answer runs on a worker thread, and the two must be able to agree on what was answered
-# without either of them knowing what the other's buttons are called.
+# The three answers a client sync accepts to "the host has stopped offering these files".
 SYNC_DECISION_KEEP = 'keep'
 
 SYNC_DECISION_DELETE = 'delete'
@@ -93,8 +85,8 @@ def deletions_were_declined(message) -> bool:
 
 
 # The wording a sync_chain message carries when the answer to the same warning was Restore Host. Same
-# reason as above: the windows that report a finished sync are not the ones that ran it, and they
-# should not have to guess which of the three answers the box gave.
+# reason as above: the windows that report a finished sync are not the ones that ran it, and they should
+# not have to guess which of the three answers the box gave.
 HOST_REBUILT_NOTE = "Host rebuilt from this PC"
 
 
@@ -104,10 +96,7 @@ def host_was_rebuilt(message) -> bool:
 
 
 # The two sentences every failed restore ends with, on both halves of the exchange: either nothing was
-# deleted here, or the host was left as it was. Named here because the windows that report a chain need
-# to tell a restore that did not happen apart from a host that could not be reached - a chain whose
-# rebuild was refused, cancelled or mistyped is a chain that reached its host and did nothing, and
-# marking it "offline" for that is a lie about the machine it is sitting next to.
+# deleted here, or the host was left as it was.
 RESTORE_UNDONE_NOTES = ("Nothing was deleted here.", "The host was left exactly as it is.")
 
 
@@ -115,17 +104,13 @@ def restore_was_left_undone(message) -> bool:
     """Whether a failed client sync is reporting a Restore Host that did not take place."""
     # Compared in lower case because these sentences are read out of a longer line that a sentence in
     # the middle of does not start: "Restore Host cancelled - the host was left exactly as it is." is
-    # the same report as "'K7PZ' is not a restore code. The host was left exactly as it is.", and a
-    # window that had to tell them apart by capital letters would get one wrong.
+    # the same report as "'K7PZ' is not a restore code.
     text = str(message).lower()
     return any(note.lower() in text for note in RESTORE_UNDONE_NOTES)
 
 
 # The wording a finished client sync carries when it sent its own new files up to its host instead of
-# letting the next sync take them out of this folder. Named here for the same reason as the two above:
-# the windows that report a finished chain are not the ones that ran it, and a chain that added files to
-# another machine has to be told apart from one that pulled files off it - the first wrote somewhere
-# else, and only the second has anything here to count as updated.
+# letting the next sync take them out of this folder.
 PUSHED_NOTE = "Pushed to host"
 
 
@@ -134,10 +119,8 @@ def files_were_pushed(message) -> bool:
     return PUSHED_NOTE in str(message)
 
 
-# The answer to a push that found nothing to push: every file in this folder was already on the host,
-# or the chain has never finished a sync and so has no moment to measure "new" against. Reported as this
-# rather than as a successful sync of nothing, because the button that asked has to be able to say why
-# it did nothing.
+# The answer to a push that found nothing to push: every file in this folder was already on the host, or
+# the chain has never finished a sync and so has no moment to measure "new" against.
 NOTHING_TO_PUSH_NOTE = "Nothing newer than the last sync to push"
 
 
@@ -146,10 +129,7 @@ def nothing_to_push(message) -> bool:
     return NOTHING_TO_PUSH_NOTE in str(message)
 
 
-# The three sentences every failed push ends with, on both halves of the exchange. Named for the same
-# reason as the two restore ones above: a chain whose push was refused, cancelled or mistyped reached its
-# host and wrote nothing, and calling that a host that is offline is a lie about the machine it is
-# sitting next to.
+# The three sentences every failed push ends with, on both halves of the exchange.
 PUSH_UNDONE_NOTES = ("Nothing was pushed.", "Nothing was written to the host.", "Nothing here was deleted.")
 
 
@@ -160,15 +140,7 @@ def push_was_left_undone(message) -> bool:
 
 
 def last_sync_moment(chain_config: dict) -> Optional[float]:
-    """The moment this chain last finished a sync, in the seconds a file's own date is measured in.
-
-    A chain's `last_synced` is written as epoch seconds by every sync that finishes, but the card that
-    shows it has long accepted a date string too, and the TAG.yaml the removable-media half of this
-    program writes has one; both are read through `parse_sync_timestamp()` so that whatever is compared
-    against a file's date is always the same kind of number. A chain that has never synced has no
-    moment, and returns None rather than 0 - which matters, because 0 is older than every file there is,
-    and "newer than the last sync" is a question a chain that has never synced has not yet been asked.
-    """
+    """The moment this chain last finished a sync, in the seconds a file's own date is measured in."""
     raw = chain_config.get('last_synced')
     if raw is None or isinstance(raw, bool):
         return None
@@ -180,16 +152,7 @@ def last_sync_moment(chain_config: dict) -> Optional[float]:
 
 def files_since_last_sync(chain_config: dict, local_files_map: dict) -> List[str]:
     """Which of the files in this folder arrived after this chain last finished a sync.
-
-    This is the test that tells the two ways a file can be here and not on the host apart. Either the
-    host stopped offering a file both machines used to have - which is the situation Restore Host exists
-    for - or this machine made it since the last sync, which is the situation a push exists for. Dates
-    decide it: a file that has been here longer than this chain has been syncing is one the host let go,
-    and one made since is one the host has never seen.
-
-    A chain that has never synced gets nothing back, deliberately. Its whole folder is newer than a
-    moment that does not exist, and offering a library of three hundred tracks up to a host on its first
-    sync is the opposite of what this is for.
+    This is the test that tells the two ways a file can be here and not on the host apart.
     """
     since = last_sync_moment(chain_config)
     if since is None:
@@ -232,17 +195,9 @@ def _push_question(dest_folder: Path, names: List[str]) -> str:
 
 def make_push_confirm_cb(app, chain_name: str) -> Optional[Callable[[str], bool]]:
     """The push_confirm_cb a client sync is given when something on screen can ask it.
-
-    Built from the same app as the delete question above and parked on the same arrangement, because it
-    is asked in the same place: mid-sync, with the host's connection open and this worker parked until
-    somebody answers. The question is whether to offer this folder's own new files to the host before
-    the deletion pass takes them out of it, and it is only ever asked of a Mirror chain - an Additive
-    chain keeps its files whatever its host does, so it has nothing it would lose and no reason to be
-    interrupted.
-
-    Anything that is not a clear yes comes back as no. A window nobody read and a window somebody closed
-    without pressing anything both mean "do not write into another machine's folder", which is the answer
-    this program gives to every question it cannot hear.
+    Built from the same app as the delete question above and parked on the same arrangement, because
+    it is asked in the same place: mid-sync, with the host's connection open and this worker parked
+    until somebody answers.
     """
     ask = getattr(app, 'ask_push_confirm', None)
     if not callable(ask):
@@ -256,11 +211,9 @@ def make_push_confirm_cb(app, chain_name: str) -> Optional[Callable[[str], bool]
 
 def make_push_code_cb(app, chain_name: str) -> Optional[Callable[[str], Optional[str]]]:
     """The push_code_cb a client push is given when something on screen can ask for the code.
-
-    The second half of the same answer as above, and the same four characters a Restore Host uses: the
-    host shows them on its own screen, and the only way they reach this machine is somebody reading them
-    out. A client its host has given permanent leave to push never reaches here - there is no code for it
-    to type - so this callback is only used by the pushes that need one.
+    The second half of the same answer as above, and the same four characters a Restore Host uses:
+    the host shows them on its own screen, and the only way they reach this machine is somebody
+    reading them out.
     """
     ask = getattr(app, 'ask_push_code', None)
     if not callable(ask):
@@ -291,15 +244,7 @@ def _deletion_question(dest_folder: Path, names: List[str], limit: int) -> str:
 
 def make_sync_decision_cb(app, chain_name: str) -> Optional[Callable[[str], str]]:
     """The decision_cb a client sync is given when something on screen can answer it.
-
-    The worker calls this from its own thread. The app it is built from puts the question on the
-    GUI thread and parks this one until the answer comes back. An app that cannot ask - a stand-in
-    in the test suite, a probe calling the worker directly - gets None, which the worker reads as
-    "nobody is here to ask", and the chain deletes the way it always has.
-
-    Anything that is not one of the three words this program names an answer with comes back as
-    SYNC_DECISION_KEEP. A half-answer, a garbled one or an answer from a box that has been changed
-    since this was written must not be read as permission to delete.
+    The worker calls this from its own thread.
     """
     decide = getattr(app, 'ask_sync_decision', None)
     if not callable(decide):
@@ -316,11 +261,9 @@ def make_sync_decision_cb(app, chain_name: str) -> Optional[Callable[[str], str]
 
 def make_restore_code_cb(app, chain_name: str) -> Optional[Callable[[str], Optional[str]]]:
     """The restore_code_cb a client sync is given when something on screen can ask for the code.
-
     Built from the same app as the decision above, because it is the second half of the same
     question: the user pressed "Restore Host", and now somebody has to read four characters off the
-    host's screen and type them in here. The callback is handed a description of the host it is
-    waiting on and returns what was typed, or None for "nobody typed anything".
+    host's screen and type them in here.
     """
     ask = getattr(app, 'ask_restore_code', None)
     if not callable(ask):
@@ -344,19 +287,8 @@ class SyncClientWorker:
                       restore_code_cb: Optional[Callable[[str], Optional[str]]] = None
                       ) -> Tuple[bool, str, int]:
         """Rebuild the host's copy of this chain from this PC's copy, then go back to being a client.
-
-        This is the answer a client gives when its host has stopped offering files this machine still
-        holds: instead of agreeing to lose them, this machine offers them back. Every part of the
-        ordinary client half is turned around for the length of one transfer - this end indexes its own
-        folder, the host shortlists what it is missing, and the files travel the other way - and then
-        this end goes back to being a client on its own. Nothing has to be undone to make that happen:
-        a chain's role is a setting on this PC, and not something the exchange touches.
-
-        No file is deleted on either machine anywhere in here. What the host will and will not accept,
-        and what it writes when it accepts, is the host's rule (SyncHostServer._receive_restore); this
-        half only reads from this folder and offers what it finds.
-
-        Returns (ok, what to report, how many files were sent).
+        This is the answer a client gives when its host has stopped offering files this machine
+        still holds: instead of agreeing to lose them, this machine offers them back.
         """
         sync_code = str(chain_config.get('sync_code', ''))
 
@@ -482,17 +414,7 @@ class SyncClientWorker:
                       push_code_cb: Optional[Callable[[str], Optional[str]]] = None
                       ) -> Tuple[bool, str, int, int]:
         """Offer this PC's own new files to the host, and let the host decide what to keep.
-
-        The mirror image of the rebuild above, and deliberately narrower. A rebuild is this PC offering
-        its whole folder to a host that has lost its copy; a push is this PC offering the handful of
-        files it has made since the two machines last spoke, and the host answers that offer with a list
-        of what it will actually take - names it does not already have, up to the number its own card
-        allows - before a single byte moves. Whatever is not on that list never leaves this folder, and
-        nothing on the host is changed, replaced or removed by any of it: the host's rule for what it
-        accepts is `SyncHostServer._push_shortlist` and `_receive_push`, and this half only reads from
-        here.
-
-        Returns (ok, what to report, how many were written, how many the host refused).
+        The mirror image of the rebuild above, and deliberately narrower.
         """
         sync_code = str(chain_config.get('sync_code', ''))
 
@@ -636,15 +558,8 @@ class SyncClientWorker:
                    status_cb: Optional[Callable[[str], None]] = None
                    ) -> Tuple[Optional[socket.socket], str, int, str]:
         """Reach the host this chain follows - the address it was last seen at, or a search for it.
-
-        The door every client half of this program walks through, named once so that a sync and a push
-        cannot end up knocking on two different doors. What it learns is written back onto the chain -
-        the address, the port, and the name the host answered with - because a chain that found its host
-        on a new address should not have to find it again next time.
-
-        Returns (the socket, the host's address, the host's port, what to report when there is no
-        socket). The last is empty whenever there is a socket, and is the whole report when there is
-        not.
+        The door every client half of this program walks through, named once so that a sync and a
+        push cannot end up knocking on two different doors.
         """
         sync_code = str(chain_config.get('sync_code', ''))
         host_ip = str(chain_config.get('last_known_host_ip', '') or '')
@@ -675,10 +590,10 @@ class SyncClientWorker:
             host_ip, host_port, host_chain = found
             chain_config['last_known_host_ip'] = host_ip
             chain_config['host_port'] = host_port
-            # The name came back with the address. A chain whose host changed address is found again
-            # by its code, and the answer that found it names the chain - which is the name the host
-            # calls it by, and the one worth having on the card for a chain whose own folder name was
-            # typed in by hand.
+            # The name came back with the address. A chain whose host changed address is found again by
+            # its code, and the answer that found it names the chain - which is the name the host calls
+            # it by, and the one worth having on the card for a chain whose own folder name was typed in
+            # by hand.
             if host_chain:
                 chain_config['host_chain_name'] = str(host_chain).strip()
             try:
@@ -693,11 +608,7 @@ class SyncClientWorker:
     @staticmethod
     def _authenticate(sock: socket.socket, chain_config: dict, sync_code: str) -> Tuple[bool, str]:
         """Say which chain this client belongs to, and learn what the host calls it.
-
-        Returns (ok, what to report if the host said no). The name the host answers with is written onto
-        the chain, because the host names its own chain in the answer to an AUTH, and that name is the
-        one its card shows and its folder carries. A chain joined by an address and a code typed in by
-        hand has no way of ever learning it except from the host itself.
+        Returns (ok, what to report if the host said no).
         """
         send_json_msg(sock, protocol.with_protocol_version(
             {'cmd': 'AUTH', 'sync_code': sync_code, 'client_ip': get_local_ip()}))
@@ -708,9 +619,9 @@ class SyncClientWorker:
         host_chain_name = str(auth_resp.get('chain_name') or '').strip()
         if host_chain_name:
             chain_config['host_chain_name'] = host_chain_name
-        # What the host says it speaks. Recorded on the chain because it is a fact about the machine this
-        # chain follows, and the one place it can be learned is this answer: a chain that is about to send
-        # its host a command only newer hosts answer has to know whether this one answers it.
+        # What the host says it speaks. Recorded on the chain because it is a fact about the machine
+        # this chain follows, and the one place it can be learned is this answer: a chain that is about
+        # to send its host a command only newer hosts answer has to know whether this one answers it.
         answered_version = protocol.answered_protocol_version(auth_resp)
         if answered_version is not None:
             chain_config['host_protocol_version'] = answered_version
@@ -719,16 +630,8 @@ class SyncClientWorker:
     @staticmethod
     def _host_index(sock: socket.socket, timeout: float = 25.0) -> Tuple[Optional[List[dict]], int, str]:
         """Ask this host for its file list, and say what went wrong if it did not give one.
-
-        Returns (the list, how many files the host said it could not read, what to report if there is no
-        list). The timeout is longer than an ordinary socket read because answering this means hashing the
-        whole hosted folder, which is a slow drive doing a lot of work rather than a dead connection.
-
-        The second answer is the reason a short list is not the same news as an empty folder. A host that
-        could not stat or could not hash one recording leaves it out of the list it sends, and a Mirror
-        client reading that list as the whole folder calls the missing recording a track its host stopped
-        offering. The count is the host saying its list is short, and a client that hears it pulls what it
-        was offered and deletes nothing.
+        Returns (the list, how many files the host said it could not read, what to report if there
+        is no list).
         """
         send_json_msg(sock, {'cmd': 'GET_INDEX'})
         index_resp = recv_json_msg(sock, timeout=timeout)
@@ -745,15 +648,7 @@ class SyncClientWorker:
                      status_cb: Optional[Callable[[str], None]] = None
                      ) -> Tuple[bool, str, Optional[dict]]:
         """Ask the host this chain follows for its settings, and bring them back.
-
-        The shortest exchange a chain has. It walks through the same door as a sync (_open_host, which
-        is also the half that relearns the host's address when it has moved) and says the same name
-        (_authenticate, which is the half that learns what the host calls this chain), and then asks one
-        question. Nothing in here reads or writes a single track, and nothing in here touches this
-        machine's own settings: what arrives is handed back to the window that asked, which is the only
-        place that can tell which of another machine's settings belong on this one.
-
-        Returns (ok, what to report, what arrived).
+        The shortest exchange a chain has.
         """
         sync_code = str(chain_config.get('sync_code', ''))
         sock, host_ip, host_port, connect_error = SyncClientWorker._open_host(chain_config, status_cb)
@@ -804,8 +699,8 @@ class SyncClientWorker:
 
         deletion_mode = chain_config.get('deletion_mode', 'mirror')
 
-        # Progress is reported at a bounded rate no matter how fast the device
-        # is, so a sync can never starve the UI event loop.
+        # Progress is reported at a bounded rate no matter how fast the device is, so a sync can never
+        # starve the UI event loop.
         progress_cb = make_throttled_progress_cb(progress_cb)
 
         sock, host_ip, host_port, connect_error = SyncClientWorker._open_host(chain_config, status_cb)
@@ -814,16 +709,16 @@ class SyncClientWorker:
 
         transferred = 0
         deleted = 0
-        # Tracks a Mirror sync was asked to delete and the user said no to. They stay on disk, and
-        # the count is what the status line and the returned message report them with.
+        # Tracks a Mirror sync was asked to delete and the user said no to. They stay on disk, and the
+        # count is what the status line and the returned message report them with.
         unconfirmed = 0
         # How many files this sync wrote into its host's folder, and how many the host refused. Only a
-        # Mirror chain ever fills these in, and only when something on this machine can ask the
-        # question they came from - a sync with no window to ask through pushes nothing.
+        # Mirror chain ever fills these in, and only when something on this machine can ask the question
+        # they came from - a sync with no window to ask through pushes nothing.
         pushed = 0
         push_refused = 0
-        # Everything below reads and writes dest_folder, which may be a slow
-        # device: hold the per-drive lock so only one sync works it over.
+        # Everything below reads and writes dest_folder, which may be a slow device: hold the per-drive
+        # lock so only one sync works it over.
         drive_lock = get_drive_io_lock(dest_folder)
         drive_lock.acquire()
         try:
@@ -844,12 +739,7 @@ class SyncClientWorker:
             local_files = filter_audio_files(dest_folder)
             local_files_map = {f.name: f for f in local_files}
 
-            # The files this machine made since its last sync that its host has never seen. Only a
-            # Mirror chain has a use for them: they are exactly the files this sync is about to delete
-            # out of this folder to match the host, and asking about them here - before the deletion
-            # pass, and not after it - is the difference between "you made four tracks and they are
-            # gone" and "you made four tracks; your host has them now". An Additive chain keeps them
-            # whatever happens, so it is never interrupted with this at all.
+            # The files this machine made since its last sync that its host has never seen.
             if deletion_mode == 'mirror' and push_confirm_cb is not None:
                 new_here = [name for name in files_since_last_sync(chain_config, local_files_map)
                             if name not in host_files_map]
@@ -876,10 +766,9 @@ class SyncClientWorker:
                             # - is decided by the answer to that question rather than by this one.
                             return False, push_note, pushed, 0
                         # The host has just taken some of these files, so the index this sync is holding
-                        # is out of date in the one way that costs files: the tracks that landed a moment
-                        # ago are still listed as things the host does not offer, and the deletion pass
-                        # below would delete them from here for no reason at all. Both sides are read
-                        # again before anything is removed.
+                        # is out of date in the one way that costs files: the tracks that landed a
+                        # moment ago are still listed as things the host does not offer, and the
+                        # deletion pass below would delete them from here for no reason at all.
                         if status_cb:
                             status_cb("Re-reading the host's index after the push...")
                         refreshed, refreshed_unreadable, refresh_error = SyncClientWorker._host_index(sock)
@@ -906,15 +795,8 @@ class SyncClientWorker:
                     except Exception:
                         pass
 
-            # Everything Mirror mode would delete, listed before a single file is removed. Only a
-            # Mirror chain deletes at all, so an Additive chain never reaches the question, and a
-            # removable-media sync (which pulls from here but writes to a drive) is handed neither the
-            # decision callback nor a confirm_cb and so is never held up asking either.
-            #
-            # A host that could not read part of its folder is left with nothing to delete here. Its list
-            # is short by the number of recordings it could not stat or could not hash, and a track that is
-            # missing from a short list is not a track the host stopped offering - deleting it would take a
-            # recording off this PC that the host still holds, and the next sync would pull it straight back.
+            # Everything Mirror mode would delete, listed before a single file is removed. A host that
+            # could not read part of its folder is left with nothing to delete here.
             doomed = [name for name in local_files_map if name not in host_files_map] \
                 if deletion_mode == 'mirror' else []
             if doomed and index_unreadable:
@@ -947,10 +829,7 @@ class SyncClientWorker:
                             sock, chain_config, dest_folder, f"{host_ip}:{host_port}", status_cb,
                             progress_cb, restore_code_cb)
                         # The swap is an answer to the question, and the one answer that changes what
-                        # the rest of this sync does. Nothing is deleted here, and nothing is pulled
-                        # from a host that has just been rebuilt out of this folder: the two ends match
-                        # by construction, and a download pass over them would be a pass over files
-                        # that are already the same.
+                        # the rest of this sync does.
                         return ok, note, sent, 0
                     elif decision == SYNC_DECISION_RESTORE:
                         # The box this app builds has a Restore Host button but the worker was given
@@ -970,8 +849,8 @@ class SyncClientWorker:
                 elif confirm_cb is not None:
                     if status_cb:
                         status_cb(f"Host no longer offers {len(doomed)} local track(s) - asking before deleting...")
-                    # The host gives up on an idle connection after 30 seconds, so the connection
-                    # is kept warm for as long as the user takes.
+                    # The host gives up on an idle connection after 30 seconds, so the connection is
+                    # kept warm for as long as the user takes.
                     keepalive = _HostKeepalive(sock)
                     keepalive.start()
                     try:
@@ -987,8 +866,7 @@ class SyncClientWorker:
                 else:
                     # Nobody is here to ask. This is the call shape every earlier build of this program
                     # used, and the one the USB half still calls: no decision callback, no confirm
-                    # callback, and a chain that deletes the way it always has. A sync that cannot put a
-                    # question on screen must not quietly turn into a sync that deletes nothing.
+                    # callback, and a chain that deletes the way it always has.
                     _remove_offered_no_more(doomed)
 
 
@@ -1073,18 +951,7 @@ class SyncClientWorker:
                    push_code_cb: Optional[Callable[[str], Optional[str]]] = None
                    ) -> Tuple[bool, str, int, int]:
         """Push this chain's own new files up to its host, because somebody asked for that.
-
-        The button on a Mirror chain's card runs this. It is the same door an ordinary sync walks
-        through - reach the host, name this chain, read the host's index - followed by the same test the
-        middle of a sync runs: which files are here, are newer than the last sync, and not on the host.
-        The only difference is that the question a sync asks in passing is not asked here, because
-        pressing the button is the answer.
-
-        Nothing is pulled, nothing is deleted, and nothing the host already holds is replaced. A chain
-        that is not a Mirror chain is turned away at the door: an Additive chain is never going to lose
-        these files, so it has no reason to send them anywhere.
-
-        Returns (ok, what to report, how many were written, how many the host refused).
+        The button on a Mirror chain's card runs this.
         """
         sync_code = str(chain_config.get('sync_code', ''))
         dest_folder = Path(chain_config.get('folder_path', ''))
@@ -1193,12 +1060,7 @@ class ClientSyncThread(QThread):
 
 class HostConfigFetchThread(QThread):
     """One chain's host, asked for its settings, on a thread of its own.
-
-    Deliberately not a mode of ClientSyncThread. A sync moves tracks, reports counts of what it moved
-    and deletes, and finishes the chain's own record; this moves no files, writes nothing to this
-    machine, and hands back one machine's settings for a window to decide about. Keeping them apart is
-    also what keeps a settings import out of the bookkeeping a running sync needs - a card showing
-    "[12/40] (30%)" is a card about files, and nothing here moves one.
+    Deliberately not a mode of ClientSyncThread.
     """
     status_signal = Signal(str)
     # (ok, what to report, the settings that arrived). The third is None whenever the first is False.
@@ -1212,4 +1074,3 @@ class HostConfigFetchThread(QThread):
         ok, message, payload = SyncClientWorker.fetch_config(
             self.chain_config, status_cb=lambda txt: self.status_signal.emit(txt))
         self.finished_signal.emit(ok, message, payload)
-

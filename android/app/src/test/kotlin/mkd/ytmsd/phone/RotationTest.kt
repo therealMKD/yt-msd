@@ -2,36 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // The phone's screen, changed under a playing app.
-//
-// A phone rebuilds the window it is showing whenever its screen changes - turned sideways, split on the
-// screen with another app, put in dark mode, given a bigger font, a keyboard, a different language. That is
-// the phone's normal behaviour, not a failure, and an app that owns its player inside the window takes the
-// sound away in the middle of a track on every one of those and builds a second player behind it. This
-// suite is the phone's screen changed under the app while it is playing, on Robolectric, with a player that
-// counts what it was asked to do and makes no sound:
-//
-//   R1  the manifest hands the window the screen's *size*, and hands its words and theme back to the phone;
-//   R2  a rotation leaves the window standing on the same player, unreleased, on the page it was on;
-//   R3  a rotation does not start the last stream a second time;
-//   R4  a screen that came back does not start it a second time either - the same flow, the same rule;
-//   R5  the row, the shuffle and the square come back across a window that really is rebuilt;
-//   R6  so does the page a person was standing on, and the words in its search box;
-//   R7  the player goes when the person leaves the app, and not when the phone rebuilds the window;
-//   R8  a window that goes away takes its reports off the player, so it stops writing a window that is gone;
-//   R9  a window rebuilt on the same view-model does not replace the connection or re-arm the timer;
-//   R10 the last order a person pressed is not pressed again by the window that comes back, and the next
-//       press a person makes is;
-//   R11 a window rebuilt for a new screen does not touch the sound it is playing - no pause, no stop, no
-//       release, no second play - and leaving the app touches it only when the phone is not showing the
-//       playback notification: a phone that is showing it has asked to be listened to with the app out of
-//       the way, so the sound goes on and the notification is what the person presses;
-//   R12 a window the phone has made short - a screen split with another app, a foldable's half, a desktop
-//       window on a phone - the same window, the same player, the same track, the same row, the same shuffle
-//       and the same search words, with the bar a band across the bottom and the list the rest.
-//
-// The player is a `CountingPlayer` handed to the window through the view model's own seam, because what is
-// being measured is "was `prepare()` with `playWhenReady` called again", and no check should have to put a
-// decoder, a file and a speaker on this machine to read it.
 package mkd.ytmsd.phone
 
 import android.content.Context
@@ -67,10 +37,9 @@ class RotationTest {
 
     /**
      * Every check starts on a phone that has never played.
-     *
-     * The player, the queue and the shuffle belong to the phone and not to the window - that is the whole
-     * point of the checks in this suite - so a check that did not clear them would start on the sound and
-     * the standing the check before it left behind.
+     * The player, the queue and the shuffle belong to the phone and not to the window - that is the
+     * whole point of the checks in this suite - so a check that did not clear them would start on the
+     * sound and the standing the check before it left behind.
      */
     @Before
     fun startOnAnIdlePhone() {
@@ -198,35 +167,22 @@ class RotationTest {
             .substringBefore('"')
             .split('|')
             .map { it.trim() }
-        // The four the platform names for "do not rebuild this window for a change of the screen's size".
-        // The rotation is not among them: the app is portrait-only, so the phone is not asked to rebuild the
-        // window for a turn - it is asked not to turn the window at all (see `MainActivity.onCreate`).
-        // rotation, split-screen, a foldable unfolding and the keyboard. This window is framework views laid
-        // with weights in a frame that takes the insets, so a re-layout is all a new size needs from it, and
-        // handling the size changes is what keeps a phone going sideways from taking the sound, the row, the
-        // shuffle and the page away in the middle of a track.
+        // The four the platform names for "do not rebuild this window for a change of the screen's
+        // size".
         val size = listOf(
             "screenSize", "screenLayout", "smallestScreenSize", "keyboardHidden",
         )
         assertEquals("the window does not handle the screen's size changes, in the order the manifest declares: " +
             handled, size, handled)
-        // The words and the theme are handed back to the phone, and the reason is that this window overrides
-        // no `onConfigurationChanged`. A window that declares the language, its direction, the font size,
-        // light-and-dark or the density and reacts to none of them keeps a screen it is no longer on - dp
-        // metrics, insets and theme resources resolved for the screen it was built on, handed to it as a
-        // *partial* update on the platform's explicit expectation that the app reacts. Asking for a rebuild
-        // is the answer for a change a window has no handling for, and rebuilding is safe now: R2, R5, R7,
-        // R9, R10 and R11 are the proof, and the phone that plays a track through them is the point.
+        // The words and the theme are handed back to the phone, and the reason is that this window
+        // overrides no `onConfigurationChanged`.
         val handedBack = listOf("locale", "layoutDirection", "fontScale", "uiMode", "density")
         assertTrue(
             "the window handles changes it has no onConfigurationChanged for - a window that handles a change " +
                 "it does not react to keeps the screen it was built on: " + handled,
             handled.none { it in handedBack },
         )
-        // The app is built for a phone standing up, and the manifest is where it says so. The window asks the
-        // same of its own accord on its first frame, because from Android 16 the manifest's portrait request
-        // is advisory in a foldable's flex mode, in a freeform window and on a screen the person has set to
-        // force rotation - `SCREEN_ORIENTATION_LOCKED` is the request that keeps a window where it opened.
+        // The app is built for a phone standing up, and the manifest is where it says so.
         val asked = Regex("android:screenOrientation=\"([^\"]+)\"").find(manifestText())?.groupValues?.get(1)
         assertEquals("the manifest does not ask the phone to keep the window standing up", "portrait", asked)
     }
@@ -277,9 +233,9 @@ class RotationTest {
         val scene = opened()
         scene.playSearchRow(0)
 
-        // The screen going and coming back, and a switch to another app and back, are the same pair of stops
-        // for the window's watchers: they are cancelled at STOP and started again at START, and every value
-        // standing on a flow is handed to them again as they start.
+        // The screen going and coming back, and a switch to another app and back, are the same pair of
+        // stops for the window's watchers: they are cancelled at STOP and started again at START, and
+        // every value standing on a flow is handed to them again as they start.
         scene.controller.pause().stop()
         settle()
         scene.controller.start().resume()
@@ -326,8 +282,8 @@ class RotationTest {
     fun `the page a person was on, and the words in its search box, come back`() {
         val scene = opened()
         scene.standOnFiles("one.mp3", "two.mp3")
-        // The list's search box is the player page's own, so the words are typed there and the person then
-        // goes to the Sync page - the page the rebuild has to put back on the screen.
+        // The list's search box is the player page's own, so the words are typed there and the person
+        // then goes to the Sync page - the page the rebuild has to put back on the screen.
         scene.window.searchButton.performClick()
         settle()
         scene.window.searchField.setText("one")
@@ -355,15 +311,15 @@ class RotationTest {
     fun `the player goes when the person leaves the app, and not when the phone changes the screen`() {
         val scene = opened()
 
-        // A screen change is the window re-laying itself out (R1, R2): the sound is the same sound on the
-        // other side of it, so nothing is put away.
+        // A screen change is the window re-laying itself out (R1, R2): the sound is the same sound on
+        // the other side of it, so nothing is put away.
         scene.controller.configurationChange()
         settle()
         assertEquals("a screen change put the player away", 0, scene.player.releases)
         assertSame("a screen change built a second player", scene.player, scene.model.playerForChecks())
 
-        // Leaving is the other thing, and it is the only one that puts the player away: the sound ends with
-        // the app, and the decoder and the phone's audio focus go with it.
+        // Leaving is the other thing, and it is the only one that puts the player away: the sound ends
+        // with the app, and the decoder and the phone's audio focus go with it.
         scene.window.finish()
         settle()
         scene.controller.destroy()
@@ -453,19 +409,14 @@ class RotationTest {
         val standing = playRow(scene, 1)
         val index = window.queueIndexForTest()
 
-        // The real tear-down-and-rebuild on a configuration change. The manifest hands the phone the words
-        // and the theme (R1), so a language, a font size, light-and-dark, a density - and a screen the
-        // window cannot lay for - come to it as a rebuild: this window is finished, a new one is built on
-        // the same view-model, and the person has pressed nothing.
+        // The real tear-down-and-rebuild on a configuration change.
         scene.controller.recreate()
         settle()
 
         val after = scene.window
         assertNotSame("a window rebuilt for a new screen is the same window object", window, after)
         assertFalse("the rebuilt window is not alive on the new screen", after.isFinishing)
-        // The line the landscape report turns on. `onStop` runs on a window being torn down to be built
-        // again, and a pause there is the app stopping a track for a person who pressed nothing - which is
-        // what a phone going sideways used to do mid-track.
+        // The line the landscape report turns on.
         assertEquals("a window rebuilt for a new screen paused the track the person was listening to",
             0, scene.player.pauses)
         assertEquals("a window rebuilt for a new screen stopped the track", 0, scene.player.stops)
@@ -478,14 +429,10 @@ class RotationTest {
         assertEquals("the rebuilt window left reports writing the window that went away",
             0, window.openPlayerHooksForChecks())
 
-        // The control, in the real framework, on the same window and the same player: leaving the app is the
-        // other thing, and the count that goes with it belongs to it. Both sides of the guard are real here,
-        // so the check above cannot be satisfied by an `onStop` that pauses nothing at all.
-        //
-        // A phone that is showing the playback notification has said it wants to be listened to with the app
-        // out of the way, so the sound that goes on playing is the one thing that was asked for, and the
-        // window that is gone does not touch it. A phone that is not showing it has asked for nothing of that
-        // kind, and its own `onStop` puts the player away - the check above this one is that case.
+        // The control, in the real framework, on the same window and the same player: leaving the app
+        // is the other thing, and the count that goes with it belongs to it. Both sides of the guard
+        // are real here, so the check above cannot be satisfied by an `onStop` that pauses nothing at
+        // all.
         scene.controller.pause().stop()
         settle()
         assertEquals(
@@ -503,18 +450,17 @@ class RotationTest {
         val scene = opened()
         scene.standOnFiles("one.mp3", "two.mp3", "three.mp3")
         val window = scene.window
-        // The app asked the phone to keep this window standing up, and the check puts it on a window that is
-        // short rather than sideways: the shape a screen split with another app, a foldable's half and a
-        // desktop window on a phone all give. The rule the window lays for itself is a height, and not a
-        // direction - which is what it has to be, now the window is not asked to turn.
+        // The app asked the phone to keep this window standing up, and the check puts it on a window
+        // that is short rather than sideways: the shape a screen split with another app, a foldable's
+        // half and a desktop window on a phone all give.
         assertEquals("the app did not ask the phone to keep this window standing up",
             ActivityInfo.SCREEN_ORIENTATION_LOCKED, window.requestedOrientation)
         assertTrue("the window did not open on the short screen the check put it on",
             window.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         val standing = playRow(scene, 1)
-        // The words typed into the search box are the standing file's own name, so the list left on the screen
-        // is the one row the bar stands on: the shape a person gets when they type the name of the song they
-        // are hearing, and the shape a rebuild has to come back in.
+        // The words typed into the search box are the standing file's own name, so the list left on the
+        // screen is the one row the bar stands on: the shape a person gets when they type the name of
+        // the song they are hearing, and the shape a rebuild has to come back in.
         window.searchButton.performClick()
         settle()
         window.searchField.setText(standing.substringBefore("."))
@@ -523,8 +469,8 @@ class RotationTest {
         settle()
         assertEquals("the bar is not standing on the file its row names", standing, window.standingForChecks())
 
-        // The phone reports its sideways screen to the window - the change the manifest declares, which is
-        // the change this window lays for itself.
+        // The phone reports its sideways screen to the window - the change the manifest declares, which
+        // is the change this window lays for itself.
         scene.controller.configurationChange()
         settle()
 
@@ -548,9 +494,7 @@ class RotationTest {
         assertEquals("the sideways window's list has lost its checked row", 0, after.checkedRowForChecks())
 
         // The shape of the bar on the sideways screen, measured in pixels with the page laid out at the
-        // sideways screen's size: the bar is a band across the bottom and the list takes the rest. A
-        // landscape screen is the screen where a bar that kept a portrait window's height would take the
-        // whole window, so this is where the check that it does not have its teeth.
+        // sideways screen's size: the bar is a band across the bottom and the list takes the rest.
         assertTrue("the window is not on the sideways screen it opened on",
             after.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         val sidewaysWidth = 800.dp()
@@ -560,9 +504,10 @@ class RotationTest {
         val listHeight = after.trackList.measuredHeight
         val newsHeight = after.statusBlock.measuredHeight
         assertTrue("the bar has no height on the sideways screen: $barHeight", barHeight > 0)
-        // The duration numbers give up the line of their own to the sideways window's budget and stand at the
-        // right end of the row of controls, the line the desktop itself writes them on: the third line the bar
-        // would otherwise take is a row of files the person looking at the list above it does not get.
+        // The duration numbers give up the line of their own to the sideways window's budget and stand
+        // at the right end of the row of controls, the line the desktop itself writes them on: the
+        // third line the bar would otherwise take is a row of files the person looking at the list
+        // above it does not get.
         assertSame("the sideways bar gave the duration numbers a third line of its own",
             scene.bar().controlRow, scene.bar().readoutRow.parent)
 

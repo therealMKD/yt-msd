@@ -2,22 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // The app's one toggle, drawn as a phone's own settings screens draw a thing with two sides.
-//
-// The framework's `Switch` is a groove with a knob standing above it: the knob is taller than the groove, the
-// groove is thin, and both are painted with the theme's accent - which is the shape that makes a screen of
-// Android switches read as Android's, and the look the person asked to be away from. The shape asked for is the
-// one every phone's own settings page uses: a body, and a circle the body's own height, the circle standing at
-// one end of the body and at the other end when the thing is on, the body the app's accent when it is and the
-// groove's grey when it is not.
-//
-// The framework cannot be asked for that shape. Putting a knob *inside* its body is the setting
-// `setThumbTrack`, and `setThumbTrack`, `setThumb` and `setTrack` are not in the public API - `javap` on
-// `android-36`'s `android.jar` answers `setThumbDrawable`, `setTrackDrawable` and `setSplitTrack`, and no
-// thumb-track - and with only the public API a knob is drawn travelling the whole width of a groove and ending
-// outside it. So the shape is drawn here, on the framework's own widget: [ToggleSwitch] is a `Switch`, it keeps
-// its label, its press, its checked state, its `Switch` accessibility class and the watcher that puts a tick
-// where the model ended up, it draws no framework groove and no framework knob (both are put away, which is
-// public API), and it draws the body and the circle named below in their place.
 package mkd.ytmsd.phone
 
 import android.animation.ValueAnimator
@@ -33,9 +17,9 @@ import kotlin.math.abs
 
 /**
  * The app's toggle: a body, and a circle the body's own height.
- *
- * Built the way the app's bar and tab strip are built - a framework view, painted from [DesktopPalette], with
- * nothing new asked of the platform and nothing new added to the window beside this one class.
+ * Built the way the app's bar and tab strip are built - a framework view, painted from
+ * [DesktopPalette], with nothing new asked of the platform and nothing new added to the window beside
+ * this one class.
  */
 class ToggleSwitch(context: Context) : Switch(context) {
 
@@ -45,10 +29,8 @@ class ToggleSwitch(context: Context) : Switch(context) {
 
         /**
          * The body's height, in dp - and the circle's diameter, which is the same number.
-         *
-         * The circle is the body's size and not a size of its own: it fills the body from its top edge to its
-         * bottom edge, which is the thing that says a toggle is drawn and not themed. The framework's knob is
-         * taller than its groove; this pair has no taller and no shorter.
+         * The circle is the body's size and not a size of its own: it fills the body from its top edge
+         * to its bottom edge, which is the thing that says a toggle is drawn and not themed.
          */
         const val TRACK_HEIGHT_DP = 27f
 
@@ -86,11 +68,8 @@ class ToggleSwitch(context: Context) : Switch(context) {
     private var progress = 0f
 
     /**
-     * The colour the body is drawn in: the app's accent with the setting on, the groove's grey with it off,
-     * and the desktop's disabled grey with nothing to switch.
-     *
-     * The accent is the app's accent - the colour the bar, the tabs and the volume dial are painted with - and
-     * not the theme's, so a switch that is on is the same colour as the thing it has just switched on.
+     * The colour the body is drawn in: the app's accent with the setting on, the groove's grey with it
+     * off, and the desktop's disabled grey with nothing to switch.
      */
     fun bodyColour(): Int = when {
         !isEnabled -> DesktopPalette.DISABLED
@@ -99,9 +78,10 @@ class ToggleSwitch(context: Context) : Switch(context) {
     }
 
     init {
-        // The framework's own shape is put away: no groove, no knob, and no `ON`/`OFF` word inside a body that
-        // is drawn here. The press, the checked state, the watcher and the accessibility class stay the
-        // framework's, so a switch drawn this way is pressed, read and answered exactly as the framework's is.
+        // The framework's own shape is put away: no groove, no knob, and no `ON`/`OFF` word inside a
+        // body that is drawn here. The press, the checked state, the watcher and the accessibility
+        // class stay the framework's, so a switch drawn this way is pressed, read and answered exactly
+        // as the framework's is.
         setTrackDrawable(null)
         setThumbDrawable(null)
         showText = false
@@ -109,12 +89,12 @@ class ToggleSwitch(context: Context) : Switch(context) {
         textOff = ""
         switchPadding = 0
         thumbTextPadding = 0
-        // The body's height is the shape's. The switch is not a press with a caption and is not drawn at the
-        // 36 dp those are ([Rounded.PRESS_HEIGHT_DP]); the 44 dp it rides in is the row the page gives it, and
-        // the body is centred in that row.
+        // The body's height is the shape's. The switch is not a press with a caption and is not drawn
+        // at the 36 dp those are ([Rounded.PRESS_HEIGHT_DP]); the 44 dp it rides in is the row the page
+        // gives it, and the body is centred in that row.
         minHeight = bodyHeightPx
-        // A `TextView` puts its text at the top of the space it is given; the word naming the setting rides on
-        // the body's middle line instead.
+        // A `TextView` puts its text at the top of the space it is given; the word naming the setting
+        // rides on the body's middle line instead.
         gravity = Gravity.CENTER_VERTICAL
     }
 
@@ -123,8 +103,9 @@ class ToggleSwitch(context: Context) : Switch(context) {
         super.getCompoundPaddingRight() + bodyWidthPx + px(LABEL_GAP_DP)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // The label is measured with the room the body takes, which [getCompoundPaddingRight] adds; the height
-        // is asked for on its own - the body's height, the view's minimum, or the word, whichever is tallest.
+        // The label is measured with the room the body takes, which [getCompoundPaddingRight] adds; the
+        // height is asked for on its own - the body's height, the view's minimum, or the word,
+        // whichever is tallest.
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         setMeasuredDimension(
             measuredWidth,
@@ -156,9 +137,9 @@ class ToggleSwitch(context: Context) : Switch(context) {
         val from = progress
         val to = if (checked) 1f else 0f
         if (from == to) return
-        // A switch built already in the state it is drawn in - the state read from the setting when the page
-        // is made - is drawn standing there. The circle is only moved by a press, which is the only time the
-        // move is worth seeing.
+        // A switch built already in the state it is drawn in - the state read from the setting when the
+        // page is made - is drawn standing there. The circle is only moved by a press, which is the
+        // only time the move is worth seeing.
         if (!isAttachedToWindow) {
             progress = to
             invalidate()

@@ -1,12 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The two things the window makes sound with: a player that asked the phone for the right to make sound, and a
-// volume bar on the phone's own media volume. Both were broken on the first run on a real device - music at a
-// quarter of its volume that stopped at the first system sound, and no volume control in the app at all - and
-// neither is visible in a protocol check, so they are checked here. The player's half of this file also covers
-// what the player tells the phone it can be asked to do, because the arrows on the phone's own bar are drawn
-// out of that answer and nothing else.
+// The two things the window makes sound with: a player that asked the phone for the right to make
+// sound, and a volume bar on the phone's own media volume.
 package mkd.ytmsd.phone
 
 import android.content.Context
@@ -61,8 +57,9 @@ class PhonePlayerTest {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val player = PhonePlayer(activity)
         try {
-            // USAGE_MEDIA with MUSIC content is what the phone treats as music: the thing it lets play at full
-            // volume, the thing it ducks under a notification, and the thing it hands back afterwards.
+            // USAGE_MEDIA with MUSIC content is what the phone treats as music: the thing it lets play
+            // at full volume, the thing it ducks under a notification, and the thing it hands back
+            // afterwards.
             assertEquals(AudioAttributes.USAGE_MEDIA, player.exo.audioAttributes.usage)
             assertEquals(AudioAttributes.CONTENT_TYPE_MUSIC, player.exo.audioAttributes.contentType)
         } finally {
@@ -90,8 +87,8 @@ class PhonePlayerTest {
         volume.setLevel(-4)
         assertEquals(0, volume.level)
 
-        // The phone's volume moves the app's bar. The hardware keys, a headset and a system slider all say so
-        // on this broadcast, and the bar has to listen.
+        // The phone's volume moves the app's bar. The hardware keys, a headset and a system slider all
+        // say so on this broadcast, and the bar has to listen.
         var seen = -1
         val watch = volume.follow { level -> seen = level }
         try {
@@ -143,16 +140,13 @@ class PhonePlayerTest {
             player.release()
         }
 
-        // The arithmetic the boost is made of: 16-bit samples scaled by thirty percent, with the top of the
-        // range held rather than wrapped. This is the code the player's audio sink runs on every sample of
-        // every track, between the decoder and the phone's audio track - which is what "before the volume
-        // applies" means, and the only place a player is allowed to make a track louder than the phone's dial.
+        // The arithmetic the boost is made of: 16-bit samples scaled by thirty percent, with the top of
+        // the range held rather than wrapped.
         val gain = GainAudioProcessor(1.30f)
         val shape = gain.configure(AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT))
         // `configure` parks the format in the *pending* pair; `flush` is what makes it the format the
-        // processor reads while it works, and a player calls flush before it feeds a processor any bytes.
-        // A check that skips the flush hands the processor `NOT_SET`, and it passes audio through - which is
-        // the correct behaviour for a processor that has not been told what it is being fed.
+        // processor reads while it works, and a player calls flush before it feeds a processor any
+        // bytes.
         gain.flush()
         val samples = intArrayOf(0, 1000, -1000, 20000, -20000, 32767, -32768)
         val inBuffer = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -190,8 +184,8 @@ class PhonePlayerTest {
         assertEquals("full scale is held, not wrapped", Int.MIN_VALUE, deepOut.int)
         deep.reset()
 
-        // A format the processor does not read is handed over untouched - a player must still play audio
-        // this code cannot scale, and silence from a decoder is not an option.
+        // A format the processor does not read is handed over untouched - a player must still play
+        // audio this code cannot scale, and silence from a decoder is not an option.
         val untouched = GainAudioProcessor(1.30f)
         untouched.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_8BIT))
         untouched.flush()
@@ -199,8 +193,9 @@ class PhonePlayerTest {
         raw.put(byteArrayOf(1, 2, 3, 4))
         raw.flip()
         untouched.queueInput(raw)
-        // `getOutput()` is a hand-over, not a peek: Media3's implementation returns the filled buffer and
-        // puts an empty one back in its place, so a check takes the output once and reads it from there.
+        // `getOutput()` is a hand-over, not a peek: Media3's implementation returns the filled buffer
+        // and puts an empty one back in its place, so a check takes the output once and reads it from
+        // there.
         val untouchedOut = untouched.output
         assertEquals("an encoding this code does not read must come out the same size it went in",
             4, untouchedOut.remaining())
@@ -230,10 +225,7 @@ class PhonePlayerTest {
         )
 
         // The pipeline and the codec's buffer pool hand the buffer the player just produced back to the
-        // processor as its next input - the same object. A processor that writes into the buffer it is
-        // reading throws here (`The source buffer is this buffer`, which is what the emulator caught on its
-        // first buffer of audio), and a processor that reads and writes the same bytes compounds the gain
-        // within one pass - 1.30 becoming 1.69, then 2.20, a track turned up to a wall of clipping.
+        // processor as its next input - the same object.
         out.flip()
         gain.queueInput(out)
         val out2 = gain.output
@@ -245,10 +237,8 @@ class PhonePlayerTest {
         )
         gain.reset()
 
-        // A processor with nothing to add says the pipeline can skip it, which is how Media3 keeps an idle
-        // processor out of the audio path. `BaseAudioProcessor.isActive()` answers whether the processor has a
-        // format to work on, and the pipeline asks after `configure`, so these are configured before they are
-        // asked - the same order the player's sink uses.
+        // A processor with nothing to add says the pipeline can skip it, which is how Media3 keeps an
+        // idle processor out of the audio path.
         val format = AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT)
         val idle = GainAudioProcessor(1.00f)
         idle.configure(format)
@@ -270,16 +260,17 @@ class PhonePlayerTest {
     fun `the phone's own arrows are offered, and they walk the app's list`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val player = PhonePlayer(context)
-        // The process is put back to a phone that has never played, so a press the phone's bar makes moves the
-        // list and nothing else: with no player and no window, `sessionNext` is the walking of the queue.
+        // The process is put back to a phone that has never played, so a press the phone's bar makes
+        // moves the list and nothing else: with no player and no window, `sessionNext` is the walking
+        // of the queue.
         PhonePlayback.resetForChecks()
         PhonePlayback.queue.reseed(listOf("one.mp3", "two.mp3", "three.mp3"))
         PhonePlayback.queue.selectAt(0)
         val session = AppSessionPlayer(player.exo)
         try {
-            // The bar in the shade and the controls on the lock screen are drawn out of these answers and
-            // nothing else. A player that does not say it can skip is shown as one play button over a folder
-            // the person cannot walk without unlocking the phone and finding the app.
+            // The bar in the shade and the controls on the lock screen are drawn out of these answers
+            // and nothing else. A player that does not say it can skip is shown as one play button over
+            // a folder the person cannot walk without unlocking the phone and finding the app.
             assertTrue(session.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT))
             assertTrue(session.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS))
             assertTrue(session.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
@@ -287,8 +278,8 @@ class PhonePlayerTest {
             assertTrue(session.availableCommands.contains(Player.COMMAND_SEEK_TO_NEXT))
             assertTrue(session.availableCommands.contains(Player.COMMAND_SEEK_TO_PREVIOUS))
 
-            // And both spellings of the two steps walk the app's own list - the list with the other files in
-            // it, which is the one thing the player itself has never held.
+            // And both spellings of the two steps walk the app's own list - the list with the other
+            // files in it, which is the one thing the player itself has never held.
             session.seekToNextMediaItem()
             settle()
             assertEquals(1, PhonePlayback.queue.index)

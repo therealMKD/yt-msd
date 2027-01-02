@@ -20,48 +20,29 @@ UDP_BEACON_PORT = 63350
 
 SYNC_SOCKET_TIMEOUT = 12.0
 
-# How often a client pings its host while it has stopped to ask the user something. The host
-# reads the next command with a 30-second timeout (SyncHostServer._handle_client), so this has to
-# be comfortably shorter than that - and long enough that a question answered straight away costs
-# nothing. See _HostKeepalive in yt_msd.sync.client.
+# How often a client pings its host while it has stopped to ask the user something. The host reads the
+# next command with a 30-second timeout (SyncHostServer._handle_client), so this has to be comfortably
+# shorter than that - and long enough that a question answered straight away costs nothing.
 SYNC_CONFIRM_PING_INTERVAL = 10.0
 
-# How long after a machine comes up as a host it tells its clients to fetch. A chain whose host
-# and whose client are both starting - after a reboot, or after both machines are switched on
-# together - has a client whose own startup check runs long before the host is listening, and that
-# check has already been made and failed by the time the host is ready to be asked anything. This
-# is the host's side of the same moment: one message saying "I am here, run your normal sync",
-# rather than every client waiting out its own auto-sync interval to find out.
+# How long after a machine comes up as a host it tells its clients to fetch.
 HOST_UP_SYNC_REQUEST_DELAY_MS = 20000
 
-# How large a settings file a host is willing to put on the wire. A gui_config.json is a few
-# kilobytes of settings and lists, so this is nowhere near a real one; what it is near is a config
-# that has gone wrong - a saved session that has swallowed a whole search's worth of results, a file
-# somebody has pasted something into. A settings transfer is a JSON message rather than a streamed
-# file because there is nothing to stream, and a message has to arrive in memory whole before either
-# end can read it.
+# How large a settings file a host is willing to put on the wire.
 MAX_CONFIG_PAYLOAD_BYTES = 2_000_000
 
 SYNC_CHUNK_SIZE = 1024 * 1024
 
-# How long a restore code stays good on the host that shows it. The code is meant to be read off one
-# screen and typed into another machine by two people who are standing in the same room, so it needs
-# long enough to be read aloud and typed - and it must not sit on screen indefinitely, because while
-# it is open anybody at the client could be handed the one thing that lets them overwrite this
-# machine's hosted folder.
+# How long a restore code stays good on the host that shows it.
 SYNC_RESTORE_CODE_TIMEOUT = 180.0
 
-# How long each read of the swapped half of a chain may take. The ordinary socket timeout is a
-# handshake timeout: it assumes the next message is already on its way. During a rebuild the host is
-# hashing its own library before it answers, and a client is hashing its own before it sends the
-# index, and either of those is a slow drive doing a lot of work rather than a dead connection.
+# How long each read of the swapped half of a chain may take. The ordinary socket timeout is a handshake
+# timeout: it assumes the next message is already on its way.
 SYNC_RESTORE_HANDSHAKE_TIMEOUT = 300.0
 
-# The code a host shows when a client asks it to rebuild itself from that client. Four characters,
-# from an alphabet with the look-alikes taken out of it - no I, O, 0 or 1 - because it is read off
-# one screen and typed into another, usually out loud. It is deliberately not four digits: the number
-# a chain is found by is four digits, and a code that must never be confused with that one should not
-# look like it.
+# The code a host shows when a client asks it to rebuild itself from that client. Four characters, from
+# an alphabet with the look-alikes taken out of it - no I, O, 0 or 1 - because it is read off one screen
+# and typed into another, usually out loud.
 RESTORE_CODE_LENGTH = 4
 
 RESTORE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -69,10 +50,8 @@ RESTORE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 def restore_code_shape(text) -> Optional[str]:
     """A typed restore code in the shape it can be checked in, or nothing if it is not one.
-
     Uppercased, with the spaces and dashes somebody adds while copying four characters off a screen
-    taken back out. Anything else - the wrong length, a letter this code does not use, nothing at all
-    - is not a code, and is answered as that rather than sent along to be compared against one.
+    taken back out.
     """
     typed = str(text or '').strip().upper().replace(' ', '').replace('-', '')
     if len(typed) != RESTORE_CODE_LENGTH:
@@ -82,17 +61,13 @@ def restore_code_shape(text) -> Optional[str]:
     return typed
 
 
-# What a host calls itself when a client asks it "are you a yt-msd, and what are you hosting?"
-# before authenticating. The answer is what makes a scan able to tell a sync host from whatever
-# else happens to have a port open on a machine down the hall. See HELLO in yt_msd.sync.host.
+# What a host calls itself when a client asks it "are you a yt-msd, and what are you hosting?" before
+# authenticating. The answer is what makes a scan able to tell a sync host from whatever else happens to
+# have a port open on a machine down the hall. See HELLO in yt_msd.sync.host.
 DISCOVERY_APP_NAME = 'yt-msd'
 
-# A LAN search is a TCP handshake to every address on this machine's own networks, on the ports
-# the host server listens on. TCP rather than a UDP broadcast because it is the one path a sync
-# has already proved works on the network it runs on: broadcast traffic is dropped by most access
-# points, and Windows authorises the program for the TCP ports it listens on and not for a
-# broadcast port it only ever sends from. The numbers are the whole budget of one search - long
-# enough to cross a /24 twice, short enough that a search that finds nothing finishes.
+# A LAN search is a TCP handshake to every address on this machine's own networks, on the ports the host
+# server listens on.
 SCAN_CONNECT_TIMEOUT = 0.35
 SCAN_READ_TIMEOUT = 1.5
 SCAN_MAX_CONCURRENCY = 128
@@ -188,7 +163,7 @@ def get_local_ip() -> str:
 
 
 def get_broadcast_addresses() -> list:
-    """Returns a list of broadcast addresses: subnet-directed (e.g. 192.168.1.255) across all network adapters and global."""
+    """Returns a list of broadcast addresses: subnet-directed across all network adapters and global."""
     addrs = set()
     addrs.add('255.255.255.255')
     try:

@@ -1,18 +1,6 @@
 r"""A MusicBee start time that becomes a real cut, and every way it can refuse to.
-
-MusicBee's "start here" and "stop here" live in its library and not in the file, so the only
-way they ever reach a phone is by cutting the file. That is the most destructive thing this
-program does — it re-encodes a recording and takes part of it off — so what is held here is
-mostly the **refusal** half: the values that must not be cut on, and the report that must not
-be believed. The cut itself is run by this machine's real ffmpeg over real fixtures, so the
-durations below are measured out of the files that came back, not asserted about a command
-line.
-
-Nothing here needs MusicBee. The plugin's report is written by hand, in the shape the plugin
-writes it, and `yt_msd.audio.clip` is handed that file — which is the whole contract between
-the two halves, and the reason they can be built and tested apart.
-
-    python "GUI Source Code\GUI Test Suite\probe_clip.py"
+MusicBee's "start here" and "stop here" live in its library and not in the file, so the only way
+they ever reach a phone is by cutting the file.
 """
 import contextlib
 import io
@@ -50,9 +38,10 @@ FAILS = []
 
 
 def jpeg_bytes(seed, size=48):
-    """A real JPEG, noisy enough that nothing can pass it off by decoding a header. Written
-    here rather than borrowed, because this probe's point is a picture that comes back out of
-    an ffmpeg re-encode byte for byte."""
+    """A real JPEG, noisy enough that nothing can pass it off by decoding a header.
+    Written here rather than borrowed, because this probe's point is a picture that comes back out
+    of an ffmpeg re-encode byte for byte.
+    """
     random = Random(seed)
     image = Image.new("RGB", (size, size))
     pixels = image.load()
@@ -93,8 +82,9 @@ def tone(name, suffix, seconds=6):
 
 
 def put_cover(path, data):
-    """A cover written by mutagen directly, so a cut that keeps a picture is not being
-    checked against the same writer that reads it back."""
+    """A cover written by mutagen directly, so a cut that keeps a picture is not being checked against the
+    same writer that reads it back.
+    """
     if path.suffix.lower() == ".mp3":
         tags = ID3(str(path))
         tags["APIC:"] = APIC(encoding=0, mime="image/jpeg", type=3, data=data)
@@ -244,8 +234,9 @@ print("=== the plan: what gets cut, and what is left alone ===")
 
 
 def plan(path, start="", end="", duration=6.0):
-    """One row, planned with the duration supplied — so the boundary rules below are being
-    tested against a length, not against whatever ffprobe happens to say about a file."""
+    """One row, planned with the duration supplied — so the boundary rules below are being tested against
+    a length, not against whatever ffprobe happens to say about a file.
+    """
     return clip_mod.plan_clip({"path": path, "start": start, "end": end}, duration=duration)
 
 
@@ -398,9 +389,10 @@ spoken = io.StringIO()
 
 
 def answer_no(prompt):
-    """Answers the way a person who changed his mind does — and records what had already
-    been said at the moment the question was put, which is the only way to check that the
-    warning is read before the answer is given rather than after it."""
+    """Answers the way a person who changed his mind does — and records what had already been said at the
+    moment the question was put, which is the only way to check that the warning is read before the
+    answer is given rather than after it.
+    """
     asked.append(prompt)
     at_the_question.append(spoken.getvalue())
     return "n"
@@ -477,10 +469,7 @@ check("CP-74 asked where to put the queue with no report to go by, it names the 
 print()
 print("=== the cut, on more than one thread ===")
 
-# Every cut in this section is a real ffmpeg over a real file, run by the pass itself. What is under
-# test is not that ffmpeg can work twice at once - it can - but that the pass still plans once, asks
-# once, counts every file it was given and queues what it cut in the order it promised, when the
-# answers come back in no particular order at all.
+# Every cut in this section is a real ffmpeg over a real file, run by the pass itself.
 thread_files = [tone("thread_%d.mp3" % n, ".mp3") for n in (1, 2, 3)]
 thread_report = report([row(path, start=str(n + 1)) for n, path in enumerate(thread_files)],
                        name="threads.json")
@@ -515,7 +504,9 @@ real_clip_file = clip_mod.clip_file
 def flaky_cut(plan):
     """Stands in for the encoder so the awkward outcomes can be arranged on purpose: the second file
     fails, the first takes three times as long as the others, and the rest report the success the
-    real cut would have. Real failures take a broken library to arrange; this one takes a folder."""
+    real cut would have.
+    Real failures take a broken library to arrange; this one takes a folder.
+    """
     name = plan["path"].name
     if name == "flaky_2.mp3":
         return False, name, "ffmpeg said no"
@@ -547,8 +538,9 @@ check("CP-78 and the queue handed back to MusicBee is in the order the files wer
 
 
 def raising_cut(plan):
-    """The one outcome a pool of threads must never be allowed to produce: a file that raises on the
-    way out, and so never comes back as either cut or failed."""
+    """The one outcome a pool of threads must never be allowed to produce: a file that raises on the way
+    out, and so never comes back as either cut or failed.
+    """
     if plan["path"].name == "flaky_1.mp3":
         raise RuntimeError("the encoder fell over")
     plan["cut_duration"] = 4.0
@@ -577,6 +569,3 @@ if FAILS:
         print("  " + label)
     sys.exit(1)
 sys.exit(0)
-
-
-

@@ -1,53 +1,6 @@
 """A phone's whole conversation with a host, proved before there is a phone.
-
-`docs/sync-protocol.md` writes down what a new endpoint has to speak, and this suite is what proves the
-document is true of the program that answers it. A phone is a client with no chain configuration, no
-window, no Qt and no Python: everything it can do is what `yt_msd.sync.wire` does, and every one of those
-moves is driven here against a real `SyncHostServer` over a real socket.
-
-  PW1 - PW8    the wire layer speaks no Qt, and `protocol.py` names the words `host.py` speaks
-  PW9 - PW14   the discovery a phone runs: a `HELLO` scan across addresses, and what a host may say
-  PW15 - PW21  the whole offline-playback session: AUTH, GET_INDEX, PULL_FILE, GET_CONFIG, PING
-  PW22 - PW26  the refusals at the door a phone must read as refusals, and a keepalive that hands the
-               socket back clean
-  PW27 - PW31  the whole Restore Host exchange - requested, taken away, wrong code, given up, rebuilt
-  PW32 - PW36  a Push, with a code and without one, and the host keeping its own copy of a name it holds
-  PW37 - PW39  the recorded session compared with `fixtures/protocol/phone_session.json`, the shapes the
-               wire promises, and the fixture folders gone again
-  PW40 - PW49  a pull that names no shape, answered key for key as it was always answered, and the small
-               copies a host with ffmpeg makes for a phone: the 128k and 96k shapes with their own names,
-               sizes, checksums and bytes, the host's conversion cache, the refusals, and what a host with
-               no ffmpeg says
-  PW51 - PW57  how long a small copy lives: the half-hour window, the sweep that takes an idle entry and
-               the half-written file a killed conversion left behind, the touch a cache hit writes so a
-               phone working through a library is not pulled out from under, and the names a sweep is
-               allowed to delete
-  PW58 - PW61  the cover a recording carries: it travels into the small copy it is converted to, byte for
-               byte, and a recording that carries none is converted without one
-  PW62 - PW65  the recipe written into every cache name, so the copies an older recipe made are not the
-               answers this host gives, and the sweep that throws those entries away on the way in
-  PW66 - PW70  what a conversion may and may not hold: no cache lock across an ffmpeg run, one conversion
-               between two askers of one recording, a clear that leaves a running `.part` alone, a prefetch
-               on a handful of lanes that stops when its connection goes
-
-Recipe, and it is the one suite in this folder that is different: this suite does not copy
-`GUI Source Code/yt-msd-gui.pyw` and does not use `harness_seam.py`. A phone speaks to the `yt_msd`
-package and not to the GUI, so what is under test is the package boundary itself -
-`yt_msd.sync.wire`, `yt_msd.sync.host` and `yt_msd.sync.protocol`, imported as the modules a phone's
-equivalent would import. Nothing here replaces anything in the entry point, which is all the seam is for.
-
-Two boundaries, and they are the ones probe_sync draws for the same reasons:
-
-  - Sockets are on 127.0.0.1 only, and `SyncHostServer.start()` is never called: binding
-    `SYNC_PORT_START..SYNC_PORT_END` could collide with a yt-msd genuinely running on this machine. The
-    host is served on a listener bound to port 0 over loopback and its `_handle_client` is what answers.
-    No beacon is started, nothing is broadcast, and the scan in PW12 is handed its addresses by hand.
-  - Files live under `copy/phone_wire_fixture/`, rebuilt at the start of every run and deleted at the
-    end. No check touches a real device, the app's own config folder, or a real music library.
-
-Fixture files carry fixed timestamps and fixed bytes, which is what makes PW35 possible: a recorded
-session's index entries, sizes and checksums are the same on every machine, so the golden fixture is a
-recording of a real exchange and not a template of one.
+`docs/sync-protocol.md` writes down what a new endpoint has to speak, and this suite is what proves
+the document is true of the program that answers it.
 """
 import hashlib
 import json
@@ -86,9 +39,9 @@ def check(label, cond, detail=""):
         print(f"FAIL {label} {detail}")
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Fixtures: the two libraries, and the host that serves one of them
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 FIXTURE_ROOT = Path(HERE) / "copy" / "phone_wire_fixture"
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)
@@ -111,8 +64,10 @@ FIXED_MTIME = 1700000000.0
 
 
 def audio_file(folder, name, body, mtime=FIXED_MTIME):
-    """A file with an audio suffix and a fixed date. The contents are bytes rather than real audio, so
-    `read_metadata_tags` finds no tags in it - which is the sparse case a phone has to survive anyway."""
+    """A file with an audio suffix and a fixed date.
+    The contents are bytes rather than real audio, so `read_metadata_tags` finds no tags in it -
+    which is the sparse case a phone has to survive anyway.
+    """
     path = Path(folder) / name
     path.write_bytes(body)
     os.utime(path, (mtime, mtime))
@@ -135,8 +90,7 @@ for _n, _body in enumerate([b"pushed from the phone, first", b"pushed from the p
 
 # PW40 - PW47: the small copies a host is asked to make. A conversion is a program this machine has to
 # have, so the fixture's real recording is made with it and the two checks that prove a refusal prove it
-# without it. Everything the checks measure is in a folder of its own, on a chain of its own, so the
-# session recorded above, the index above and the golden fixture above are the bytes they have always been.
+# without it.
 TRANSCODE_FOLDER = FIXTURE_ROOT / "host library with a real recording"
 TRANSCODE_FOLDER.mkdir(parents=True, exist_ok=True)
 PHONE_COPIES = FIXTURE_ROOT / "phone copies"
@@ -146,11 +100,8 @@ FFMPEG = transcode.ffmpeg_path()
 
 def make_recording(folder, name, bitrate, seconds=3, frequency=440, mtime=FIXED_MTIME):
     """A real recording, made by this machine's ffmpeg at a named bitrate.
-
-    The other fixture files are bytes with an audio suffix on them, which is enough for every check that
-    counts, hashes and streams them. A conversion is not a count, a hash or a stream - it is a decoder
-    reading the file - so the checks below need a file that decodes, and the only honest way to get one is
-    to make one with the program that will be asked to convert it.
+    The other fixture files are bytes with an audio suffix on them, which is enough for every check
+    that counts, hashes and streams them.
     """
     path = Path(folder) / name
     subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "lavfi",
@@ -186,8 +137,8 @@ CHAINS = [
      "push_trusted_ips": ["127.0.0.1"], "max_pushed_files": 5},
     {"sync_code": "7304", "name": "Push Test", "folder_path": str(PUSH2_FOLDER),
      "push_trusted_ips": [], "max_pushed_files": 3},
-    # The chain the small-copy checks run against. Private, so the discovery answers the checks above read
-    # are the answers they have always read.
+    # The chain the small-copy checks run against. Private, so the discovery answers the checks above
+    # read are the answers they have always read.
     {"sync_code": "7305", "name": "Small Copy Test", "folder_path": str(TRANSCODE_FOLDER), "visible": False},
 ]
 
@@ -196,20 +147,17 @@ SERVER = host_mod.SyncHostServer(
     on_client_activity_cb=lambda code, ip, note: HOST_ACTIVITY.append((code, note)),
     on_restore_event_cb=lambda code, ip, event, note: RESTORE_EVENTS.append((code, event, note)),
     get_config_cb=lambda: dict(HOST_SETTINGS))
-# The window that owns the folders names where its host keeps the small copies it makes. A suite of checks
-# owns its own folder, and says so the way the running program does - on the server, after it is built.
+# The window that owns the folders names where its host keeps the small copies it makes. A suite of
+# checks owns its own folder, and says so the way the running program does - on the server, after it is
+# built.
 SERVER.phone_copy_root = str(PHONE_COPIES)
 
 
 class LoopbackHost:
     """A sync host served over loopback, on a port nobody else is using.
-
-    `SyncHostServer.start()` is what a running yt-msd calls, and this suite must not call it: it binds
-    63350 to 63370, and a yt-msd genuinely running on this machine is already sitting on the first free one
-    of those. So the server's own `_handle_client` is what answers, behind a listener on port 0 that the
-    operating system hands a free port to, and a phone's `connect()` is a real connect to a real port.
-    Everything the wire layer does - framing, ordering, timeouts, the raw bytes of a file - is exercised
-    over a socket pair, which is the only way a check of a protocol is worth anything.
+    `SyncHostServer.start()` is what a running yt-msd calls, and this suite must not call it: it
+    binds 63350 to 63370, and a yt-msd genuinely running on this machine is already sitting on the
+    first free one of those.
     """
 
     def __init__(self, server):
@@ -223,9 +171,9 @@ class LoopbackHost:
         self._workers = []
 
     def start(self):
-        # `start()` is also what records the port on the server, and the server's HELLO answer names that
-        # port as the one a client should fetch from. Set it here, or every discovery answer below says 0
-        # and the check that reads it is a check of nothing.
+        # `start()` is also what records the port on the server, and the server's HELLO answer names
+        # that port as the one a client should fetch from. Set it here, or every discovery answer below
+        # says 0 and the check that reads it is a check of nothing.
         self.server.active_port = self.port
         self.server._running = True
         threading.Thread(target=self._accept_loop, daemon=True).start()
@@ -267,14 +215,9 @@ class LoopbackHost:
 HOST = LoopbackHost(SERVER)
 HOST.start()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW1 - PW8: the wire layer is Qt-free, and protocol.py names the words host.py speaks
-#
-# A phone cannot import PySide6, so "Qt-free" is not a style preference here - it is the thing that makes
-# the reference importable at all. And a phone reads a list of names rather than a control flow: every
-# command and every status protocol.py names has to be a word the host actually says, or the document and
-# the code drift apart and the phone is written against a protocol that does not exist.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 import ast                                                     # noqa: E402  (with the suite's imports)
 
@@ -349,14 +292,9 @@ check("PW8 a refusal names the version the host speaks and the one it was asked 
       and protocol.with_protocol_version({"cmd": "AUTH"}) == {"cmd": "AUTH", "protocol_version": 1},
       protocol.version_refusal(9))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW9 - PW13: the discovery a phone runs
-#
-# A phone has no chain file to read, so a scan is where it starts. What it may learn from a stranger is the
-# rule the desktop has always had: a visible chain names itself freely, and a private chain names itself
-# only to a machine that already has its code - which is the code that machine would need to sync it
-# anyway.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 ANSWER = wire.probe_host("127.0.0.1", HOST.port)
 NAMED = (ANSWER or {}).get("chains") or []
@@ -390,13 +328,9 @@ check("PW14 a scan finds the host, tells the caller about each answer as it arri
       and SCAN_SEEN == [("127.0.0.1", HOST.port)]
       and SCAN[0]["reply"].get("status") == "OK", (SCAN, SCAN_SEEN))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW15 - PW21: the whole session a phone needs before it can play anything
-#
-# This is the MVP in one block: say which chain, ask what it holds, take a file, ask for the settings, keep
-# the connection warm. Every frame of it is recorded, because PW36 compares the recording with a fixture a
-# phone's every move can be checked against.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 SESSION_TRACE: List[dict] = []
 RECEIVED = PHONE_FOLDER / "received"
@@ -462,21 +396,15 @@ check("PW21 a PING in an ordinary session is answered with a PONG and nothing el
 phone.close()
 RETRY.close()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW22 - PW26: the refusals at the door, and a connection kept warm
-#
-# A phone has to read a refusal as a refusal. A host answers once at its door and lets the connection go,
-# which a client that is not built for it reads as a hung request - and a phone that reports "the host did
-# not answer" for a chain it was never given is a phone that tells a person to try again on a machine that
-# has already said no.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 
 def _raw_round(messages, expecting):
     """Send these frames to the host over a real connection and read back what it answers.
-
-    Reads are guarded: a host that refuses at its door closes the connection, and on Windows reading a
-    socket the other end has just closed can raise rather than answer nothing.
+    Reads are guarded: a host that refuses at its door closes the connection, and on Windows reading
+    a socket the other end has just closed can raise rather than answer nothing.
     """
     sock = socket.create_connection(("127.0.0.1", HOST.port), timeout=8.0)
     answers = []
@@ -501,10 +429,7 @@ ANSWERS = _raw_round([{"cmd": "AUTH", "sync_code": "9999"}], 1)
 check("PW23 a sync code this host does not have is refused by name, and the refusal is the only answer",
       ANSWERS[0].get("status") == "ERROR" and "9999" in ANSWERS[0].get("reason", ""), ANSWERS)
 
-# The two halves are read in the order the exchange happens rather than sent together. A host that refuses
-# at its door closes the connection, and a socket closed with data it has not read discards what it had
-# already queued to send - a client that fires its follow-up request first can be left reading a reset
-# instead of the refusal it was given.
+# The two halves are read in the order the exchange happens rather than sent together.
 REFUSED = []
 _refused = socket.create_connection(("127.0.0.1", HOST.port), timeout=8.0)
 try:
@@ -545,14 +470,9 @@ check("PW26 a keepalive pings while a person reads a code, and hands the socket 
       and ("7301", "Connected") in HOST_ACTIVITY, (KEEP.sent, WARM_INDEX_ERROR))
 WARM.close()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW27 - PW31: rebuilding a host, with a person reading a code off a screen
-#
-# The exchange a phone is worst at, because the thing that authorises it never travels on the wire: the
-# host puts four characters on its own screen and the only way they reach the phone is a person reading
-# them out. Every way that can go wrong is here - the offer taken away while somebody is typing, the code
-# mistyped, the person giving up, and the rebuild itself.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 
 def _session(sync_code, trace=None):
@@ -566,10 +486,8 @@ def _session(sync_code, trace=None):
 
 def _latest_offer(sync_code, event):
     """The code this host last put on its screen for this chain.
-
-    The host reports it to the window that shows it, which is the only place it exists: a client cannot
-    ask for it, and that is the design. A test reads it out of the same report, and a phone gets it from a
-    person's thumb on a keypad.
+    The host reports it to the window that shows it, which is the only place it exists: a client
+    cannot ask for it, and that is the design.
     """
     for _code, _event, _note in reversed(RESTORE_EVENTS):
         if _code == sync_code and _event == event:
@@ -623,13 +541,9 @@ check("PW31 a rebuild writes what the host asked for, keeps what it held, and de
       and abs((HOST_FOLDER / "new 4.mp3").stat().st_mtime - (FIXED_MTIME + 4)) < 2.0,
       (REBUILT_OK, REBUILT_NOTE, REBUILT_COUNT, HOST_NAMES))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW32 - PW36: a Push, with a code and without one
-#
-# The one thing a client can do to somebody else's library, so the host decides all of it: whether this
-# address needs a code, how many files it may bring, and which of them it will take. A name the host
-# already holds stays the host's, however different the two copies are.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 PUSHNAMES = sorted(p.name for p in PUSH_SOURCE.iterdir())
 
@@ -683,15 +597,9 @@ check("PW36 a push nobody read the code for is closed, and the host takes the co
       and _latest_offer("7304", "push_cancelled") == "client cancelled", PUSH_GAVE_UP)
 CANCELLER.close()
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW37 - PW39: the recording of the session, and the shapes the wire promises
-#
-# This is the check the Android app will be measured against. Every frame the phone sends and every frame
-# the host answered, in order, from PW15 to PW21 - recorded once into
-# `fixtures/protocol/phone_session.json` and compared byte for byte on every run since. Run this suite with
-# `--record` to write a new one, read what it wrote, and commit it; the frames a phone will speak are the
-# frames in that file.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 RECORDED = {"protocol_version": protocol.PROTOCOL_VERSION, "chain": "7301",
             "client_ip": "192.168.1.77", "frames": SESSION_TRACE}
@@ -714,11 +622,9 @@ check("PW38 the index a client sends has exactly the six facts the host judges a
 
 def copy_pull(profile, name="song.mp3", target=None):
     """Open a session on the small-copy chain, pull `name` at `profile`, and hand back the answer.
-
-    Returns `(ok, note, path, sending_frame)`, and the frame is read out of this exchange's own trace -
-    the frames the client spoke and heard, which is the only record of what the host announced. Each call
-    lands its bytes under a name of its own, because a check that compares the size of a file two pulls
-    wrote over each other is a check of the last pull only.
+    Returns `(ok, note, path, sending_frame)`, and the frame is read out of this exchange's own
+    trace - the frames the client spoke and heard, which is the only record of what the host
+    announced.
     """
     trace: List[dict] = []
     client = wire.WireClient("127.0.0.1", HOST.port, "7305", client_ip="192.168.1.77",
@@ -778,8 +684,9 @@ if FFMPEG:
           and transcode.cache_path_for(TRANSCODE_FOLDER / "song.mp3", "128k").is_file(),
           (SECOND[2].stat().st_size, list(PHONE_COPIES.glob("*.mp3"))))
 
-    # The recording changes under the host: a new conversion, in a new file, with the new bytes' stamp in
-    # its name. A cache that answered the old copy here would send a phone a recording that song is not.
+    # The recording changes under the host: a new conversion, in a new file, with the new bytes' stamp
+    # in its name. A cache that answered the old copy here would send a phone a recording that song is
+    # not.
     make_recording(TRANSCODE_FOLDER, "song.mp3", "320k", seconds=5, frequency=500, mtime=FIXED_MTIME + 60)
     MOVED = copy_pull("128k", target="song-128k-moved.mp3")
     check("PW46 a recording that has changed is converted again: the cache keeps both stamps, and the copy that arrives is the new bytes",
@@ -817,10 +724,7 @@ if FFMPEG:
 
     # A host is a windowed program, and ffmpeg is a console one. Every small copy a chain asked for ran
     # ffmpeg in a new console, so a chain of 96k copies was a row of black windows marching across the
-    # screen of the PC whose phone was being served. The package's own answer to that is
-    # `yt_msd.subproc._hidden_window_kwargs`, used by every other ffmpeg, yt-dlp and probe call in the
-    # program; this asks the conversion what kwargs it was called with, on a recording of its own so the
-    # cache does not answer the question before the conversion is.
+    # screen of the PC whose phone was being served.
     make_recording(TRANSCODE_FOLDER, "quiet.mp3", "320k", seconds=2, mtime=FIXED_MTIME + 120)
     REAL_RUN = subprocess.run
     SEEN = {}
@@ -849,19 +753,9 @@ else:
     check("PW42-PW49 the small-copy checks need this machine's ffmpeg", False,
           "ffmpeg not found; these checks are not run without it")
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW51 - PW57: how long a small copy lives.
-#
-# A conversion cache that is only ever added to grows past the library it was made from: a chain moved
-# from 128k to 96k names a second shape of every file in the folder, a re-downloaded recording names a
-# new stamp and leaves the old one behind, and this machine's own cache reached a gigabyte inside a
-# month of phone syncing. So the cache has a lifetime, and these checks are the whole of it - the
-# clear, the idle sweep, the touch that keeps a phone mid-library standing on solid ground, and the
-# name test that keeps a sweep of derived audio from becoming a sweep of somebody's library.
-#
-# They need no conversion and no ffmpeg: an entry is a file with the name `cache_path_for` writes, and
-# what is being measured is a date, a name and a folder.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 transcode.set_phone_copy_root(PHONE_COPIES)
 HOUR_AGO = time.time() - 3600
@@ -890,9 +784,9 @@ check("PW53 a sweep leaves an entry inside the window, however old the recording
       young_entry.exists() and old_source_made_now.exists(),
       (young_entry.name, old_source_made_now.name))
 
-# A phone pulling a library pulls one file every couple of seconds. Each pull is a cache hit on the
-# copy it asked for, and a hit that the sweep could not see would be an entry deleted out from under
-# the phone holding it - so the hit is the touch, and the sweep works off touches.
+# A phone pulling a library pulls one file every couple of seconds. Each pull is a cache hit on the copy
+# it asked for, and a hit that the sweep could not see would be an entry deleted out from under the
+# phone holding it - so the hit is the touch, and the sweep works off touches.
 touch_source = TRANSCODE_FOLDER / "touch-me.mp3"
 touch_source.write_bytes(b"the recording a phone is working through" * 64)
 os.utime(touch_source, (HOUR_AGO, HOUR_AGO))
@@ -908,11 +802,7 @@ check("PW55 a pull that reuses a cached copy touches it, and the sweep that runs
       and touch_entry.exists(),
       (HIT, transcode.last_touch_for(touch_entry)))
 
-# The sweeps take the entries the cache wrote and nothing else. `cache_path_for` names an entry with
-# the source's stem, the profile, the recipe, the source's date and the source's size - and the shape
-# written before the recipe was part of the name, four parts, is still an entry so a sweep can clean
-# up after an older yt-msd. A file that carries neither is a file the cache did not write, and the
-# folder is one a person can point anywhere.
+# The sweeps take the entries the cache wrote and nothing else.
 somebody = cache_entry("a recording of somebody's.mp3", HOUR_AGO)
 somebody_part = cache_entry("somebody's own half-written file.part", HOUR_AGO)
 legacy_shape = cache_entry("legacy-128k.mp3", HOUR_AGO)
@@ -941,20 +831,9 @@ check("PW57 the clear takes every entry, resets what the cache remembers about t
       and transcode.last_touch_for(PHONE_COPIES / "nope-128k-1-1.mp3") == 0.0,
       (CLEARED, [p.name for p in PHONE_COPIES.iterdir()], transcode._LAST_USE))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW58 - PW61: the cover a recording carries travels into the small copy.
-#
-# A conversion is told `-vn` - a phone wants the audio of a recording and nothing else - and a cover
-# travels as a stream, so that switch drops the person's own picture along with the video. A 96k copy of a
-# file with a cover therefore reached a phone carrying no cover, and the phone asked a storefront for the
-# picture the file on the PC already had - on every play of every file, over the phone's radio. The host
-# lifts the picture across itself now, into the `.part`, before the cache entry is published: which is what
-# keeps the size and the checksum it announces describing the bytes the phone is finally sent.
-#
-# These need this machine's ffmpeg, and mutagen. The picture is a real JPEG this machine's ffmpeg draws,
-# written into the recording by the program's own `write_art` and read back out of the copy by its own
-# `read_art` - the same pair the album-art pass uses, so what is proved here is the shape the phone reads.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 if FFMPEG:
     from yt_msd.audio.artwork import Art, read_art, write_art
 
@@ -979,8 +858,8 @@ if FFMPEG:
           and not (PHONE_COPIES / (PAINTED[0].name + ".part")).exists(),
           (PAINTED[1], CARRIED.mime if CARRIED else None, PAINTED[0]))
 
-    # And a recording with no picture is not given one: the copy is as bare as the file it was made from,
-    # which is the case the phone's own cover chain exists for.
+    # And a recording with no picture is not given one: the copy is as bare as the file it was made
+    # from, which is the case the phone's own cover chain exists for.
     BARE_SOURCE = make_recording(TRANSCODE_FOLDER, "bare.mp3", "320k", mtime=FIXED_MTIME + 240)
     BARE = transcode.phone_copy(BARE_SOURCE, "96k")
     check("PW61 a recording with no cover is converted to a copy with no cover - the host invents nothing",
@@ -991,19 +870,9 @@ else:
     check("PW58-PW61 the cover-carrying checks need this machine's ffmpeg", False,
           "ffmpeg not found; these checks are not run without it")
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW62 - PW65: the recipe is written into the name.
-#
-# A cache hit is chosen by name and nothing else, so an entry made by an older recipe is the answer a
-# phone gets when the older entry is still the name this host writes for that recording. That is what
-# a recipe change does to a name: the copies made before the recording's own cover began being carried
-# into them are the same profile, of the same source, under the same source date and size - and
-# different bytes. A phone that was told `copy_rev` had moved, re-asked, and was handed the old file
-# would write down the new revision beside a pictureless copy and never ask again: so the recipe is
-# part of the name, and the entries of another recipe are not this host's answers at all.
-#
-# No conversion and no ffmpeg: a name, a date, a size, and a folder.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 RECIPE_SOURCE = FIXTURE_ROOT / "recipe source.mp3"
 RECIPE_SOURCE.write_bytes(b"the bytes of a recording")
@@ -1018,9 +887,7 @@ check("PW62 a cache entry's own name says which recipe made it, and reads back a
       (CURRENT_ENTRY.name, transcode.recipe_tag()))
 
 # The name this module wrote before the recipe was in it, and the name a hypothetical recipe 7 would
-# write. Both are entries - so a sweep can still clear up after an older yt-msd - and neither is the
-# name this host writes for the same recording, which is the whole of the point: the phone that
-# re-asks is answered by a conversion made now, and not by the file that has been sitting there.
+# write.
 OLDER_ENTRY = cache_entry("recipe source-96k-%d-%d.mp3" % (int(FIXED_MTIME), RECIPE_SOURCE.stat().st_size),
                           time.time())
 OTHER_ENTRY = cache_entry("recipe source-96k-r7-%d-%d.mp3" % (int(FIXED_MTIME), RECIPE_SOURCE.stat().st_size),
@@ -1032,8 +899,8 @@ check("PW63 a copy made by another recipe is not the file this host names for th
       and transcode.entry_recipe(OTHER_ENTRY.name) == 7,
       (OLDER_ENTRY.name, OTHER_ENTRY.name, CURRENT_ENTRY.name))
 
-# The tidy-up, and the guard it keeps: a stranger's file in a folder a person can point anywhere is
-# not an entry, however much it looks like one, and it is never deleted.
+# The tidy-up, and the guard it keeps: a stranger's file in a folder a person can point anywhere is not
+# an entry, however much it looks like one, and it is never deleted.
 KEEP_FOREVER = cache_entry("somebody else's recording.mp3", time.time())
 FAKE_CURRENT = cache_entry("recipe source-999k-r2-%d-%d.mp3" % (int(FIXED_MTIME), 24), time.time())
 FAKE_TAG = cache_entry("recipe source-96k-rX-%d-%d.mp3" % (int(FIXED_MTIME), 24), time.time())
@@ -1048,24 +915,9 @@ check("PW65 the drop keeps its name guard: a profile this host has never written
       and FAKE_CURRENT.exists() and FAKE_TAG.exists() and KEEP_FOREVER.exists(),
       (FAKE_CURRENT.name, FAKE_TAG.name, [p.name for p in PHONE_COPIES.iterdir()]))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # PW66 - PW70: a conversion holds nothing the next conversion needs
-#
-# A person could not get a chain onto their PC, and the PC was the problem rather than the phone. The
-# answer to a small-copy ask waits for that recording's conversion, and every conversion in the program
-# queued behind one global lock that was held for the whole of an ffmpeg run. `host.py` starts a prefetch
-# of the entire hosted folder on the first small-copy ask, with as many workers as Settings' thread count
-# - thirty on the machine this failed on - so the one conversion the phone was waiting for sat behind
-# hundreds of conversions it had not asked for, the phone gave up at its twelve-second read timeout,
-# reconnected, and started a second whole-folder prefetch behind the first. These checks are the fix: the
-# lock covers the publish and the sweeps and not the ffmpeg, two askers of one recording share one
-# conversion, a sweep leaves a `.part` alone while its conversion runs, a prefetch runs on a handful of
-# lanes, and a prefetch stands down when the connection that started it goes away.
-#
-# No ffmpeg: what is measured is who is waiting on whom, and a fake `subprocess` hung from
-# `transcode.subprocess` measures it without a machine doing any audio work. Only that module attribute is
-# swapped - the real `subprocess` module is never touched - and everything is put back on the way out.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 transcode.set_phone_copy_root(PHONE_COPIES)
 transcode.clear_phone_copies()
@@ -1077,13 +929,7 @@ transcode.ffmpeg_path = lambda: "ffmpeg-that-never-runs"
 
 
 class FakeSubprocess:
-    """A `subprocess` module the cache can be asked to run, that keeps score of what it was asked for.
-
-    `slow` names a recording whose conversion is made to stand still inside the run - which is the state a
-    phone's ask used to be starved by - so a check can look at the rest of the machine while one conversion
-    is in the middle of itself. A `.part` is written before the wait, as ffmpeg writes one, so what a sweep
-    finds during the wait is what a sweep would have deleted out from under a running conversion.
-    """
+    """A `subprocess` module the cache can be asked to run, that keeps score of what it was asked for."""
 
     DEVNULL = -3
     PIPE = -1
@@ -1135,8 +981,7 @@ def stub_recording(name):
 
 # **A conversion in flight holds no cache lock.** Two recordings, one of them standing still: the other
 # must be converted and announced while the first is still running, and the cache lock must be free for
-# the sweeps to walk the folder under. Under the old lock discipline every part of this fails - the ask
-# for `fast.mp3` waited for the conversion of `slow.mp3`, which is the phone's sync timing out.
+# the sweeps to walk the folder under.
 SLOW = stub_recording("slow.mp3")
 FAST = stub_recording("fast.mp3")
 FAKE = FakeSubprocess()
@@ -1162,8 +1007,9 @@ check("PW66 a conversion in flight holds no cache lock - the next recording is c
       and FAKE.most >= 2 and FAKE.calls.get("slow.mp3") == 1 and FAKE.calls.get("fast.mp3") == 1,
       (LOCK_FREE, QUICK[1], FAKE.most, FAKE.calls))
 
-# **Two askers of one recording make one conversion.** The second waits for the file the first is writing
-# rather than writing a second copy of it into the same `.part`, and both are handed the entry published.
+# **Two askers of one recording make one conversion.** The second waits for the file the first is
+# writing rather than writing a second copy of it into the same `.part`, and both are handed the entry
+# published.
 SHARED = stub_recording("shared.mp3")
 FAKE_TWO = FakeSubprocess()
 FAKE_TWO.slow = SHARED.name
@@ -1222,8 +1068,8 @@ check("PW68 a clear leaves the half-written file a conversion is writing into, a
       (HALF_THERE, HALF_KEPT, MADE_UNDER.get("copy")))
 
 # **A prefetch runs on a handful of lanes, and asks ffmpeg for a handful of threads.** Settings said
-# thirty, so thirty workers were started and every one of them asked ffmpeg for thirty threads - which is
-# how the machine that could not finish a sync was spending its day.
+# thirty, so thirty workers were started and every one of them asked ffmpeg for thirty threads - which
+# is how the machine that could not finish a sync was spending its day.
 WARMERS = [stub_recording("warm %d.mp3" % i) for i in range(8)]
 FAKE_FOUR = FakeSubprocess()
 transcode.set_threads(30)
@@ -1303,10 +1149,3 @@ print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:
     print("FAILED: " + "; ".join(FAILS))
     raise SystemExit(1)
-
-
-
-
-
-
-

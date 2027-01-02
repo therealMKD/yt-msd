@@ -24,34 +24,24 @@ class SettingsDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
         # The window that opened this dialog, held under a name that is not 'parent'.
-        # It used to be self.parent, and that meant the name of a Qt method this dialog
-        # inherits: QDialog.parent() is how Qt hands back the widget a dialog sits inside,
-        # and an instance attribute of the same name replaces it for Python callers.
-        # MainApp installs itself as an application-wide event filter, and every key press
-        # makes it walk up from the focused control asking each widget for its parent -
-        # so while this dialog was open, a key typed into any box of it reached the
-        # MainApp window through self.parent and asked the window to be called as a
-        # method. That is the "TypeError: 'MainApp' object is not callable" the installed
-        # exe logged on every keystroke in Settings, and why only typing was affected and
-        # not the spin-box arrows, which are clicks and not key presses.
         self.main_app = parent
         self.setWindowTitle("Settings")
         self.setMinimumWidth(820)
-        
+
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(20, 20, 20, 20)
         main_layout.setSpacing(15)
-        
+
         # 2-Column Horizontal Container
         columns_layout = QHBoxLayout()
         columns_layout.setSpacing(20)
-        
+
         # ── LEFT COLUMN ──
         left_widget = QWidget()
         left_layout = QVBoxLayout(left_widget)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(12)
-        
+
         # APPEARANCE MODE
         left_layout.addWidget(QLabel("APPEARANCE MODE", font=QFont("Segoe UI Semibold", 10)))
         mode_layout = QHBoxLayout()
@@ -65,7 +55,7 @@ class SettingsDialog(QDialog):
             mode_layout.addWidget(btn)
             self.mode_btns[mode] = btn
         left_layout.addLayout(mode_layout)
-        
+
         # ACCENT COLOR
         left_layout.addWidget(QLabel("ACCENT COLOR", font=QFont("Segoe UI Semibold", 10)))
         grid = QGridLayout()
@@ -79,14 +69,12 @@ class SettingsDialog(QDialog):
             c_val = get_system_accent_color() if color == "System" else THEME_COLORS[color][0]
             btn.setStyleSheet(f"background-color: {c_val}; border-radius: 6px; border: {'2px solid white' if parent.accent_color_name == color else 'none'};")
             # The System chip is a plain swatch of the live Windows accent colour, exactly like the
-            # THEME_COLORS chips. It used to paint a glyph (U+E771) in Segoe MDL2 Assets on top of the
-            # swatch, but that codepoint has no glyph in the font here, so the chip showed a tofu box.
-            # The background colour alone already says "system", so the chip carries no text at all.
+            # THEME_COLORS chips.
             btn.clicked.connect(lambda checked=False, clr=color: self._change_accent(clr))
             grid.addWidget(btn, r, c)
             self.accent_btns[color] = btn
         left_layout.addLayout(grid)
-        
+
         # ADVANCED YT-DLP
         left_layout.addWidget(QLabel("CUSTOM YT-DLP ARGUMENTS (ADVANCED)", font=QFont("Segoe UI Semibold", 10)))
         arg_h = QHBoxLayout()
@@ -105,7 +93,7 @@ class SettingsDialog(QDialog):
         arg_h.addWidget(self.args_edit, 1)
         left_layout.addLayout(arg_h)
         left_layout.addWidget(QLabel("Manual override ignores GUI bitrate/format settings.", font=QFont("Segoe UI", 8)))
-        
+
         # OPTIONS
         self.startup_cb = QCheckBox("Run yt-msd on Windows Startup")
         self.startup_cb.setChecked(is_run_on_startup_enabled())
@@ -116,12 +104,12 @@ class SettingsDialog(QDialog):
         self.tray_cb.setChecked(parent.minimize_to_tray)
         self.tray_cb.toggled.connect(self._toggle_tray)
         left_layout.addWidget(self.tray_cb)
-        
+
         self.session_cb = QCheckBox("Restore Last Session on Startup")
         self.session_cb.setChecked(getattr(parent, 'save_place', False))
         self.session_cb.toggled.connect(self._toggle_session)
         left_layout.addWidget(self.session_cb)
-        
+
         # Parallel downloads option
         dl_threads_h = QHBoxLayout()
         dl_threads_h.addWidget(QLabel("Parallel download threads:"))
@@ -134,7 +122,7 @@ class SettingsDialog(QDialog):
         left_layout.addLayout(dl_threads_h)
         left_layout.addWidget(QLabel("Disclaimer: Too many parallel downloads may cause your internet\n"
                                      "to throttle or YouTube to rate-limit requests.", font=QFont("Segoe UI", 8)))
-        
+
         # Local folder auto-rescan interval
         rescan_h = QHBoxLayout()
         rescan_h.addWidget(QLabel("Local folder auto-rescan:"))
@@ -164,18 +152,13 @@ class SettingsDialog(QDialog):
         rescan_h.addStretch()
         left_layout.addLayout(rescan_h)
 
-        # ON THIS MACHINE
-        # The words this copy starts another copy of itself with. A flag with no checkbox of its own has
-        # no other way in (see cli_help for the list), and the folder this program lives in is no longer
-        # written on the page: the tags box above it is where a person who needs a folder types one, and
-        # the settings file, the icon, a bundled yt-dlp and the crash log have always sat beside the exe
-        # that a person already double-clicks.
+        # ON THIS MACHINE The words this copy starts another copy of itself with.
         left_layout.addWidget(QLabel("ON THIS MACHINE", font=QFont("Segoe UI Semibold", 10)))
 
-        # The startup tags, written the way they would be written in a shortcut or a terminal. They
-        # are kept as the person types them - see MainApp.relaunch_with_tags for why the words are
-        # only read at the moment they are used, and cli_help.normalize_startup_tag for why a single
-        # dash is understood rather than refused.
+        # The startup tags, written the way they would be written in a shortcut or a terminal. They are
+        # kept as the person types them - see MainApp.relaunch_with_tags for why the words are only read
+        # at the moment they are used, and cli_help.normalize_startup_tag for why a single dash is
+        # understood rather than refused.
         self.relaunch_tags_edit = QLineEdit(getattr(parent, 'relaunch_tags', '') or "")
         self.relaunch_tags_edit.setPlaceholderText("startup tags, e.g. --art  or  --renameronly -console")
         self.relaunch_tags_edit.setToolTip(
@@ -230,18 +213,18 @@ class SettingsDialog(QDialog):
         left_layout.addLayout(relaunch_h)
 
         left_layout.addStretch()
-        
+
         # Vertical Divider Frame
         divider = QFrame()
         divider.setFrameShape(QFrame.VLine)
         divider.setFrameShadow(QFrame.Sunken)
-        
+
         # ── RIGHT COLUMN ──
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(12)
-        
+
         # MP3 RENAMER
         right_layout.addWidget(QLabel("MP3 RENAMER & NORMALIZER", font=QFont("Segoe UI Semibold", 10)))
 
@@ -269,9 +252,6 @@ class SettingsDialog(QDialog):
         right_layout.addWidget(self.auto_rename_cb)
 
         # The channel name the download already knows, applied to the file it produced.
-        # This one runs in the download itself, not in the renamer window, so it is the only
-        # naming decision on this side that happens without a prompt - which is why it gets its
-        # own box and its own worked example instead of hiding under the auto-rename one.
         self.channel_prefix_cb = QCheckBox("Add the channel name when a title has no artist")
         self.channel_prefix_cb.setToolTip(
             "A video named 'Looks Can Kill' from the channel 'IVE' is downloaded as "
@@ -282,16 +262,10 @@ class SettingsDialog(QDialog):
         self.channel_prefix_cb.toggled.connect(self._toggle_channel_prefix)
         right_layout.addWidget(self.channel_prefix_cb)
 
-        # Nothing is written under this box. The worked example it used to repeat one line below
-        # itself - 'Looks Can Kill' from 'IVE' becoming 'IVE - Looks Can Kill', and the promise that
-        # the renamer and the volume pass still take the file - is already in the box's own tooltip,
-        # which is where anybody who wants it is looking, and the row of small print underneath
-        # covered the same ground twice for a setting that is either wanted or not.
+        # Nothing is written under this box.
 
         # Album art, in the same block of naming decisions: what the file is called, what is written in
-        # it, and now the picture of it. Asked of Apple and Deezer by artist and title - the two names the
-        # renamer has just settled - and never of a file that already carries a picture, which is the half
-        # a person most needs told before they tick anything.
+        # it, and now the picture of it.
         self.album_art_cb = QCheckBox("Fetch album art for files that have none")
         self.album_art_cb.setToolTip(
             "A cover is looked up by the artist and title in the file, in that order from\n"
@@ -309,12 +283,7 @@ class SettingsDialog(QDialog):
                                       "never touches a file that already carries a picture",
                                       font=QFont("Segoe UI", 8)))
 
-        # The name that arrives with the cover, and the choice about whether it goes into his files. It is
-        # a storefront's answer about which record a recording was released on - which is why it has always
-        # gone only into a file that names no album of its own, and why it is a box rather than a rule: a
-        # deluxe-edition title, a soundtrack credited to everybody who sang on it, and a single labelled
-        # with the album it was promoted off are each a good cover and a sloppy album name. Off, the pass
-        # writes pictures and touches no tag.
+        # The name that arrives with the cover, and the choice about whether it goes into his files.
         self.album_names_cb = QCheckBox("Write the album name that comes with a cover")
         self.album_names_cb.setToolTip(
             "A cover arrives with the name of the record it came off.\n"
@@ -329,17 +298,7 @@ class SettingsDialog(QDialog):
         self.album_names_cb.toggled.connect(self._toggle_album_names)
         right_layout.addWidget(self.album_names_cb)
 
-        # Which of those two stores to knock on, and how far the second one is allowed to go. `Auto` is
-        # the order the box's own tooltip describes; the two single-storefront answers are for the
-        # collection whose covers are known to live in one catalogue and never in the other - a
-        # Deezer-only pressing, or an Apple Store exclusive; and `Apple first` is for the collection
-        # whose covers should come off Apple, and off Deezer only about the songs Apple has actually
-        # been asked about and does not have. Picking one is a promise about what will never be fetched,
-        # so the tooltip says that, and says the other half of what it changes: with no store behind it
-        # willing to be asked, the renamer waits in front of the file instead of walking past. See
-        # `ChainOfSources.waits_for_limit`, `ChainOfSources.miss_only`, and `--art-source` in the flag
-        # list for the same choice from a terminal - which is the reason this is a choice and not a
-        # folder-by-folder guess.
+        # Which of those two stores to knock on, and how far the second one is allowed to go.
         art_source_h = QHBoxLayout()
         art_source_h.addWidget(QLabel("Album art source:"))
         self.album_art_source_combo = QComboBox()
@@ -365,11 +324,7 @@ class SettingsDialog(QDialog):
         art_source_h.addStretch()
         right_layout.addLayout(art_source_h)
 
-        # What those covers cost, and a way to take them back. The number is counted off the folder rather
-        # than read out of `index.json`, because this window is opened at any moment and not at the end of
-        # a pass: the folder can have been emptied by hand since the last run, and the renamer is a second
-        # copy of the program that may be filling it up in a terminal right now. Clearing cannot be undone,
-        # so it asks first - the same shape as the reset at the bottom of this window.
+        # What those covers cost, and a way to take them back.
         art_cache_h = QHBoxLayout()
         self.art_cache_lbl = QLabel(artwork.cache_words())
         self.art_cache_lbl.setFont(QFont("Segoe UI", 8))
@@ -402,12 +357,10 @@ class SettingsDialog(QDialog):
         pad_h.addWidget(self.silence_pad_edit)
         pad_h.addStretch()
         right_layout.addLayout(pad_h)
-        
+
         # Worker threads. One number for every ffmpeg-bound pass in the program: the loudness
-        # measurement, the re-encodes it decides on, and the cutting of MusicBee's start and end
-        # times into the files. `--norm-threads` on the command line moves the same number, which
-        # is why the name here says what the threads are used for now rather than only the pass
-        # they were first built for.
+        # measurement, the re-encodes it decides on, and the cutting of MusicBee's start and end times
+        # into the files.
         from PySide6.QtWidgets import QSpinBox
         norm_threads_h = QHBoxLayout()
         norm_threads_h.addWidget(QLabel("Worker threads (normalize and cut):"))
@@ -423,8 +376,8 @@ class SettingsDialog(QDialog):
         norm_threads_h.addStretch()
         right_layout.addLayout(norm_threads_h)
 
-        # Silence trimming on/off. This is its own part of the filter chain and is
-        # completely independent of the loudnorm/EQ override below.
+        # Silence trimming on/off. This is its own part of the filter chain and is completely
+        # independent of the loudnorm/EQ override below.
         self.silence_trim_cb = QCheckBox("Trim silence from the start and end of the file")
         self.silence_trim_cb.setToolTip(
             f"Removes leading and trailing silence during normalization.\n"
@@ -513,8 +466,8 @@ class SettingsDialog(QDialog):
         right_layout.addWidget(self.ytdlp_never_cb)
 
         if not known_version:
-            # The startup lookup may still be running; ask for the version again so
-            # this row is never left showing "checking...".
+            # The startup lookup may still be running; ask for the version again so this row is never
+            # left showing "checking...".
             parent.refresh_yt_dlp_version()
 
         right_layout.addSpacing(10)
@@ -524,13 +477,13 @@ class SettingsDialog(QDialog):
         version_lbl.setStyleSheet("background: transparent; border: none;")
         right_layout.addWidget(version_lbl)
         right_layout.addStretch()
-        
+
         columns_layout.addWidget(left_widget, 1)
         columns_layout.addWidget(divider)
         columns_layout.addWidget(right_widget, 1)
-        
+
         main_layout.addLayout(columns_layout)
-        
+
         # FOOTER / RESET & SYNC
         footer = QHBoxLayout()
         self.reset_btn = QPushButton("Reset to Default Config")
@@ -561,7 +514,7 @@ class SettingsDialog(QDialog):
         ok_btn.setToolTip("Close settings")
         ok_btn.clicked.connect(self.accept)
         footer.addWidget(ok_btn)
-        
+
         main_layout.addLayout(footer)
         self.update_styles()
 
@@ -570,19 +523,19 @@ class SettingsDialog(QDialog):
         mode = self.main_app.appearance_mode
         if mode == "System": mode = get_system_appearance_mode()
         is_light = mode == "Light"
-        
+
         r = int(accent[1:3], 16)
         g = int(accent[3:5], 16)
         b = int(accent[5:7], 16)
         brightness = (r * 299 + g * 587 + b * 114) / 1000
         accent_fg = "black" if brightness > 150 else "white"
-        
+
         for m, b in self.mode_btns.items():
             if m == self.main_app.appearance_mode:
                 b.setStyleSheet(f"background-color: {accent}; color: {accent_fg}; border-radius: 4px;")
             else:
                 b.setStyleSheet(f"background-color: {'#ddd' if is_light else '#444'}; color: {'black' if is_light else 'white'}; border-radius: 4px;")
-        
+
         for color, btn in self.accent_btns.items():
             c_val = get_system_accent_color() if color == "System" else THEME_COLORS[color][0]
             border = f"2px solid {'black' if is_light else 'white'}" if self.main_app.accent_color_name == color else "none"
@@ -605,16 +558,16 @@ class SettingsDialog(QDialog):
         self.main_app.apply_theme()
         self.update_styles()
         self.main_app.save_config()
-        
+
     def _toggle_args(self, state):
         self.main_app.use_custom_args = state
         self.args_edit.setEnabled(state)
         self.main_app.save_config()
-        
+
     def _update_args(self, text):
         self.main_app.custom_args = text
         self.main_app.save_config()
-        
+
     def set_ytdlp_version(self, version):
         """Show the yt-dlp version found by a background thread in the main window."""
         if version and hasattr(self, 'ytdlp_version_lbl'):
@@ -627,14 +580,14 @@ class SettingsDialog(QDialog):
     def _toggle_ytdlp_updates(self, state):
         self.main_app.disable_ytdlp_updates = state
         self.main_app.save_config()
-        
+
     def _toggle_startup(self, state):
         set_run_on_startup(bool(state))
 
     def _toggle_tray(self, state):
         self.main_app.minimize_to_tray = state
         self.main_app.save_config()
-        
+
     def _toggle_session(self, state):
         self.main_app.save_place = state
         self.main_app.save_config()
@@ -642,24 +595,13 @@ class SettingsDialog(QDialog):
     # --- On this machine: the tags a relaunch carries ---
     def _update_relaunch_tags(self, text):
         """The tags a relaunch carries, saved exactly as they were typed.
-
-        Nothing here decides what a tag means. `MainApp.relaunch_with_tags` reads the words at the
-        moment they are used - by the copy that is about to be started, which is the copy that knows
-        what it answers - and a check made at the keyboard would have meant a flag from a newer
-        yt-msd being dropped by this one for not recognising it. A box that argues with a person's
-        typing is a box they stop typing in.
+        Nothing here decides what a tag means.
         """
         self.main_app.relaunch_tags = text
         self.main_app.save_config()
 
     def _relaunch_now(self):
-        """Close yt-msd and start another copy carrying the tags in the box beside this button.
-
-        The dialog is not closed here: `MainApp.relaunch_with_tags` closes the main window, this
-        dialog is a child of it, and that close is what saves the settings - the tags included - and
-        stops the watchers, hosts and players on the way out. The box's own text is handed over
-        rather than the saved setting, so the tags as this person left them are the tags carried.
-        """
+        """Close yt-msd and start another copy carrying the tags in the box beside this button."""
         self.main_app.relaunch_with_tags(self.relaunch_tags_edit.text())
 
     # --- MP3 Renamer settings ---
@@ -679,59 +621,53 @@ class SettingsDialog(QDialog):
         self.main_app.save_config()
 
     def _toggle_album_art(self, state):
-        """The box's own write-back, the same shape as its neighbour's: the value lands on MainApp and
-        the settings are saved at once, so a window closed without touching anything else is a window
-        that kept what it was shown."""
+        """The box's own write-back, the same shape as its neighbour's: the value lands on MainApp and the
+        settings are saved at once, so a window closed without touching anything else is a window that
+        kept what it was shown.
+        """
         self.main_app.fetch_album_art = state
         self.main_app.save_config()
 
     def _toggle_album_names(self, state):
         """The album-name box's write-back, the same shape as the box above it: the value lands on MainApp
         and the settings are saved at once, so the choice is in gui_config.json - and on the renamer's
-        command line the next time that button is pressed - before this window is even closed."""
+        command line the next time that button is pressed - before this window is even closed.
+        """
         self.main_app.album_art_names = state
         self.main_app.save_config()
 
     def _choose_album_art_source(self, _index):
         """The dropdown's own write-back, and the same shape as the box above it - the value lands on
-        MainApp and the settings are saved at once. What is stored is the mode and never the label,
-        because the label is this window's wording and the mode is what the renamer's flag and the
-        phone's setting both speak. Nothing is re-normalized here: the choices are the modes, and the
-        one place an unknown value becomes `auto` is `normalize_art_source`, which the run reads it
-        through."""
+        MainApp and the settings are saved at once.
+        What is stored is the mode and never the label, because the label is this window's wording
+        and the mode is what the renamer's flag and the phone's setting both speak.
+        """
         self.main_app.album_art_source = (self.album_art_source_combo.currentData()
                                          or ART_SOURCE_AUTO)
         self.main_app.save_config()
 
     def _refresh_art_cache_row(self):
-        """The cache line, counted again where the covers are. Called when this window is shown as well as
-        after a clear, because the window is kept and reused rather than rebuilt: a fetch pass that ran in
-        a terminal, or one the download path has just finished, changes the folder without ever asking this
-        window to be built again."""
+        """The cache line, counted again where the covers are."""
         self.art_cache_lbl.setText(artwork.cache_words())
 
     def showEvent(self, event):
         """A window that is shown again is a window being looked at again, so it is shown the folder as it
-        is now. `open_settings_dialog` keeps this dialog and calls `show()` on it, which is the only moment
-        a person who has since run a pass - or emptied the folder themselves - would otherwise be shown a
-        number from before that happened."""
+        is now.
+        """
         super().showEvent(event)
         self._refresh_art_cache_row()
 
     def _clear_album_art_cache(self):
         """Take the covers back, having said first what that costs.
-
-        Nothing here is a person's work: no file they downloaded, no tag they wrote, no picture already
-        inside a recording - the folder holds only what the storefronts handed the program, and the program
-        can ask again. It is still not small and not quick to refill, so the question spells out both what
-        goes and what does not, and the row underneath reports what actually came off the folder.
+        Nothing here is a person's work: no file they downloaded, no tag they wrote, no picture
+        already inside a recording - the folder holds only what the storefronts handed the program,
+        and the program can ask again.
         """
         covers, _bytes = artwork.cache_report()
         if not covers:
             # Nothing to warn about, so nothing to ask about - but the folder may still be holding the
-            # index, and with it the leftover `no cover` answers of a version that used to remember them.
-            # A person who pressed the button means that forgotten as much as the pictures, so it is done
-            # quietly rather than explained away, and the row underneath is the answer either way.
+            # index, and with it the leftover `no cover` answers of a version that used to remember
+            # them.
             artwork.clear_cache()
             self._refresh_art_cache_row()
             return
@@ -805,8 +741,8 @@ class SettingsDialog(QDialog):
         self.main_app.save_config()
 
     def _toggle_custom_script(self, state):
-        # The checkbox only gates whether the script runs after a download; the
-        # path field and browse button stay usable so a path can always be set.
+        # The checkbox only gates whether the script runs after a download; the path field and browse
+        # button stay usable so a path can always be set.
         self.main_app.run_custom_script = state
         self.main_app.save_config()
 
@@ -863,10 +799,7 @@ class SettingsDialog(QDialog):
 
     def _reset_defaults(self):
         # Wording that matches what reset_to_defaults() actually clears: every stored setting and
-        # history entry, plus the hosted and client chains. A drive that has been initialised keeps
-        # its own TAG.yaml marker on the device, so its card reappears while it is plugged in - but
-        # with the hosted/client chains gone there is nothing left for it to sync against. Music
-        # files themselves are never touched, on this machine or on a drive.
+        # history entry, plus the hosted and client chains.
         warning = ("This wipes everything yt-msd remembers: every setting, your download and local "
                    "folder history, your playlist history, and every hosted and client sync chain. "
                    "An initialised drive keeps its marker on the device, so its card comes back "
@@ -921,14 +854,14 @@ class TrayProgressPopup(QWidget):
         super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.SubWindow)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        
+
         self.hide_timer = QTimer(self)
         self.hide_timer.setSingleShot(True)
         self.hide_timer.timeout.connect(self.hide)
 
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
-        
+
         self.frame = QFrame()
         self.frame.setObjectName("trayPopupFrame")
         self.frame.setStyleSheet("""
@@ -949,7 +882,7 @@ class TrayProgressPopup(QWidget):
         header_lbl.setStyleSheet("color: #3B8ED0; font-weight: bold; font-size: 11px; letter-spacing: 0.5px;")
         header_h.addWidget(header_lbl)
         header_h.addStretch()
-        
+
         close_btn = QPushButton("✕")
         close_btn.setFixedSize(18, 18)
         close_btn.setToolTip("Close")
@@ -987,7 +920,7 @@ class TrayProgressPopup(QWidget):
                 self.progress_lbl.setText("Playing")
 
         self.adjustSize()
-        
+
         # Position in bottom right above taskbar
         screen = QApplication.primaryScreen().availableGeometry()
         x = screen.right() - self.width() - 16
@@ -1001,23 +934,17 @@ class TrayProgressPopup(QWidget):
 
 class VersionNotesDialog(QDialog):
     """Tells the user, once, that this copy of yt-msd has just become a new version.
-
-    Nothing is being offered here. The update has already happened - by the in-app updater, by the
-    swap helper, by the setup program run by hand, or by whoever replaced the source file - and what
-    this box carries is the link to the notes for the version now running. Which version this copy
-    has already reported is kept in this machine's own settings file and written the moment the box
-    is shown, which is why the same version never says it twice and why an update nobody made through
-    this program is still noticed.
+    Nothing is being offered here.
     """
     def __init__(self, parent_window, current_version, previous_version=""):
         super().__init__(parent_window)
         self.parent_window = parent_window
         self.current_version = str(current_version or "").strip()
         self.previous_version = str(previous_version or "").strip()
-        # The page is worked out from the version this copy carries rather than fetched, because
-        # a machine that has just been updated is not guaranteed to reach GitHub at the moment it
-        # first starts, and a box whose link is missing is a worse box than one that points at the
-        # general releases page.
+        # The page is worked out from the version this copy carries rather than fetched, because a
+        # machine that has just been updated is not guaranteed to reach GitHub at the moment it first
+        # starts, and a box whose link is missing is a worse box than one that points at the general
+        # releases page.
         self.notes_url = release_notes_url(self.current_version)
         self.notes_opened = False
         self.setWindowTitle("Updated - yt-msd")
@@ -1069,8 +996,8 @@ class VersionNotesDialog(QDialog):
         layout.addLayout(btn_h)
 
     def _on_notes_opened(self, _link=""):
-        # The link itself opens in the browser the desktop uses. This only records that it was
-        # followed, which is the difference between a box that was read and a box that was closed.
+        # The link itself opens in the browser the desktop uses. This only records that it was followed,
+        # which is the difference between a box that was read and a box that was closed.
         self.notes_opened = True
 
 
@@ -1080,9 +1007,8 @@ class UpdateAvailableDialog(QDialog):
         super().__init__(parent_window)
         self.parent_window = parent_window
         self.never_notify = False
-        # Whether this copy is the installed program or a copy started from the
-        # source decides which file of the release is offered, and what downloading
-        # it does to this folder.
+        # Whether this copy is the installed program or a copy started from the source decides which
+        # file of the release is offered, and what downloading it does to this folder.
         self.packaged = is_packaged_build()
         self.wanted_asset = INSTALLER_ASSET if self.packaged else SOURCE_ASSET
         self.asset_name = (asset_name or "").strip()
@@ -1181,9 +1107,8 @@ class UpdateReadyDialog(QDialog):
 
         self.mode = mode
         if mode == UPDATE_MODE_INSTALLER:
-            # The download is a setup program, not another copy of this program: it
-            # replaces the whole yt-msd folder, so this file is not the thing that
-            # gets removed.
+            # The download is a setup program, not another copy of this program: it replaces the whole
+            # yt-msd folder, so this file is not the thing that gets removed.
             desc = QLabel(
                 f"The new version ({tag}) has been downloaded to:\n{new_path}\n\n"
                 "Would you like to close this version and run that installer? It replaces "
@@ -1193,8 +1118,8 @@ class UpdateReadyDialog(QDialog):
             ok_tip = "Close this version and run the setup program"
             cancel_tip = "Keep both files; run the setup program yourself"
         elif mode == UPDATE_MODE_REPLACE:
-            # The download was written over the file this program was started from,
-            # so the update is already on disk and only a restart is missing.
+            # The download was written over the file this program was started from, so the update is
+            # already on disk and only a restart is missing.
             desc = QLabel(
                 f"The new version ({tag}) has been downloaded over the yt-msd file you are running:\n{new_path}\n\n"
                 "Would you like to close this version and launch that file? Choosing Cancel leaves "
@@ -1296,10 +1221,8 @@ class YtDlpUpdateDialog(QDialog):
 
 class MetadataRenameDialog(QDialog):
     """Metadata renamer used by the local file editor.
-
-    Reads the artist/title tags embedded in each selected track, lets the user
-    correct them inline, then renames every file to 'Artist - Title' from that
-    metadata. The (possibly edited) tags can also be written back into the file.
+    Reads the artist/title tags embedded in each selected track, lets the user correct them inline,
+    then renames every file to 'Artist - Title' from that metadata.
     """
 
     def __init__(self, parent_window, file_paths):
@@ -1324,8 +1247,8 @@ class MetadataRenameDialog(QDialog):
                             "file is renamed to 'Artist - Title'.")
         layout.addWidget(title_lbl)
 
-        # One compact line per file: current name, editable artist, editable
-        # title, and the resulting 'Artist - Title' name.
+        # One compact line per file: current name, editable artist, editable title, and the resulting
+        # 'Artist - Title' name.
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(6)
@@ -1349,9 +1272,9 @@ class MetadataRenameDialog(QDialog):
                 title = title or guess_title
             artist_edit = QLineEdit(artist or "")
             title_edit = QLineEdit(title or "")
-            # The app-wide line edit style uses generous padding, which clips the
-            # text inside a one-line-tall row; trim it and give the row enough
-            # height for the full glyph height of the UI font.
+            # The app-wide line edit style uses generous padding, which clips the text inside a
+            # one-line-tall row; trim it and give the row enough height for the full glyph height of the
+            # UI font.
             for edit in (artist_edit, title_edit):
                 edit.setObjectName("renameField")
                 edit.setStyleSheet("padding: 2px 4px;")

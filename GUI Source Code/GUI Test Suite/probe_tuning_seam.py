@@ -1,31 +1,6 @@
 r"""The normalization settings seam: one object, written in one place, read in another.
-
-Four of the loudness settings - the end pad, whether silence trimming runs, the worker count
-and the custom loudnorm override - are things a user changes. Before the 3.5 modularisation
-they were module globals in yt-msd-gui.pyw that eight places rewrote with `global` while the
-normalizer read them, which only works while the writer and the reader share one module. Wave
-2 moves the normalizer into the yt_msd package and leaves the writers in the entry point, so
-the settings had to become one object both sides reach through. Left as globals, every
-`global` would have updated the copy in the module it sat in and every reader would have read
-a copy imported at import time: a setting that silently stops doing anything, with no error
-and no failed check.
-
-Nothing in the suite covered these four settings before this file, which is how the duplication
-between the globals and MainApp's own silence_trim / silence_pad_dur / use_custom_norm_cmd /
-custom_norm_cmd survived as long as it did.
-
-What this checks: that the entry point no longer claims those names as globals and no longer
-mentions them unqualified; that the entry point and the package hold the same single object;
-and that a write made through that object from the package side changes what the entry point's
-own ffmpeg -af chain builder produces - which is the exact failure the old layout would have
-had, tested in both directions.
-
-    python "GUI Source Code\GUI Test Suite\probe_tuning_seam.py"
-
-Nothing is downloaded, no window is shown, no audio file is touched, and no ffmpeg or ffprobe
-process is started: the chain is only assembled as a string. The `.pyw` is imported by the
-importlib recipe from AI Readme section 20 (copy it beside this file as a `.py`), so the chain
-builder checked here is the one the program actually runs.
+Four of the loudness settings - the end pad, whether silence trimming runs, the worker count and the
+custom loudnorm override - are things a user changes.
 """
 import importlib.util
 import os
@@ -142,5 +117,3 @@ print(f"\n{TUNING.__module__}.{type(TUNING).__name__} seam: "
       f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 print("PROBE TUNING SEAM: " + ("OK" if not FAILS else "FAIL " + " | ".join(FAILS)))
 sys.exit(0 if not FAILS else 1)
-
-

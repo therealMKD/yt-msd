@@ -74,14 +74,14 @@ class CreateHostChainDialog(QDialog):
 
         self.count_lbl = QLabel("0 audio files detected (subfolders/zips ignored)")
         self.count_lbl.setStyleSheet("color: #3B8ED0; font-size: 11px;")
-        # Word-wrapped: the sentence is what it says once a folder is chosen, and at its full length it is
-        # wider than this window is pinned to.
+        # Word-wrapped: the sentence is what it says once a folder is chosen, and at its full length it
+        # is wider than this window is pinned to.
         self.count_lbl.setWordWrap(True)
         layout.addWidget(self.count_lbl)
 
-        # The sync code and the notify delay each get a row of their own. Side by side the two labels and
-        # the two boxes want 714 pixels, and this window is pinned to 520 - a row wider than the window it
-        # is in has both of its labels cut off, which is how a code gets mistyped.
+        # The sync code and the notify delay each get a row of their own. Side by side the two labels
+        # and the two boxes want 714 pixels, and this window is pinned to 520 - a row wider than the
+        # window it is in has both of its labels cut off, which is how a code gets mistyped.
         code_h = QHBoxLayout()
         code_h.addWidget(QLabel("Sync Code (4-digit):"))
         self.code_edit = QLineEdit(self.config_manager.generate_unique_sync_code())
@@ -100,31 +100,25 @@ class CreateHostChainDialog(QDialog):
         delay_h.addStretch()
         layout.addLayout(delay_h)
 
-        # Whether this chain tells the network it exists. Visible is the default, for the same reason
-        # it is the default for a chain saved by an older build: a hosted chain's code has been
-        # broadcast on the LAN by the beacon since 3.0, so a chain nobody can find is a change in
-        # behaviour the user did not ask for - and a chain nobody can find is a chain nobody joins.
+        # Whether this chain tells the network it exists.
         self.visible_check = QCheckBox("Visible chain")
         self.visible_check.setChecked(DEFAULT_HOST_CHAIN_VISIBLE)
         self.visible_check.setToolTip("Unset means this chain names itself in nothing and answers no search. A client can still sync it, but only one that was already given the 4-digit sync code.")
-        # The sentence the box used to carry in its own label, in a line under it. A check box cannot wrap
-        # its label, and that sentence on its own was 816 pixels wide - wider than this window is pinned
-        # to by 296 - so the box and the word "code" at the end of its sentence were off the window.
+        # A check box cannot wrap its label, and that sentence on its own was 816 pixels wide - wider
+        # than this window is pinned to by 296 - so the box and the word "code" at the end of its
+        # sentence were off the window.
         visible_lbl = QLabel("Clients on my network can find this chain without the code.")
         visible_lbl.setWordWrap(True)
         visible_lbl.setStyleSheet("color: #888; font-size: 11px;")
         layout.addWidget(self.visible_check)
         layout.addWidget(visible_lbl)
 
-        # How much a client may add to this folder in one push. Asked here rather than left to the
-        # card, because the alternative is a host finding out about it from a client: a chain that
-        # silently takes whatever a client happens to have just made is a chain whose library can be
-        # grown from anywhere on the network. 0 is offered on purpose - it means this chain takes
-        # nothing, which is the answer for a host that only ever wants to hand files out.
+        # How much a client may add to this folder in one push.
         push_h = QHBoxLayout()
         push_lbl = QLabel("Accept pushed files (max per push):")
-        # Word-wrapped, because this window is held at a fixed 520 and the row's three parts side by side
-        # want 856 - a row wider than the window it is inside is a row whose spin box gets squeezed.
+        # Word-wrapped, because this window is held at a fixed 520 and the row's three parts side by
+        # side want 856 - a row wider than the window it is inside is a row whose spin box gets
+        # squeezed.
         push_lbl.setWordWrap(True)
         push_h.addWidget(push_lbl)
         self.push_spin = QSpinBox()
@@ -193,25 +187,16 @@ class CreateHostChainDialog(QDialog):
 
 
 # How *Connect To Remote Chain* is sized, and how it is sized once a search has put hosts on it.
-# This window used to be one `setFixedSize(520, 640)`, and a fixed size is a wall: the list of found
-# hosts only exists after a search answers, and a window that cannot grow pays for it by squeezing
-# everything else - which is exactly what happened, the search button cut short, the status line
-# beside it cut short, and the hosts themselves cut off and unclickable. The window now takes the
-# height and width its rows ask for (`_fit_to_content`), with the two values below as the design
-# height and width it is not shrunk below when the rows ask for less.
 CLIENT_DIALOG_WIDTH = 560
 CLIENT_DIALOG_BASE_HEIGHT = 620
-# The found-host list. It is the only row here that can be given less height and lose nothing,
-# because it scrolls, so it is the row that gives way when a desktop is small or heavily scaled.
+# The found-host list. It is the only row here that can be given less height and lose nothing, because
+# it scrolls, so it is the row that gives way when a desktop is small or heavily scaled.
 CLIENT_HOST_LIST_HEIGHT = 118
 CLIENT_HOST_LIST_MAX_HEIGHT = 148
 CLIENT_HOST_LIST_MIN_HEIGHT = 64
 CLIENT_HOST_LIST_STEP = 18
 
-# What each sync mode does, said in full once. The mode box names the two shortly and this is the line
-# under it and the tooltip on each entry, because a combo box item's whole text counts towards that
-# box's minimum width - and a window that asks for more width than it was designed at is a window whose
-# own rows get cut off on the screen it opens on.
+# What each sync mode does, said in full once.
 MIRROR_MODE_MEANING = ("Mirror Mode: sync every file the host has, take the edits it made, and delete "
                        "the files this folder no longer has on the host's list.")
 ADDITIVE_MODE_MEANING = ("Additive Mode: only download new and updated files, and keep every file this "
@@ -247,14 +232,10 @@ class ConnectClientChainDialog(QDialog):
         self.ip_edit.setPlaceholderText("e.g. 192.168.1.50")
         layout.addWidget(self.ip_edit)
 
-        # ... or none of the above. A search asks this machine's own networks whether anything on
-        # them is hosting a chain, which is the whole point of it: the address is the part nobody
-        # knows off by heart, and a visible chain hands over its code with its name.
-        # The button is deliberately not pinned to a width any more. Its label is a whole sentence,
-        # and the 185 px it used to be fixed at is a width that fits that sentence at one Windows
-        # scaling setting and cuts the sentence short at another. The minimum below is the width its
-        # own text asked for at whatever scaling this machine is set to, so the sentence always fits,
-        # and the "Searching..." state cannot shrink the button out from under the cursor.
+        # ... or none of the above. A search asks this machine's own networks whether anything on them
+        # is hosting a chain, which is the whole point of it: the address is the part nobody knows off
+        # by heart, and a visible chain hands over its code with its name. The button is deliberately
+        # not pinned to a width any more.
         scan_row = QHBoxLayout()
         self.scan_btn = QPushButton("Find Hosts On My Network")
         self.scan_btn.setMinimumWidth(self.scan_btn.sizeHint().width())
@@ -263,10 +244,7 @@ class ConnectClientChainDialog(QDialog):
         scan_row.addStretch()
         layout.addLayout(scan_row)
 
-        # What the search did, on a line of its own across the whole window. It used to sit beside
-        # that button, and the longest answer it gives - "No host found. Is yt-msd running on the
-        # other PC, and is its chain Visible?" - is longer than the room left beside a pinned button,
-        # and a QLabel that is not given the room it asked for is drawn cut off rather than wrapped.
+        # What the search did, on a line of its own across the whole window.
         self.scan_status = QLabel("Nothing searched yet.")
         self.scan_status.setWordWrap(True)
         self.scan_status.setStyleSheet("color: #888; font-size: 11px;")
@@ -284,14 +262,14 @@ class ConnectClientChainDialog(QDialog):
         layout.addWidget(self.host_list_label)
         self.host_list = QListWidget()
         # One row of this list is a line of its own - address, port, chain name, code, visible or
-        # private - and 112 px inside a window that was not allowed to grow left no room for the
-        # hosts a search had actually found. It now holds a height of its own, and the window is
-        # made taller for it (see `_fit_to_content`).
+        # private - and 112 px inside a window that was not allowed to grow left no room for the hosts a
+        # search had actually found. It now holds a height of its own, and the window is made taller for
+        # it (see `_fit_to_content`).
         self.host_list.setMinimumHeight(CLIENT_HOST_LIST_HEIGHT)
         self.host_list.setMaximumHeight(CLIENT_HOST_LIST_MAX_HEIGHT)
         # A chain name long enough to need sideways room gets truncated instead: the window has the
-        # width it has, and a sideways scrollbar in a list this short is worse than a long name
-        # ending in an ellipsis.
+        # width it has, and a sideways scrollbar in a list this short is worse than a long name ending
+        # in an ellipsis.
         self.host_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.host_list.setVisible(False)
         self.host_list.setToolTip("Pick one and its address, its code and its chain name go in. A private chain only answers a search that already named its code.")
@@ -323,10 +301,7 @@ class ConnectClientChainDialog(QDialog):
         layout.addWidget(QLabel("Sync / Deletion Mode:"))
         self.del_mode_combo = QComboBox()
         # The box names the two modes and stops there, and the line under it says what the one chosen
-        # does. A combo box counts every item's whole text towards its own minimum width, and these two
-        # sentences sitting inside the box made this window ask for 958 pixels - 398 more than the width
-        # it is built at - so a window that cannot shrink to the size it asks for is a window that gets
-        # its own bottom row cut off on a small screen.
+        # does.
         self.del_mode_combo.addItem("Mirror Mode (default)", "mirror")
         self.del_mode_combo.addItem("Additive Mode", "additive")
         self.del_mode_combo.setItemData(0, MIRROR_MODE_MEANING, Qt.ToolTipRole)
@@ -337,9 +312,9 @@ class ConnectClientChainDialog(QDialog):
         self.del_mode_hint.setStyleSheet("color: #888; font-size: 11px;")
         layout.addWidget(self.del_mode_hint)
 
-        # How many files this chain may delete before it asks. It lives beside the mode choice
-        # because it is a rule about deleting, and the row is hidden for Additive - a chain that
-        # keeps every file it has never has anything to be asked about.
+        # How many files this chain may delete before it asks. It lives beside the mode choice because
+        # it is a rule about deleting, and the row is hidden for Additive - a chain that keeps every
+        # file it has never has anything to be asked about.
         self.delete_limit_row = QWidget()
         limit_row = QHBoxLayout(self.delete_limit_row)
         limit_row.setContentsMargins(0, 0, 0, 0)
@@ -382,23 +357,19 @@ class ConnectClientChainDialog(QDialog):
         layout.addLayout(btn_h)
 
         # The search this window can start, and what it found. A host takes the first free port from
-        # 63350 upwards, so the port a chain was found answering on has to be kept: a chain joined
-        # to a host sitting on 63351 that was saved with 63350 would be looking for it on a port
-        # nothing is listening on. `_scanned_ip` is what ties that port to the address it came from,
-        # so an address typed in afterwards is not quietly given someone else's port.
+        # 63350 upwards, so the port a chain was found answering on has to be kept: a chain joined to a
+        # host sitting on 63351 that was saved with 63350 would be looking for it on a port nothing is
+        # listening on.
         self._scan_thread = None
         self._scan_results = []
         self._scanned_port = SYNC_PORT_START
         self._scanned_ip = ''
         # What a search has told us about the host a chain is about to be saved for: the port it
-        # answered on (above) and the name that host's chain has on its own machine. Both belong to
-        # the address they came from, so an address typed in afterwards is not quietly given someone
-        # else's port or someone else's chain name.
+        # answered on (above) and the name that host's chain has on its own machine. Both belong to the
+        # address they came from, so an address typed in afterwards is not quietly given someone else's
+        # port or someone else's chain name.
         self._host_chain_name = ''
-        # The last name a search put into the box below. It is what lets a found host's own chain name
-        # fill that box - and fill it again when a different host is picked - without ever overwriting
-        # a name that came from the listener: a name the box holds that this window did not put there
-        # is one somebody typed, pasted or autocompleted in, and that outranks the host's name.
+        # The last name a search put into the box below.
         self._name_from_scan = ''
         self.scan_btn.clicked.connect(self._start_scan)
         # Sizing is the last thing the constructor does, because it is asked of the finished layout:
@@ -417,8 +388,8 @@ class ConnectClientChainDialog(QDialog):
         self.scan_btn.setText("Searching...")
         self.scan_status.setStyleSheet("color: #888; font-size: 11px;")
         self.scan_status.setText("Asking this network where a chain is being hosted...")
-        # The code typed here travels with the search, because that is how a private chain is found:
-        # it answers a search that already named it, and nothing else.
+        # The code typed here travels with the search, because that is how a private chain is found: it
+        # answers a search that already named it, and nothing else.
         thread = HostScanThread(requested_code=self.code_edit.text().strip(), parent=self)
         thread.host_found.connect(self._on_scan_host)
         thread.scan_finished.connect(self._on_scan_done)
@@ -427,11 +398,9 @@ class ConnectClientChainDialog(QDialog):
 
     def _stop_scan(self):
         """Let go of a search still running, and wait for it to notice.
-
         The thread is parented to this window and a QThread destroyed while running takes the
         program with it, so a window that is closing - by Connect, by Cancel, or by its close box -
-        asks the search to stop first. The scan checks for that between addresses, so this is a
-        short wait and not a wait for the whole budget.
+        asks the search to stop first.
         """
         thread = self._scan_thread
         if thread is None:
@@ -458,21 +427,7 @@ class ConnectClientChainDialog(QDialog):
         self._fit_to_content()
 
     def _fit_to_content(self):
-        """Give the window the size the rows it is holding need.
-
-        This window used to be `setFixedSize(520, 640)`, and a fixed size is a wall. The host list
-        only appears once a search has answered, and a window that is not allowed to grow pays for it
-        by taking height off everything else: the search button, the line that reports what the search
-        did, and the hosts themselves all ended up drawn cut off, the list among them too short to
-        read or click. The window now asks its own layout how much room its rows want and takes it -
-        never below the design size above, and never with a row squeezed under the room it asked for.
-
-        The one thing that gives way is the found-host list, and only when the desktop is too small
-        for the window at full height: a laptop running Windows at 150% scaling has less room than
-        this window wants, and the list is the single row here that can be handed less height and
-        lose nothing, because it scrolls. Taking height off anything else is the bug this method
-        exists to fix.
-        """
+        """Give the window the size the rows it is holding need."""
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry().height() if screen is not None else 0
         list_height = CLIENT_HOST_LIST_HEIGHT
@@ -481,9 +436,9 @@ class ConnectClientChainDialog(QDialog):
             self.host_list.setMinimumHeight(list_height)
             self.host_list.setMaximumHeight(max(list_height, CLIENT_HOST_LIST_MAX_HEIGHT))
             asked = self.layout().totalMinimumSize()
-            # The width is floored by the same measurement. The complaint that started this was the
-            # host list cut off at the side of the window as well as at the bottom, and a window
-            # narrower than the row it is holding is where that happens.
+            # The width is floored by the same measurement. The complaint that started this was the host
+            # list cut off at the side of the window as well as at the bottom, and a window narrower
+            # than the row it is holding is where that happens.
             width = max(CLIENT_DIALOG_WIDTH, asked.width())
             height = max(CLIENT_DIALOG_BASE_HEIGHT, asked.height())
             if list_height <= CLIENT_HOST_LIST_MIN_HEIGHT or not available or height <= available:
@@ -495,9 +450,9 @@ class ConnectClientChainDialog(QDialog):
     def _scan_line(self, entry: dict) -> str:
         """How one found host is written on the list."""
         if not entry.get('sync_code'):
-            # The machine answered but would not name a chain: a yt-msd from before a search could
-            # be answered. It will still take a client that authenticates, so what it gives is the
-            # address, and the code is the part the user has to bring.
+            # The machine answered but would not name a chain: a yt-msd from before a search could be
+            # answered. It will still take a client that authenticates, so what it gives is the address,
+            # and the code is the part the user has to bring.
             return f"{entry['ip']}:{entry['port']}  -  yt-msd host (older version) - type its sync code"
         found_as = "visible" if entry.get('visible') else "private"
         return f"{entry['ip']}:{entry['port']}  -  {entry['chain_name']}  (code {entry['sync_code']}, {found_as})"
@@ -516,8 +471,8 @@ class ConnectClientChainDialog(QDialog):
     def _on_scan_done(self, count: int, how: str):
         self.scan_btn.setEnabled(True)
         self.scan_btn.setText("Find Hosts On My Network")
-        # A search that found nothing has nothing to show, and the room its list was taking is
-        # handed back to the window.
+        # A search that found nothing has nothing to show, and the room its list was taking is handed
+        # back to the window.
         self._show_scan_results(bool(count))
         if count:
             self.scan_status.setStyleSheet("color: #1abd33; font-size: 11px;")
@@ -536,12 +491,7 @@ class ConnectClientChainDialog(QDialog):
         self._scanned_port = int(entry['port'])
         if entry.get('sync_code'):
             self.code_edit.setText(entry['sync_code'])
-        # The name the host gives its own chain. It is the name the folder has on the host's machine
-        # and the name the host's card shows, so it is the name this window prefers for the local
-        # folder it is about to make - including when a host is hosting more than one chain and a
-        # different row is picked: "Other" and "Christian" are two chains on one machine, and picking
-        # the other row has to be able to change the name. The one thing that outranks it is a name
-        # typed at this box.
+        # The name the host gives its own chain.
         host_name = str(entry.get('chain_name') or '').strip()
         if host_name:
             self._host_chain_name = host_name
@@ -561,11 +511,7 @@ class ConnectClientChainDialog(QDialog):
 
     def _sync_delete_limit_row(self):
         """Show the deletion limit only for a Mirror chain, and say what the mode chosen does.
-
-        The limit is a rule about deleting files this PC no longer has on its host's list. An
-        Additive chain keeps every file it holds whatever the host does, so there is nothing for it
-        to be asked about and no number for it to be given. The sentence naming the mode follows the
-        same reaction because it is the mode that decides both.
+        The limit is a rule about deleting files this PC no longer has on its host's list.
         """
         is_mirror = self.del_mode_combo.currentData() == 'mirror'
         self.delete_limit_row.setVisible(is_mirror)
@@ -593,14 +539,13 @@ class ConnectClientChainDialog(QDialog):
             return
 
         full_dest_path = str(Path(base_folder) / subfolder)
-        # The port travels with the chain because a host takes the first free port from 63350 upward:
-        # a chain found answering on 63351 has to be looked for there and not on the port its name
-        # suggests. Only the port belonging to the address being saved is used, so an address typed
-        # in after a search is not given the port of the address the search picked.
+        # The port travels with the chain because a host takes the first free port from 63350 upward: a
+        # chain found answering on 63351 has to be looked for there and not on the port its name
+        # suggests.
         host_port = (self._scanned_port if self._scanned_ip == ip else SYNC_PORT_START)
-        # The name travels with the chain for the same reason the port does: it came from this
-        # address. An address typed in after a search is somebody else's machine, and its name is
-        # not the one this window was told.
+        # The name travels with the chain for the same reason the port does: it came from this address.
+        # An address typed in after a search is somebody else's machine, and its name is not the one
+        # this window was told.
         host_chain_name = self._host_chain_name if self._scanned_ip == ip else ''
         self.config_manager.add_client_chain(
             name=subfolder,
@@ -642,7 +587,7 @@ class ConnectRemovableMediaDialog(QDialog):
         # 1. Select Sync Chain
         layout.addWidget(QLabel("Select Sync Chain to Mirror:"))
         self.chain_combo = QComboBox()
-        
+
         all_chains = []
         for hc in self.config_manager.hosted_chains:
             all_chains.append(("Host", hc))
@@ -672,10 +617,9 @@ class ConnectRemovableMediaDialog(QDialog):
         folder_h.addWidget(browse_btn)
         layout.addLayout(folder_h)
 
-        # Detected removable drives quick buttons. The list comes from the
-        # background drive probe's cache: probing all 26 letters here would stat
-        # every root on the GUI thread, and a busy MP3 player can sit on one of
-        # those calls for seconds.
+        # Detected removable drives quick buttons. The list comes from the background drive probe's
+        # cache: probing all 26 letters here would stat every root on the GUI thread, and a busy MP3
+        # player can sit on one of those calls for seconds.
         detected_drives = []
         app = getattr(self.parent_window, 'parent_app', None)
         cached_drives = getattr(app, 'known_connected_drives', None) if app is not None else None
@@ -786,9 +730,9 @@ class ConnectRemovableMediaDialog(QDialog):
             'drive_root': str(Path(base_dir).anchor),
         }
 
-        # Creating the folder and writing TAG.yaml means talking to the drive.
-        # That happens on a worker thread so a slow player cannot freeze this
-        # dialog - or the rest of the app - while it thinks about it.
+        # Creating the folder and writing TAG.yaml means talking to the drive. That happens on a worker
+        # thread so a slow player cannot freeze this dialog - or the rest of the app - while it thinks
+        # about it.
         self._pending_rc = rc
         self._pending_app = app
         self.connect_btn.setEnabled(False)
@@ -819,9 +763,9 @@ class ConnectRemovableMediaDialog(QDialog):
 
 
 
-# How many of one host's chains its menu entry names before it says "etc.". The entry has to be
-# readable across the window, and its job is to let the person opening the menu recognise the machine
-# they are about to overwrite their settings with - not to list every chain that machine serves.
+# How many of one host's chains its menu entry names before it says "etc.". The entry has to be readable
+# across the window, and its job is to let the person opening the menu recognise the machine they are
+# about to overwrite their settings with - not to list every chain that machine serves.
 HOST_IMPORT_CHAIN_NAMES_SHOWN = 3
 
 
@@ -897,14 +841,7 @@ class SyncManagerDialog(QDialog):
         settings_bar.addStretch()
 
         # Import Settings From Host, at the right end of the window's top rows and above every chain
-        # card. It is a menu of machines rather than a button on each chain because the settings belong to
-        # a machine: the PC that hosts three of this one's chains has one settings file, and three entries
-        # for it would read like three places to import from and ask the same host the same question three
-        # times. It sits on this row rather than on the row of chain buttons because that row's five
-        # buttons already decide how wide this window has to open, and a sixth one on it would push the
-        # window 350 pixels wider than the cards below it need. The menu is filled the moment it is opened,
-        # so a chain joined or a host found at a new address while this window was closed is in it without
-        # rebuilding anything.
+        # card.
         self.import_host_btn = QPushButton("Import Settings From Host ▾")
         self.import_host_btn.setToolTip("Ask one of the machines this PC syncs from for the settings it "
                                         "runs with, and put them on this PC. It overwrites this machine's "
@@ -1047,19 +984,16 @@ class SyncManagerDialog(QDialog):
              counts.get(hc.get('id')), host_chain_is_visible(hc), tuple(push_trusted_ips(hc)))
             # max_pushed_files is left out for the reason delete_confirm_limit is left out below: the
             # card carries a live spin box for it, and a signature that moved with every keystroke in
-            # that box would rebuild the card - and the box - out from under the user mid-edit. The
-            # list of trusted addresses is in, because it has no box: it is a row of buttons, and the
-            # only way it changes is by a push being approved or a button being pressed, both of which
-            # have to put new buttons on the card.
+            # that box would rebuild the card - and the box - out from under the user mid-edit.
             for hc in self.config_manager.hosted_chains
         )
         clients = tuple(
             (cc.get('id'), cc.get('name'), str(cc.get('sync_code', '')), cc.get('last_known_host_ip', ''),
              bool(is_client_chain_paused(cc)[0]), cc.get('wifi_ssid', ''), cc.get('status', ''),
              str(cc.get('host_chain_name') or ''))
-            # delete_confirm_limit is left out on purpose. A card carries a live spin box for it
-            # now, and a signature that changed every time a keystroke landed in that box would
-            # rebuild the card - and the box - out from under the user mid-edit.
+            # delete_confirm_limit is left out on purpose. A card carries a live spin box for it now,
+            # and a signature that changed every time a keystroke landed in that box would rebuild the
+            # card - and the box - out from under the user mid-edit.
             for cc in self.config_manager.client_chains
         )
         removables = tuple(
@@ -1070,8 +1004,9 @@ class SyncManagerDialog(QDialog):
         return (hosted, clients, removables)
 
     def _open_folder(self, folder_str: str):
-        """Hand the path straight to the shell instead of stat()ing a drive that
-        may be busy with a sync right now."""
+        """Hand the path straight to the shell instead of stat()ing a drive that may be busy with a sync
+        right now.
+        """
         if not folder_str:
             return
         try:
@@ -1080,9 +1015,9 @@ class SyncManagerDialog(QDialog):
             pass
 
     def refresh_cards(self, force: bool = False):
-        # The background drive probe runs every few seconds. Tearing down and
-        # rebuilding every card on each pass is pure churn, so skip the rebuild
-        # whenever nothing about the chains has actually changed.
+        # The background drive probe runs every few seconds. Tearing down and rebuilding every card on
+        # each pass is pure churn, so skip the rebuild whenever nothing about the chains has actually
+        # changed.
         signature = self._cards_signature()
         if (not force and self.cards_layout.count()
                 and signature == getattr(self, '_cards_signature_state', None)):
@@ -1178,8 +1113,7 @@ class SyncManagerDialog(QDialog):
         # Whether this chain tells the network it exists. It is asked once when the chain is made, and
         # changed afterwards by clicking that answer itself: the badge IS the control, so the state the
         # card shows and the way to change it are one widget rather than a word with a button standing
-        # beside it. A chain saved before the choice existed has to be made private without deleting
-        # and re-making it, and it shows as Visible because visible is what it already was.
+        # beside it.
         is_visible = host_chain_is_visible(hc)
         vis_badge = QPushButton("Visible" if is_visible else "Private")
         vis_badge.setCursor(Qt.PointingHandCursor)
@@ -1187,8 +1121,7 @@ class SyncManagerDialog(QDialog):
         badge_hover = "#2fd152" if is_visible else "#ffa42e"
         # A badge has no button frame to tell you it can be pressed, so hover and focus are what tell
         # you: the border lights under the pointer, and again when Tab has reached it and Space is the
-        # toggle. Tab order and a name for a screen reader are what the removed button used to give,
-        # and a badge that is a QPushButton keeps both.
+        # toggle.
         vis_badge.setStyleSheet(
             "QPushButton { background: " + badge_bg + "; color: white; padding: 3px 8px;"
             " border: 1px solid rgba(255, 255, 255, 0); border-radius: 3px;"
@@ -1197,11 +1130,9 @@ class SyncManagerDialog(QDialog):
             " border: 1px solid rgba(255, 255, 255, 0.6); }"
             " QPushButton:focus { border: 1px solid #9ecbff; }"
         )
-        # The same width for both words, so a card does not shuffle the rest of its row when the
-        # answer on it changes.
+        # The same width for both words, so a card does not shuffle the rest of its row when the answer
+        # on it changes.
         vis_badge.setMinimumWidth(72)
-        # Not the dialog's default button: Enter belongs to the window, and a stray Enter pressed
-        # while the window has focus must not turn a chain private.
         vis_badge.setAutoDefault(False)
         vis_badge.setDefault(False)
         vis_badge.setAccessibleName("Chain visibility")
@@ -1242,11 +1173,7 @@ class SyncManagerDialog(QDialog):
         vis_hint.setStyleSheet("color: #888; font-size: 11px;")
         l.addWidget(vis_hint)
 
-        # How much a client may add to this folder in one push, and who may push into it without a
-        # code. Both live on this card because both are this machine's decisions: the number is the
-        # ceiling this host puts on somebody else's files, and the list under it is the record of every
-        # address it has told "you do not have to ask me again" - which is why each one is on show, and
-        # why each one is clickable out of the list.
+        # How much a client may add to this folder in one push, and who may push into it without a code.
         push_row = QHBoxLayout()
         push_row.setSpacing(8)
         push_lbl = QLabel("Accept pushed files (max per push):")
@@ -1291,8 +1218,8 @@ class SyncManagerDialog(QDialog):
             l.addWidget(no_trust_lbl)
 
         folder_str = hc.get('folder_path', '')
-        # Track counts come from the background probe's cache: counting files
-        # here would scan the folder on the GUI thread.
+        # Track counts come from the background probe's cache: counting files here would scan the folder
+        # on the GUI thread.
         counts = getattr(self.parent_app, 'chain_track_counts', {}) or {}
         audio_cnt = counts.get(hc.get('id'))
         cnt_str = f" ({audio_cnt} tracks)" if audio_cnt is not None else ""
@@ -1305,10 +1232,7 @@ class SyncManagerDialog(QDialog):
         info_h = QHBoxLayout()
         path_lbl = QLabel(f"Path: {folder_str}{cnt_str}")
         path_lbl.setStyleSheet("color: #888; font-size: 11px;")
-        # Word-wrapped, on every card's path line. A chain's folder is as long as the folder its owner
-        # chose - nested under a Music folder under a user profile it wants more width than this window
-        # has - and a path line that cannot shrink is the line that pushes a card past the right edge of
-        # the card area, which is where the Open Folder button and the delete box go.
+        # Word-wrapped, on every card's path line.
         path_lbl.setWordWrap(True)
         info_h.addWidget(path_lbl, 1)
 
@@ -1350,10 +1274,8 @@ class SyncManagerDialog(QDialog):
         l.setSpacing(6)
 
         header = QHBoxLayout()
-        # What this chain can be made to do - pause, the Wi-Fi binding, a sync now, a push - goes on a row
-        # of its own under the title row. All four of them in the title row, beside the chain's name and
-        # its code and host and the delete box, made the card ask for 1,728 pixels; a card wider than the
-        # window holding it is a card whose Sync Now and Push to Host sit past the edge nobody scrolls to.
+        # What this chain can be made to do - pause, the Wi-Fi binding, a sync now, a push - goes on a
+        # row of its own under the title row.
         actions = QHBoxLayout()
         actions.setSpacing(6)
         badge = QLabel("CLIENT")
@@ -1366,10 +1288,7 @@ class SyncManagerDialog(QDialog):
 
         header.addSpacing(10)
         # What the host calls this chain, whenever a host has ever told us - through the search that
-        # found it, the address it answered after moving, or the AUTH of a sync. It is a different
-        # name from the one in this card's title, which is the name of the folder on *this* machine,
-        # and a chain joined by an address and a code typed in by hand only ever learns it from the
-        # host itself.
+        # found it, the address it answered after moving, or the AUTH of a sync.
         host_chain_name = str(cc.get('host_chain_name') or '').strip()
         host_chain_info = f" | Host chain: <b>{host_chain_name}</b>" if host_chain_name else ""
         code_lbl = QLabel(f"Code: <b style='color: #FF8C00;'>{cc.get('sync_code')}</b> | Host: {cc.get('last_known_host_ip', 'Unknown')}{host_chain_info}")
@@ -1399,12 +1318,10 @@ class SyncManagerDialog(QDialog):
                 ("12 Hours", 12 * 3600),
                 ("24 Hours", 24 * 3600),
                 ("1 Week", 7 * 86400),
-                # -1 and not 0. pause_client_chain() turns any other duration into
-                # "now + duration_seconds", so 0 asked for a pause that had already expired by the
-                # time the card was rebuilt: the chain carried on syncing and the card flipped
-                # straight back to "Pause Sync". -1 is the sentinel both pause_client_chain() and
-                # is_client_chain_paused() already treat as "paused until the user resumes it",
-                # which is what this menu entry promises.
+                # -1 and not 0. pause_client_chain() turns any other duration into "now +
+                # duration_seconds", so 0 asked for a pause that had already expired by the time the
+                # card was rebuilt: the chain carried on syncing and the card flipped straight back to
+                # "Pause Sync".
                 ("Forever (Until Re-enabled)", -1)
             ]
             for label, secs in durations:
@@ -1419,8 +1336,8 @@ class SyncManagerDialog(QDialog):
         wifi_btn.setToolTip("Bind this chain to a Wi-Fi network")
         wifi_btn.setStyleSheet("font-size: 11px; padding: 3px 8px;" + (" background: rgba(59, 142, 208, 0.25);" if wifi_ssid else ""))
         wifi_menu = QMenu(self)
-        # Reuse the Wi-Fi monitor's cached SSID: shelling out to netsh for every
-        # card built would make the sync window crawl.
+        # Reuse the Wi-Fi monitor's cached SSID: shelling out to netsh for every card built would make
+        # the sync window crawl.
         curr_ssid = getattr(self.parent_app, 'last_wifi_ssid', None)
         if curr_ssid is None:
             curr_ssid = get_current_wifi_ssid()
@@ -1443,9 +1360,7 @@ class SyncManagerDialog(QDialog):
 
         # Push to Host, on the chains that have a use for it. Only a Mirror chain gets the button: a
         # push exists because the next sync of a Mirror chain deletes whatever its host does not offer,
-        # and what this button sends is exactly those files. An Additive chain keeps them whatever its
-        # host does, so a button here would offer to move files nobody was at risk of losing - and ask
-        # its host for a code for nothing.
+        # and what this button sends is exactly those files.
         if chain_can_push(cc):
             push_btn = QPushButton("Push to Host")
             push_btn.setToolTip("Send the files in this folder that are newer than the last sync up to "
@@ -1498,8 +1413,8 @@ class SyncManagerDialog(QDialog):
         card.setProperty("progress_lbl", progress_lbl)
         l.addWidget(progress_lbl)
 
-        # The deletion guard, on the chain it applies to. An Additive chain keeps local files
-        # whatever its host does, so it has nothing to be asked about and gets no box.
+        # The deletion guard, on the chain it applies to. An Additive chain keeps local files whatever
+        # its host does, so it has nothing to be asked about and gets no box.
         if cc.get('deletion_mode', 'mirror') != 'additive':
             limit_row = QHBoxLayout()
             limit_row.setSpacing(8)
@@ -1583,9 +1498,8 @@ class SyncManagerDialog(QDialog):
             last_sync_str = last_sync.strip()
         else:
             last_sync_str = "Never"
-        # Mount state comes from the background probe's cache. Calling
-        # exists() here would block this thread on a drive that is busy
-        # syncing somewhere else.
+        # Mount state comes from the background probe's cache. Calling exists() here would block this
+        # thread on a drive that is busy syncing somewhere else.
         is_mounted = getattr(self.parent_app, 'mount_state', {}).get(folder_str, True)
         mount_str = "Mounted" if is_mounted else "Drive Not Connected"
 
@@ -1642,8 +1556,8 @@ class SyncManagerDialog(QDialog):
                         if hasattr(self.parent_app, 'mount_state'):
                             self.parent_app.mount_state.pop(f_str, None)
                         tag_path = str(Path(rc.get('folder_path', '')) / SYNC_TAG_FILENAME)
-                        # Deleting TAG.yaml means talking to the drive, so it is
-                        # done in a worker thread rather than in this click handler.
+                        # Deleting TAG.yaml means talking to the drive, so it is done in a worker thread
+                        # rather than in this click handler.
                         def _remove_tag(path=tag_path):
                             try:
                                 p = Path(path)
@@ -1659,42 +1573,26 @@ class SyncManagerDialog(QDialog):
 
     def _set_chain_visibility(self, chain_id: str, visible: bool):
         """Flip a hosted chain between findable and unfindable, on its card and in the config.
-
         Nothing else has to be re-armed to make it take effect: the beacon and a host's answer to a
         search both re-read the chains every time they run, so the next advertisement and the next
-        search already see the change. The card is rebuilt straight away because the badge on it is
-        both the answer and the way to change it, and a card that still said the old thing after a
-        click would read as a click that did nothing.
+        search already see the change.
         """
         self.config_manager.set_host_chain_visibility(chain_id, visible)
         self.refresh_cards(force=True)
 
     def _update_delete_limit(self, chain_id: str, value):
-        """Store the number of files a chain may delete before it asks, and stop there.
-
-        Deliberately no refresh_cards() here, and the limit is deliberately not part of
-        _cards_signature() either: the box is being edited at this moment, and rebuilding the card
-        out from under it would drop the keystroke, the focus and whatever the user was mid-way
-        through typing. The next sync reads the number straight out of the chain dict instead.
-        """
+        """Store the number of files a chain may delete before it asks, and stop there."""
         self.config_manager.set_client_delete_limit(chain_id, value)
 
     def _update_push_limit(self, chain_id: str, value):
         """Store how many files one push may add to a hosted chain, and stop there.
-
-        The same arrangement as the delete number above, for the same reason: this box is being typed
-        into, and rebuilding the card out from under it would drop the keystroke. The host reads the
-        number straight out of the chain when the next client asks to push.
+        The same arrangement as the delete number above, for the same reason: this box is being
+        typed into, and rebuilding the card out from under it would drop the keystroke.
         """
         self.config_manager.set_host_chain_push_limit(chain_id, value)
 
     def _revoke_push_client(self, chain_id: str, client_ip: str):
-        """Take a client's leave to push without a code, from the card that shows it.
-
-        Reported whatever the answer was, because the difference matters to the person reading it: an
-        address that is no longer on the list is an address that was already gone, and a host that said
-        "taken back" when nothing was taken back is a host that has just lied about a permission.
-        """
+        """Take a client's leave to push without a code, from the card that shows it."""
         took_back = self.config_manager.revoke_push_client(chain_id, client_ip)
         if hasattr(self.parent_app, 'status_signal'):
             if took_back:
@@ -1707,22 +1605,13 @@ class SyncManagerDialog(QDialog):
 
     def _push_client_chain(self, cc: dict):
         """The button on a Mirror chain's card: send this folder's own new files up to its host.
-
-        The same worker, the same card bookkeeping and the same code window as a sync that decides to
-        push mid-flight - only asked for by hand, and only going one way. Nothing is pulled here and
-        nothing is deleted: this is the half of a chain that adds.
+        The same worker, the same card bookkeeping and the same code window as a sync that decides
+        to push mid-flight - only asked for by hand, and only going one way.
         """
         self._sync_single_client_chain(cc, mode='push')
 
     def _host_import_groups(self) -> list:
-        """The machines this PC follows, each one with the chains that reach it.
-
-        Grouped by the address at the other end of a chain rather than by the chain, because a settings
-        file belongs to a machine: the host of three of this PC's chains has one settings file, and an
-        entry per chain would read like three places to import from and ask the same machine the same
-        question three times. The chains keep the order the cards show them in, so one host's entry names
-        its chains the way this window's cards name them.
-        """
+        """The machines this PC follows, each one with the chains that reach it."""
         groups: list = []
         by_addr: dict = {}
         for cc in self.config_manager.client_chains:
@@ -1740,22 +1629,13 @@ class SyncManagerDialog(QDialog):
     @staticmethod
     def _host_import_chain(chains: list) -> dict:
         """The chain a host's menu entry hands to the main window.
-
-        Every chain in the group reaches the same machine, and a host answers AUTH for any chain it hosts,
-        so any one of them opens the door. The one worth sending is the one whose pairing was proven most
-        recently, because that is the one least likely to have been removed on the host since - and a
-        chain that has never synced sits behind every chain that has. Chains that tie stay in the order
-        this window lists them.
+        Every chain in the group reaches the same machine, and a host answers AUTH for any chain it
+        hosts, so any one of them opens the door.
         """
         return max(chains, key=lambda cc: last_sync_moment(cc) or 0.0)
 
     def _rebuild_import_host_menu(self):
-        """Fill the host menu the moment it is opened, from the chains as they stand then.
-
-        Chains change while this window is closed - one joined, one deleted, a host found at a new address
-        - and a menu built when the window was built would go on naming machines this PC no longer
-        follows, and miss the one it just started following.
-        """
+        """Fill the host menu the moment it is opened, from the chains as they stand then."""
         self.import_host_menu.clear()
         groups = self._host_import_groups()
         if not groups:
@@ -1780,14 +1660,7 @@ class SyncManagerDialog(QDialog):
             entry.triggered.connect(lambda chk=False, c=chain_for_fetch: self._import_config_from_host(c))
 
     def _import_config_from_host(self, cc: dict):
-        """One entry of the host menu: the machine that chain reaches, asked for its settings.
-
-        Handed straight to the main window, which is where a settings file is written and where the
-        confirmation that keeps a menu click from quietly replacing somebody's whole config belongs - the
-        same place the settings window's Import button writes to. Nothing else is taken from the chain
-        this entry was built from, and nothing about it changes: a chain that has lent its host's settings
-        out is still the same chain, and no chain is written to this machine before the host has answered.
-        """
+        """One entry of the host menu: the machine that chain reaches, asked for its settings."""
         import_settings = getattr(self.parent_app, 'import_config_from_host', None)
         if callable(import_settings):
             import_settings(cc)
@@ -1807,8 +1680,8 @@ class SyncManagerDialog(QDialog):
 
         thread = ClientSyncThread(
             cc,
-            # None when the app this dialog belongs to cannot put a question on screen, which is
-            # how the harness drives these windows; the worker then syncs the way it always did.
+            # None when the app this dialog belongs to cannot put a question on screen, which is how the
+            # harness drives these windows; the worker then syncs the way it always did.
             decision_cb=make_sync_decision_cb(self.parent_app, chain_name),
             restore_code_cb=make_restore_code_cb(self.parent_app, chain_name),
             # The two halves of the push question, built the same way: a window that can ask on this
@@ -1837,21 +1710,18 @@ class SyncManagerDialog(QDialog):
         def _on_finish(ok, msg, transferred, deleted):
             cc['status'] = "Up to date" if ok else f"Failed: {msg}"
             if ok:
-                # A push on its own does not move this chain's last-synced moment. It wrote to another
-                # machine and it changed nothing here, and the files that machine refused to take are
-                # still newer than the last sync - which is exactly what the next sync needs to be able
-                # to find them and ask about them again before it deletes them.
+                # A push on its own does not move this chain's last-synced moment.
                 if mode != 'push':
                     cc['last_synced'] = time.time()
                 if deletions_were_declined(msg):
-                    # Say so on the status bar too: the card will read "Up to date" while the
-                    # files the host stopped offering are still sitting in the folder.
+                    # Say so on the status bar too: the card will read "Up to date" while the files the
+                    # host stopped offering are still sitting in the folder.
                     if hasattr(self.parent_app, 'status_signal'):
                         self.parent_app.status_signal.emit(f"Sync Chain '{chain_name}': {msg}", False, "#FF8C00")
                 elif host_was_rebuilt(msg):
-                    # And the other way round: the card will read "Up to date" here as well, while
-                    # what actually happened is that the other end of the chain was rebuilt from this
-                    # folder. Nothing on this PC changed, so the card is not where that shows up.
+                    # And the other way round: the card will read "Up to date" here as well, while what
+                    # actually happened is that the other end of the chain was rebuilt from this folder.
+                    # Nothing on this PC changed, so the card is not where that shows up.
                     if hasattr(self.parent_app, 'status_signal'):
                         self.parent_app.status_signal.emit(f"Sync Chain '{chain_name}': {msg}", False, "#1abd33")
                 elif files_were_pushed(msg) or nothing_to_push(msg):
@@ -1867,8 +1737,8 @@ class SyncManagerDialog(QDialog):
             self._update_client_card_label(cid, "progress_lbl", "")
             self.refresh_cards()
             if self.parent_app.local_current_path == cc.get('folder_path'):
-                # The synced folder may be a slow device: scan it on a worker
-                # thread instead of in front of the UI.
+                # The synced folder may be a slow device: scan it on a worker thread instead of in front
+                # of the UI.
                 self.parent_app._refresh_local_list_async()
             if hasattr(self.parent_app, 'dl_progress_signal'):
                 self.parent_app.dl_progress_signal.emit("")
@@ -1914,9 +1784,6 @@ class SyncManagerDialog(QDialog):
         # 1. Sync all subscribed client chains
         for cc in self.config_manager.client_chains:
             self._sync_single_client_chain(cc)
-        # 2. Sync all removable media chains whose drives are currently
-        #    connected. Mount state is read from the background probe's cache so
-        #    this click never waits on a busy drive.
         mount_state = getattr(self.parent_app, 'mount_state', {})
         for rc in list(getattr(self.parent_app, 'active_removable_drives', {}).values()):
             if mount_state.get(rc.get('folder_path', ''), True):
@@ -1926,10 +1793,7 @@ class SyncManagerDialog(QDialog):
         if port > 0:
             codes = [str(hc.get('sync_code')) for hc in self.config_manager.hosted_chains if hc.get('sync_code')]
             # ... and the message that says what this click means at this end: every client of these
-            # chains should run its whole normal pass. A chain update names one folder and invites a
-            # re-check of it; this button is not a re-check of one chain, it is "everything, now", and
-            # the clients of a machine hosting several chains get that in one message rather than
-            # having to guess it from several.
+            # chains should run its whole normal pass.
             asked = [str(entry.get('sync_code')) for entry in advertised_chains(self.config_manager.hosted_chains)]
 
             def _notify(codes=codes, asked=asked, port=port):
@@ -1941,29 +1805,13 @@ class SyncManagerDialog(QDialog):
             self.parent_app.status_signal.emit("Force Sync initiated: syncing clients & removable drives, notified LAN peers.", False, "#1abd33")
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Restore Host: the windows a rebuild is decided in
-#
-# One decision, three screens. On the client, the box that used to offer "delete these files or keep
-# them" now offers a third answer; then a second box on that same client takes the four characters the
-# host is showing. On the host, a window shows those four characters and stays open only as long as
-# they are worth showing. No one of the three can start a rebuild on its own: the client's boxes cannot
-# without a code that only the host has, and the host's window cannot without a client naming it.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 
 class SyncDeleteDecisionDialog(QDialog):
-    """The box a client sync shows before deleting more tracks than its chain may delete unheard.
-
-    Three answers where a confirmation used to have two, because the warning itself - "the host has
-    stopped offering 400 files that are in this folder" - has a third response that neither of the two
-    old buttons could carry. The machine being told to delete is the machine that still has the files,
-    and the machine that lost them is the one doing the asking. Restore Host is that third answer, and
-    this window is the only place it can be given.
-
-    Nothing is decided here except which word is handed back. The sync that asked is parked on its own
-    thread until this window closes, and it is the one that touches any file.
-    """
+    """The box a client sync shows before deleting more tracks than its chain may delete unheard."""
 
     def __init__(self, parent_window, title: str, question: str):
         super().__init__(parent_window)
@@ -2020,8 +1868,8 @@ class SyncDeleteDecisionDialog(QDialog):
         buttons.addWidget(self.delete_btn)
         layout.addLayout(buttons)
 
-        # The safe answer is the one the window opens with, and the one Escape gives. A box that a
-        # sync is waiting on has to be safe to walk away from.
+        # The safe answer is the one the window opens with, and the one Escape gives. A box that a sync
+        # is waiting on has to be safe to walk away from.
         self.keep_btn.setDefault(True)
         self.keep_btn.setFocus()
 
@@ -2032,15 +1880,8 @@ class SyncDeleteDecisionDialog(QDialog):
 
 class RestoreHostCodeDialog(QDialog):
     """The box on the client that asks for the four characters the host is showing on its own screen.
-
     Opened while that client's sync worker is parked mid-sync with its connection to the host still
-    open. The code never travels down that connection - which is the whole arrangement: the only way
-    these four characters can reach this machine is a person reading them off the other one, so a
-    client that has been talked into a rebuild still has to be told the thing that makes it possible.
-
-    The Restore button is disabled until what has been typed is a code at all, so pressing Enter with
-    an empty box does nothing. Closing this window in any other way is the same as not typing: the
-    host is left exactly as it is.
+    open.
     """
 
     def __init__(self, parent_window, title: str, host_label: str, chain_name: str = '',
@@ -2049,10 +1890,7 @@ class RestoreHostCodeDialog(QDialog):
         self.parent_window = parent_window
         self.host_label = str(host_label)
         self.chain_name = str(chain_name or '')
-        # Which question this box is the second half of. A Restore Host and a Push ask for the same four
-        # characters off the same host's screen, and the only thing that differs is what the person
-        # typing them is being told they are agreeing to - so it is one window with two headings rather
-        # than two windows that could drift apart on the wording that matters most.
+        # Which question this box is the second half of.
         self.purpose = 'push' if str(purpose) == 'push' else 'restore'
         pushing = self.purpose == 'push'
         # What was accepted, or None for "nobody typed anything". The sync reads anything else - a
@@ -2154,17 +1992,7 @@ class RestoreHostCodeDialog(QDialog):
 
 
 class HostRestoreCodeDialog(QDialog):
-    """The code a host shows when a client has asked it to rebuild itself from that client.
-
-    Deliberately not modal: this window is open while another machine is waiting for it, and a host
-    that froze its own interface while somebody typed four characters on a different PC would be a
-    host that could not cancel the offer, watch its own cards, or do anything else at all.
-
-    The offer it is showing is on a clock. A code that sits on a screen is a code anybody at the
-    client could eventually be handed, and what it unlocks is writing into this machine's hosted
-    folder - so this window closes the offer when its time is up, when its Cancel button is pressed,
-    and when it is closed by its own X, and says which of those happened each time.
-    """
+    """The code a host shows when a client has asked it to rebuild itself from that client."""
 
     def __init__(self, parent_window, sync_code: str, chain_name: str, client_ip: str, code: str,
                  expires_in: float, on_cancel: Optional[Callable[[str, str], None]] = None,
@@ -2177,14 +2005,13 @@ class HostRestoreCodeDialog(QDialog):
         self.code = str(code)
         self.on_cancel_cb = on_cancel
         # Which offer this window is showing a code for. A host can be asked to rebuild itself and asked
-        # to take a handful of new files in the same minute, and the person reading these four characters
-        # out loud has to know which of the two they are handing over.
+        # to take a handful of new files in the same minute, and the person reading these four
+        # characters out loud has to know which of the two they are handing over.
         self.purpose = 'push' if str(purpose) == 'push' else 'restore'
         pushing = self.purpose == 'push'
         # Whether this window has already closed the offer, and whether it is going away for a reason
         # decided elsewhere (the client backed out, the rebuild started) rather than by somebody here
-        # pressing Cancel. Those have to be told apart: a window that closes after its offer was
-        # already settled must not report a cancellation that has already been reported.
+        # pressing Cancel.
         self.cancelled = False
         self.settled_by_program = False
         self.closed_reason = ''
@@ -2262,9 +2089,8 @@ class HostRestoreCodeDialog(QDialog):
 
     def _close_offer(self, reason: str):
         """Stop showing the code, and tell the server that showed it that nobody is going to use it.
-
-        Only for as long as this window is the one that still owns the offer - `settled_elsewhere` has
-        already handed it over, and the close it asks for arrives here as a closeEvent.
+        Only for as long as this window is the one that still owns the offer - `settled_elsewhere`
+        has already handed it over, and the close it asks for arrives here as a closeEvent.
         """
         if self.cancelled or self.settled_by_program:
             return
@@ -2292,10 +2118,8 @@ class HostRestoreCodeDialog(QDialog):
 
     def settled_elsewhere(self, reason: str):
         """Close this window because something elsewhere has already settled the offer.
-
-        The client backed out, the code was named correctly and the rebuild is writing, or the rebuild
-        finished. In each of those the offer is already closed by the side that owns it, and this window
-        closing itself must not go and report a second cancellation over the top of the first.
+        The client backed out, the code was named correctly and the rebuild is writing, or the
+        rebuild finished.
         """
         if self.cancelled or self.settled_by_program:
             return
@@ -2312,25 +2136,14 @@ class HostRestoreCodeDialog(QDialog):
 
 
 class PushToHostDialog(QDialog):
-    """The box a Mirror sync shows before offering its own new files to its host.
-
-    Asked in the middle of a sync, and asked *before* the deletion pass rather than after it, which is
-    the whole point of the window: the files it names are the ones this sync is about to delete from this
-    folder because its host does not have them, and they are on this machine because somebody made them
-    here. Both answers cost something - pushing gives a share of them to the host, keeping them leaves
-    them here to be deleted - so the window says what each one costs instead of dressing one of them up
-    as the safe button.
-
-    Nothing is decided here except which answer is handed back. The sync that asked is parked on its own
-    thread until this window closes, and it is the one that touches any file.
-    """
+    """The box a Mirror sync shows before offering its own new files to its host."""
 
     def __init__(self, parent_window, title: str, question: str):
         super().__init__(parent_window)
         self.parent_window = parent_window
-        # What this window was closed with. It starts as "don't push" and stays that way if the window is
-        # closed by its own X, by Escape, or by nobody reading it at all: writing into another machine's
-        # folder is not the default answer to a question nobody answered.
+        # What this window was closed with. It starts as "don't push" and stays that way if the window
+        # is closed by its own X, by Escape, or by nobody reading it at all: writing into another
+        # machine's folder is not the default answer to a question nobody answered.
         self.confirmed = False
         self.setWindowTitle(title)
         self.setFixedSize(640, 470)
@@ -2388,15 +2201,9 @@ class PushToHostDialog(QDialog):
 
 
 class HostPushTrustDialog(QDialog):
-    """The box a host shows after a client has pushed files into it: this time, or from now on?
-
-    The code was the permission for this push - somebody at this machine read it out, and the files are
-    already down the wire and in the folder by the time this window appears. What is left to decide is the
-    next one. "Trust" means this address is never shown a code again, which is a decision about a machine
-    rather than about a batch of files, so it is asked here with the address named - and answered by the
-    card row that lists every address this host has trusted.
-
-    "One time only" is the button this window opens with, and the answer a window nobody read gives.
+    """The box a host shows after a client has pushed files into it: this time, or from now on? The code
+    was the permission for this push - somebody at this machine read it out, and the files are already
+    down the wire and in the folder by the time this window appears.
     """
 
     def __init__(self, parent_window, chain_name: str, client_ip: str, what_happened: str = ''):
@@ -2467,7 +2274,3 @@ class HostPushTrustDialog(QDialog):
     def _choose(self, trust: bool):
         self.trust = trust
         self.accept()
-
-
-
-

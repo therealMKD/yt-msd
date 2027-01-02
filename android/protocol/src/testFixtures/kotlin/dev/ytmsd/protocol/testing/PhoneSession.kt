@@ -1,10 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol, test fixtures).
 //
-// `PhoneSession` reads the recording the desktop suite keeps in
-// `GUI Test Suite/fixtures/protocol/phone_session.json`, and `FixtureLibrary` rebuilds the two files that
-// recording was made from, byte for byte. Together with `ScriptedHost` these are how a phone's exchange is
-// proved on a desktop with no phone in the house.
+// `PhoneSession` reads the recording the desktop suite keeps in `GUI Test
+// Suite/fixtures/protocol/phone_session.json`, and `FixtureLibrary` rebuilds the two files that
 package dev.ytmsd.protocol.testing
 
 import dev.ytmsd.protocol.FrameRead
@@ -31,8 +29,11 @@ class PhoneSession(val root: JsonObject) {
 
     companion object {
 
-        /** Where the recording lives. `protocol/build.gradle.kts` points at the suite; a machine that keeps
-         *  the suite elsewhere overrides it with `-Pytmsd.fixture=<path>`. */
+        /**
+         * Where the recording lives.
+         * `protocol/build.gradle.kts` points at the suite; a machine that keeps the suite elsewhere
+         * overrides it with `-Pytmsd.fixture=<path>`.
+         */
         fun fixturePath(): String =
             System.getProperty("ytmsd.fixture")
                 ?: error("no fixture path - run these tests through Gradle, which supplies ytmsd.fixture")
@@ -57,13 +58,7 @@ class PhoneSession(val root: JsonObject) {
     }
 }
 
-/**
- * The fixture's library, rebuilt on this machine.
- *
- * These are the recording's own bytes: `probe_phone_wire.py` writes these two files with these contents and
- * these timestamps, which is why a recorded index entry's size and checksum are the same on every machine,
- * and why the golden fixture is a recording of a real exchange rather than a template of one.
- */
+/** The fixture's library, rebuilt on this machine. */
 object FixtureLibrary {
 
     const val FIXED_MTIME_SECONDS = 1_700_000_000.0

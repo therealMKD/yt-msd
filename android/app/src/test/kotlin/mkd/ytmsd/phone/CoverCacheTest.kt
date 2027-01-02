@@ -1,36 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The album-cover cache, on a folder of this machine.
-//
-// The cache answers two questions, and every check here is about one of them.
-//
-//   The first is "is this the cover of this recording". A cover is found by two names and not by a file, so
-//   the same recording played from a PC that writes `A2O Lite` and a PC that writes `a2o lite ` is the same
-//   cover; a recording named by one name is not looked up at all; and a file whose tags carry no title -
-//   which is the shape a YouTube downloader writes - is looked up by the words the file's own name gives it,
-//   `01 - Yesterday.mp3` being the title `Yesterday` with the track number in front of it.
-//
-//   The second is "what is this taking up, and what is it allowed to touch". The two numbers the Settings
-//   page writes beside the switch are the cache's own files counted, and the switch's off press deletes the
-//   files the cache named and nothing else: the name guard is the key and the suffix the cache writes, so a
-//   file in that folder that the cache did not make is not read by it, not counted by it, and not deleted by
-//   it - and a folder this cache did not make keeps its own contents when its covers are taken away.
-//
-//   C1   the key is the two names, trimmed and lower-cased, and not the file
-//   C2   a recording named by one name is not given a key, and is not asked for
-//   C3   a file whose tags carry no title is looked up by its own name
-//   C4   a file's own name is the words after the track number
-//   C5   a name longer than a title is cut to a title, and is not used whole
-//   C6   a kept cover is read back by the same two names, and names its recording
-//   C7   an empty answer is not a cover and is not kept
-//   C8   the cache counts the covers it is holding, and the bytes they take up
-//   C9   clearing the cache frees its own bytes and leaves every file it did not write
-//   C10  clearing a cache that is holding nothing frees nothing
-//   C11  the name guard is a key and this cache's suffix, and nothing else
-//   C12  the Settings line is made of the two numbers, and says none when there are none
-//   C13  a cover with no bytes is the bar's note, and not a picture
-//   C14  one recording's kept cover is taken back, and only that recording's
+// The album-cover cache, on a folder of this machine. The cache answers two questions, and every check
+// here is about one of them. The first is "is this the cover of this recording".
 package mkd.ytmsd.phone
 
 import java.io.File
@@ -62,8 +34,8 @@ class CoverCacheTest {
         assertNotNull(key)
         assertEquals(CoverCache.KEY_HEX_DIGITS, key!!.length)
         assertTrue(key.all { it in '0'..'9' || it in 'a'..'f' })
-        // The same recording from two PCs is the same cover: the names are trimmed and lower-cased, so the
-        // spaces and the capitals a second PC wrote are not in the key.
+        // The same recording from two PCs is the same cover: the names are trimmed and lower-cased, so
+        // the spaces and the capitals a second PC wrote are not in the key.
         assertEquals(key, CoverCache.keyFor(" a2o lite ", "YESTERDAY "))
         // And a recording is a recording: a different title, or a different artist, is a different key.
         assertNotEquals(key, CoverCache.keyFor("A2O Lite", "Today"))
@@ -191,10 +163,8 @@ class CoverCacheTest {
 
     @Test
     fun `one recording's kept cover is taken back and only that recording's`() {
-        // A chain's copy of a recording arrives carrying its own cover, and from that moment a web answer
-        // about the same recording is the same picture twice on the phone. Taking it back is the whole of
-        // the reclaiming, and it is asked for by the two names - so taking one recording's cover back must
-        // leave every other recording's alone, and leave anything the cache did not write alone as well.
+        // A chain's copy of a recording arrives carrying its own cover, and from that moment a web
+        // answer about the same recording is the same picture twice on the phone.
         val root = folder("ytmsd-cover-drop")
         val cache = CoverCache(root)
         cache.write("A2O Lite", "Yesterday", ByteArray(3))
@@ -208,8 +178,8 @@ class CoverCacheTest {
         assertTrue("a file this cache did not write is not this cache to delete", foreign.exists())
         // Asking twice is not twice the freeing: the second asking finds nothing kept and says nought.
         assertEquals(0L, cache.drop("A2O Lite", "Yesterday"))
-        // A recording named by one name has no key, so there is no file a drop of it could reach - which
-        // is the guard every other path in this class runs through, keeping its promise here too.
+        // A recording named by one name has no key, so there is no file a drop of it could reach -
+        // which is the guard every other path in this class runs through, keeping its promise here too.
         assertEquals(0L, cache.drop("", "Yesterday"))
         assertEquals(0L, cache.drop("A2O Lite", ""))
     }
@@ -259,4 +229,3 @@ class CoverCacheTest {
         assertNotEquals(Cover(picture, "A", "B"), Cover(picture, "A", "C"))
     }
 }
-

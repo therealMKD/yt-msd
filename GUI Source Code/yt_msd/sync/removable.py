@@ -99,10 +99,9 @@ class SyncRemovableWorker:
         del_mode = removable_chain.get('deletion_mode', 'mirror')
         chain_name = removable_chain.get('name', 'Removable Media')
 
-        # Find the chain that supplies the source files. Its folder lives on a
-        # second drive that also gets worked over, so take every drive lock this
-        # chain may touch in a fixed (sorted) order - that way two chains that
-        # point at each other's drives cannot deadlock. The inner worker
+        # Find the chain that supplies the source files. Its folder lives on a second drive that also
+        # gets worked over, so take every drive lock this chain may touch in a fixed (sorted) order -
+        # that way two chains that point at each other's drives cannot deadlock. The inner worker
         # re-acquires the same locks reentrantly.
         matching_hc = next((hc for hc in config_manager.hosted_chains if str(hc.get('sync_code')) == sync_code), None)
         matching_cc = next((cc for cc in config_manager.client_chains if str(cc.get('sync_code')) == sync_code), None)
@@ -134,8 +133,8 @@ class SyncRemovableWorker:
                                      matching_hc: Optional[dict] = None,
                                      matching_cc: Optional[dict] = None,
                                      confirm_cb: Optional[Callable[[str], bool]] = None) -> Tuple[bool, str, int, int]:
-        # Find matching hosted chain or client chain (the wrapper normally passes
-        # these in already; the lookup is only a fallback for direct callers)
+        # Find matching hosted chain or client chain (the wrapper normally passes these in already; the
+        # lookup is only a fallback for direct callers)
         if matching_hc is None and matching_cc is None:
             matching_hc = next((hc for hc in config_manager.hosted_chains if str(hc.get('sync_code')) == sync_code), None)
             matching_cc = next((cc for cc in config_manager.client_chains if str(cc.get('sync_code')) == sync_code), None)
@@ -159,19 +158,18 @@ class SyncRemovableWorker:
         elif matching_cc:
             src_dir = Path(matching_cc.get('folder_path', ''))
 
-            # Retrograde failsafe. The drive carries its own last_synced in its
-            # TAG.yaml. If this PC's client copy has not been refreshed since that,
-            # writing it to the drive rolls the drive back to an older version of
-            # the chain - and in Mirror mode deletes tracks the drive still has.
-            # Such a client has to hear from its host first.
+            # Retrograde failsafe. The drive carries its own last_synced in its TAG.yaml. If this PC's
+            # client copy has not been refreshed since that, writing it to the drive rolls the drive
+            # back to an older version of the chain - and in Mirror mode deletes tracks the drive still
+            # has.
             drive_ts = drive_last_synced_timestamp(dest_path)
             client_ts = parse_sync_timestamp(matching_cc.get('last_synced'))
             try:
                 drive_tracks = filter_audio_files(dest_path)
             except Exception:
                 drive_tracks = []
-            # A drive with nothing on it has nothing to lose, and a client with no
-            # recorded sync is assumed stale rather than trusted.
+            # A drive with nothing on it has nothing to lose, and a client with no recorded sync is
+            # assumed stale rather than trusted.
             is_retrograde = bool(drive_tracks) and drive_ts is not None and (
                 client_ts is None or client_ts < drive_ts - SYNC_RETROGRADE_GRACE_SECONDS)
 
@@ -181,15 +179,14 @@ class SyncRemovableWorker:
                     status_cb(f"[USB Sync: {chain_name}] This PC's copy is older than the drive's; "
                               f"refreshing from host before writing...")
                 status_cb(f"[USB Sync: {chain_name}] Step 1/2: Updating client chain from host...")
-            # No confirm_cb here on purpose: this is the removable half, and the deletion guard is
-            # a LAN-chain rule. A sync that has to stop and ask about files never does that on the
-            # way onto or off a USB drive.
+            # No confirm_cb here on purpose: this is the removable half, and the deletion guard is a
+            # LAN-chain rule. A sync that has to stop and ask about files never does that on the way
+            # onto or off a USB drive.
             ok, msg, t, d = SyncClientWorker.sync_chain(matching_cc, status_cb=status_cb, progress_cb=progress_cb)
             if ok:
-                # This copy genuinely did just come off the host, so say so. Without
-                # the stamp the drive would look newer than this PC after every
-                # successful USB sync, and the question would come back on the next
-                # plug-in.
+                # This copy genuinely did just come off the host, so say so. Without the stamp the drive
+                # would look newer than this PC after every successful USB sync, and the question would
+                # come back on the next plug-in.
                 matching_cc['last_synced'] = time.time()
                 try:
                     config_manager.save()
@@ -197,9 +194,9 @@ class SyncRemovableWorker:
                     pass
             if not ok:
                 if is_retrograde:
-                    # The host is out of reach, so the only copy this PC can offer
-                    # is older than what the drive already holds. Rolling a newer
-                    # drive back is the user's call, not the sync's.
+                    # The host is out of reach, so the only copy this PC can offer is older than what
+                    # the drive already holds. Rolling a newer drive back is the user's call, not the
+                    # sync's.
                     if status_cb:
                         status_cb(f"[USB Sync: {chain_name}] Drive holds a newer version and the host is "
                                   f"unreachable - asking before overwriting...")
@@ -246,8 +243,8 @@ class RemovableSyncThread(QThread):
         super().__init__()
         self.removable_config = removable_config
         self.config_manager = config_manager
-        # Only MainApp turns this on, and only because it can put the question on
-        # screen. Left off, a sync that needs asking simply proceeds.
+        # Only MainApp turns this on, and only because it can put the question on screen. Left off, a
+        # sync that needs asking simply proceeds.
         self.confirm_enabled = False
         self._confirm_event = threading.Event()
         self._confirm_answer = True

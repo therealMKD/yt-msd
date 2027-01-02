@@ -2,15 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // The checks on a chain card's Wi-Fi press.
-//
-// A press that binds a chain is one yes or one no about the network this phone is standing on, and the whole
-// of what a person is being asked to agree to is in the words they are asked in: which network, that it is the
-// chain's timed syncs and not a pressed Force Sync that it gates, what a No leaves alone, and what a Replace
-// forgets. Those are the things checked here, because they are the things the app cannot show it got right by
-// drawing a dialog - and a check that a question names both networks is the only thing standing between this
-// app and a person saying yes to a sentence that never told them which network it was about to throw away.
-//
-// `WifiBind` is windowless on purpose: none of this needs a window, a phone, or a network.
 package mkd.ytmsd.phone
 
 import java.io.File
@@ -105,16 +96,16 @@ class WifiBindTest {
         assertEquals("Bind Wi-Fi", WifiBind.BIND_LABEL)
         assertEquals("Rebind Wi-Fi", WifiBind.REBIND_LABEL)
         assertEquals("Unbind Wi-Fi", WifiBind.UNBIND_LABEL)
-        // The sentence a chain already on this network says points at the take-off press by its caption, so the
-        // caption cannot be changed out from under the sentence without this failing.
+        // The sentence a chain already on this network says points at the take-off press by its
+        // caption, so the caption cannot be changed out from under the sentence without this failing.
         assertTrue((WifiBind.pressFor("Front Room", "Kitchen", "Kitchen", true) as WifiBind.Said)
             .message.contains(WifiBind.UNBIND_LABEL))
     }
 
     @Test
     fun `the leave the press asks the phone for is a leave this app has declared`() {
-        // Asked for on the press and never at install - but a permission the manifest does not carry is a box
-        // the phone never puts up, and a window that waits on an answer that never comes.
+        // Asked for on the press and never at install - but a permission the manifest does not carry is
+        // a box the phone never puts up, and a window that waits on an answer that never comes.
         val manifest = File(sourceRoot(), "src/main/AndroidManifest.xml").readText()
         assertTrue(
             "the Wi-Fi press asks for a leave the manifest never declares",
@@ -136,9 +127,10 @@ class WifiBindTest {
     }
 
     /**
-     * That a question is about a network the phone read, and not one a person is being invited to write. The
-     * box went away because the box was the janky half of the ask, so nothing in the words a person reads may
-     * ask them to put a name into anything.
+     * That a question is about a network the phone read, and not one a person is being invited to
+     * write.
+     * The box went away because the box was the janky half of the ask, so nothing in the words a
+     * person reads may ask them to put a name into anything.
      */
     private fun saysNothingAboutTyping(which: String, title: String, question: String) {
         for (typed in listOf("type", "enter", "manually", "box")) {
@@ -148,9 +140,9 @@ class WifiBindTest {
     }
 
     /**
-     * This module's own folder, from wherever the check happens to be run - Gradle puts a check's working
-     * folder here and an editor usually puts it at the top of the tree, and a check that quietly skipped
-     * reading a file because of that would be a check that passed on nothing.
+     * This module's own folder, from wherever the check happens to be run - Gradle puts a check's
+     * working folder here and an editor usually puts it at the top of the tree, and a check that quietly
+     * skipped reading a file because of that would be a check that passed on nothing.
      */
     private fun sourceRoot(): String {
         var folder: File? = File("").absoluteFile

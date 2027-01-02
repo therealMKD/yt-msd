@@ -1,8 +1,8 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (dev.ytmsd.protocol).
 //
-// The wire itself: the header, the frame, the guard, the checksum, and the comparison the acceptance checks
-// are built out of. These are the pieces a phone cannot get wrong and a host cannot forgive.
+// The wire itself: the header, the frame, the guard, the checksum, and the comparison the acceptance
+// checks are built out of.
 package dev.ytmsd.protocol
 
 import dev.ytmsd.protocol.testing.FixtureLibrary

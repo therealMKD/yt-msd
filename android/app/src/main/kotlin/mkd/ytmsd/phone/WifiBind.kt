@@ -2,25 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // What a chain card's Wi-Fi press means, in words and nothing else.
-//
-// A chain's Wi-Fi binding is one network's name written on the chain's record (`wifi_ssid` in `Chains.kt`),
-// and the phone's timer reads it before it starts a sync (`SyncGate.reasonToSkip`): a chain with a name in it
-// syncs while the phone is standing on that network and says why not when it is not. Nothing else in the app
-// reads it, and a Force Sync pressed on the card runs through it - the binding gates the timer and not the
-// person.
-//
-// There used to be a box here for the name to be typed into, with the phone's own network offered as its
-// default. The box was the ask, and the ask was wrong: the network a chain wants binding to is the one the
-// phone is standing on at the moment of the press, the phone is asked to say its name, and a person who types
-// a name types a name the phone may then spend its syncs failing to prove. So a press is a yes or a no about
-// the network this phone is on right now, and a chain that is already bound gets the same question about the
-// network it is on now - "instead" - beside a press that takes the network off it. This file holds those
-// questions; `MainActivity` puts up the one this says to put up, and asks the phone for its leave first.
-//
-// The name a phone will not say is the one thing this cannot answer for. An app reads its network's name only
-// after the phone has let it see its Wi-Fi - a leave this app asks for on the press that wants it, holding no
-// location and asking for none - and the person's answer is re-read on every press, because it is a thing the
-// phone's own Settings can change under the app's feet while the app is standing on the Sync page.
 package mkd.ytmsd.phone
 
 /** The words and the shape of a chain card's Wi-Fi press, worked out from the chain and the network. */
@@ -49,11 +30,9 @@ object WifiBind {
 
     /**
      * What pressing a chain's Wi-Fi press means.
-     *
-     * [chainName] is what the card calls the chain, [bound] is the network already written on the chain - empty
-     * for none - and [network] is the name the phone reads for the network it is standing on right now, empty
-     * when the phone will not say it. [hasLeave] is whether the phone has already let this app see its Wi-Fi:
-     * it is read afresh on every press, and it is only asked about when there is no name to ask about.
+     * [chainName] is what the card calls the chain, [bound] is the network already written on the
+     * chain - empty for none - and [network] is the name the phone reads for the network it is
+     * standing on right now, empty when the phone will not say it.
      */
     fun pressFor(chainName: String, bound: String, network: String, hasLeave: Boolean): Press {
         if (network.isBlank()) return if (hasLeave) noName() else NeedsLeave
@@ -85,9 +64,9 @@ object WifiBind {
     }
 
     /**
-     * What to say when the phone has been asked for its Wi-Fi and has been told no. It is a press answered
-     * with words and not with a second box: the phone has answered that box already, and a phone that has been
-     * told no twice stops putting it in front of a person at all.
+     * What to say when the phone has been asked for its Wi-Fi and has been told no.
+     * It is a press answered with words and not with a second box: the phone has answered that box
+     * already, and a phone that has been told no twice stops putting it in front of a person at all.
      */
     fun refused(chainName: String): Said = Said(
         title = NAMELESS_TITLE,

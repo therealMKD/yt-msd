@@ -1,20 +1,6 @@
 r"""The name the renamer writes: `clean_youtube_title`, and the quotes it has to survive.
-
 Nothing in the gate covered this function, which is how a folder of downloads ended up wearing
-quotation marks. `Brandon Heath - ＂See Me Through It＂` and `Brandon Heath - See Me Through It` were
-the same recording, because yt-dlp replaces a character a Windows filename cannot hold with a
-fullwidth lookalike that reads the same on screen - `"` becomes `＂` (U+FF02) - and every quote rule
-in the cleaner is a rule about a quote the cleaner can see. A quote it cannot see is a quote the
-listener ends up wearing, in a name no rule ever touched, next to the same song spelled properly.
-
-Recipe (AI Readme section 20, simplified): the cleaner lives wholly in `yt_msd.util.text`, so it is
-imported straight from the package - no throwaway copy of the `.pyw`, no window, no Qt. The `.pyw` is
-still read, once, to prove it holds no second copy of the function under test.
-
-What is stood in for: nothing. Titles are handed in as strings and the answers compared as strings.
-No file is named, downloaded, opened or written, and no ffmpeg, ffprobe or yt-dlp process starts.
-
-    python "GUI Source Code\GUI Test Suite\probe_text.py"
+quotation marks.
 """
 import os
 import sys
@@ -42,9 +28,7 @@ def check(label, cond, detail=""):
 
 
 # The shapes a double quote arrives as, and what the cleaner has to do with every one of them: nothing
-# of it survives into a filename, because a double quote is never part of a contraction. The fullwidth
-# and heavy forms are folded to plain `"` first (yt_msd/util/text.py), so this list really tests that a
-# lookalike is folded AND removed - a fold that left the mark behind would pass as a fold.
+# of it survives into a filename, because a double quote is never part of a contraction.
 DOUBLE_QUOTE_SHAPES = "".join(chr(c) for c in (
     0x0022,   # "  quotation mark
     0x201c,   # “  left double quotation mark
@@ -213,4 +197,3 @@ print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:
     print("FAILED: " + "; ".join(FAILS))
     raise SystemExit(1)
-

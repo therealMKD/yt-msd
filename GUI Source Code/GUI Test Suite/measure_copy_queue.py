@@ -1,27 +1,5 @@
 """What a phone's small-copy ask costs on a real host, before and after 9 Dec 2026.
-
-Not part of the regression harness. It converts real recordings from a real hosted folder - a gigabyte of
-them, on a machine that is probably doing something else - and nothing here is a check: the question is
-"how many seconds does the phone wait for the copy it asked for?", and the only honest answer to that is a
-stopwatch over the folder the person actually hosts. Nothing is written outside a temp folder, and the
-temp folder is deleted again.
-
-    python "GUI Test Suite/measure_copy_queue.py" [folder-of-mp3s]
-
-Two rows, same machine, same ffmpeg, same folder:
-
-  BEFORE  the discipline the tree had until 9 Dec 2026. `tmp` cannot hold it - the code is gone - so it is
-          rebuilt here: `_CACHE_LOCK` taken across the whole ffmpeg run, `-threads` straight from
-          Settings, every worker in the process queued behind whoever holds the lock, and a prefetch that
-          hands the pool one worker per recording. `tmp/measure_old_copy_cost.py` was the first version of
-          this; it lives on as this function.
-  AFTER   what `transcode.phone_copy` does today: the conversion runs with no lock, one conversion per
-          recording, and the folder is prefetched on `transcode.PREFETCH_LANES` lanes.
-
-Each half starts a prefetch and then asks, one after the other, for recordings that the prefetch has
-already queued - which is exactly the moment a person's first sync of a chain lands in. The number that
-matters is the phone's first ask, because that ask is what the phone gives up on: the client waited
-`Protocol.SOCKET_TIMEOUT_MS`, twelve seconds, for it.
+Not part of the regression harness.
 """
 import shutil
 import subprocess
@@ -50,12 +28,7 @@ def _hosted(folder: Path) -> "list":
 
 
 def measure_conversions(sources: "list") -> None:
-    """What one conversion costs on this machine, alone, and what a lane full of them costs together.
-
-    Three recordings, converted one at a time out of a cache that has nothing else in it, and then twelve of
-    them prefetched together - so the section the numbers go into can say both what a conversion is and what
-    a phone's ask is when three of them are going at once.
-    """
+    """What one conversion costs on this machine, alone, and what a lane full of them costs together."""
     print("\nCONVERSIONS - one at a time, nothing else in the cache")
     for source in sources[:3]:
         before = source.stat().st_size
@@ -145,9 +118,7 @@ def measure_after(sources: "list") -> float:
               % (sources[which].name[:42], "answered" if made else "REFUSED", waited,
                  "" if made else " - " + why))
 
-    # And the phone walks away in the middle of the folder, which is what a dropped sync is. The prefetch
-    # has to notice, because a host that keeps converting for a phone that has gone is the bug all over
-    # again - just politely.
+    # And the phone walks away in the middle of the folder, which is what a dropped sync is.
     while time.time() - started < 12.0:
         time.sleep(0.2)
     stop.set()
@@ -185,4 +156,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

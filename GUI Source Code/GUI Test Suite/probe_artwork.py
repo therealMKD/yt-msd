@@ -1,23 +1,7 @@
 r"""A cover that is already inside a file stays inside that file.
-
 What this holds still is the half of album art that is not about fetching: a file the person already
 has a picture in comes out of the loudness pass with the same picture, the same bytes, in the same
-container, at the same tag version. It is checked because the pass used to do three different things
-wrong, and every one of them was quiet:
-
-  - an m4a with a cover **failed the run**. ffmpeg was handed `-af` and an audio codec and nothing
-    about streams, so it selected the cover as a video stream, tried to encode it as h264, and the
-    `ipod` muxer refused: `Could not find tag for codec h264 in stream #0`. The person saw a failed
-    normalization for a file whose audio was never the problem.
-  - an mp3 with a cover **came back with a different cover**: the muxer decoded the JPEG and wrote the
-    picture out as a PNG, 18,380 bytes in and 119,614 out.
-  - and `-vn`, which fixes both, fixes them by **leaving the picture out of the output entirely** - so
-    a pass that only added the flag would have deleted covers instead of mangling them.
-
-The audio here is really re-encoded by this machine's ffmpeg, so these are the shipped code path and
-not a paraphrase of it. Nothing is downloaded and no window is shown.
-
-    python "GUI Source Code\GUI Test Suite\probe_artwork.py"
+container, at the same tag version.
 """
 import io
 import os
@@ -125,9 +109,7 @@ check("AR-3 a cover written into an m4a reads back byte for byte",
       read_m4a is not None and read_m4a.data == JPEG_ONE, repr(read_m4a)[:120])
 
 # ---------------------------------------------------------------- the two passes that share one file
-# The rename pass re-tags every file it touches, and the art pass reads the file afterwards. If the
-# tagger dropped a picture, every file the renamer touched would arrive at the art pass looking bare -
-# and the art pass would cheerfully go and fetch a different cover for it.
+# The rename pass re-tags every file it touches, and the art pass reads the file afterwards.
 for label, re_tagged in (("mp3", mp3), ("m4a", m4a)):
     before = read_art(re_tagged)
     write_metadata_tags(re_tagged, "Artist One", "Title One")
@@ -183,10 +165,9 @@ garbage = FIX / "garbage.mp3"
 garbage.write_bytes(b"not an audio file at all, not even close")
 check("AR-11 a file mutagen cannot open has no cover, and does not raise", read_art(garbage) is None)
 
-# --------------------------------------------- the loudness pass, where all three mistakes lived
-# The flag first, because it is the sentence the pass had never said out loud: this command is about the
-# audio. Then the two results the flag is only half of - without the re-embed, the flag alone would have
-# turned a mangled cover into a missing one.
+# --------------------------------------------- the loudness pass, where all three mistakes lived The
+# flag first, because it is the sentence the pass had never said out loud: this command is about the
+# audio.
 _normalize_source = open(os.path.join(SRC_DIR, "yt_msd", "audio", "normalize.py"),
                          encoding="utf-8").read()
 check("AR-12 the loudness command tells ffmpeg the video streams are not its business",
@@ -244,15 +225,9 @@ finally:
 check("AR-18 a cover that cannot be put back is named, and the file is still counted as normalized",
       success is True and seen == ["doomed.mp3"], "reported=%r success=%s" % (seen, success))
 
-# ==========================================================================================
+# ==========================================================================
 # THE OTHER HALF: where a cover comes from, what is remembered, and what the pass does
-# ==========================================================================================
-# None of what follows reaches the web. Every service is stood behind a table of answers - the same
-# shape `CoverAnswer` is kept in on the phone, for the reason the phone wrote down the first time it
-# asked a music service anything: a check that has to reach the network to know what a json shape means
-# is a check that fails the day a service is having a problem, on a machine that has no business asking
-# a music database anything.
-# What stays real here is the gate, the chain, the cache, the image policy and the pass itself.
+# ==========================================================================
 
 import json                                                     # noqa: E402  (answers kept in a table)
 
@@ -277,12 +252,10 @@ def tagged(name, suffix, artist, title):
 
 class FakeChain:
     """The shape `run_art_pass` asks of: `cover_for(query)` giving bytes or nothing, with `outcome`,
-    `limited` and `report` beside it. The pass cannot tell this from the two storefronts behind
-    `default_chain`, which is the point of keeping the seam where the phone keeps it.
-
-    `limited` is stood in two ways, because the pass accepts both: a title in `limited` is a real chain
-    saying "the answer I gave you is only Deezer's, because Apple would not talk", and a title in
-    `answers` marked `OUTCOME_RATE_LIMITED` is a chain that answers that with its outcome instead."""
+    `limited` and `report` beside it.
+    The pass cannot tell this from the two storefronts behind `default_chain`, which is the point of
+    keeping the seam where the phone keeps it.
+    """
 
     def __init__(self, answers=None, throws=(), limited=()):
         self.answers = dict(answers or {})
@@ -308,8 +281,8 @@ class FakeChain:
 
 # ---------------------------------------------------------------- the gate, which is not optional
 # Measured answers out of the phone's own log (Artwork.kt:44-51), which is where the shape of this
-# problem was found: a storefront answers the words it was given, and those words are not the
-# recording the file names.
+# problem was found: a storefront answers the words it was given, and those words are not the recording
+# the file names.
 GATE_ACCEPTS = [
     ("L'Arc~en~Ciel", "Honey", "L'Arc〜en〜Ciel", "Honey"),
     ("Jan A.P. Kaczmarek", "Goodbye My Love", "Jan A. P. Kaczmarek", "Goodbye My Love"),
@@ -385,14 +358,8 @@ check("AR-27 a second run over a folder nobody changed asks nothing at all",
       second_counts["had_it"] == 3 and second_counts["added"] == 0,
       repr(second_counts))
 
-# ---------------------------------------------------------------- what a bad afternoon must not do
-# Two rules, and the cache is what they leave behind. A storefront at its limit is a reason to stop
-# asking *that storefront*, and not a reason to stop asking about the recordings behind it: a folder of
-# 450 files where Apple was having a bad afternoon used to end with one file skipped and 449 never looked
-# at. And nothing a lookup settles is written down at all - neither the limit's refusal nor an honest `no`
-# - because 450 index entries saying, permanently, that those recordings have no cover is the one mistake
-# here a person could not undo without deleting the cache, and because a cover that is in no catalogue
-# this month is in one next month. What follows holds both still.
+# ---------------------------------------------------------------- what a bad afternoon must not do Two
+# rules, and the cache is what they leave behind.
 rate_folder = FIX / "ratelimited"
 rate_folder.mkdir(parents=True, exist_ok=True)
 for take in range(4):
@@ -458,9 +425,9 @@ check("AR-33 and the recording whose lookup threw is not remembered as having no
       throw_cache.state(cover_key("Bad", "Throws Here")) is None,
       "remembered=%r" % (throw_cache.state(cover_key("Bad", "Throws Here")),))
 
-# ---------------------------------------------------------------- what a picture becomes, and where it is kept
-# Apple sends 600 px, Deezer 500 and the Archive 250, so a fetched cover almost always goes in exactly
-# as it arrived. Resampling and the format decision only ever apply to what no CDN sized for us.
+# ---------------------------------------------------------------- what a picture becomes, and where it
+# is kept Apple sends 600 px, Deezer 500 and the Archive 250, so a fetched cover almost always goes in
+# exactly as it arrived. Resampling and the format decision only ever apply to what no CDN sized for us.
 as_is, why = prepare_image(JPEG_ONE)
 check("AR-34 a JPEG already the size it will be drawn at is kept exactly as it arrived, not re-encoded",
       as_is is not None and as_is.data == JPEG_ONE and as_is.mime == "image/jpeg",
@@ -513,8 +480,10 @@ check("AR-39 a cached cover whose file has gone is asked for again, and the fold
 
 class FakeWeb:
     """The web as a table of answers: what one address replies with, and a record of where this copy
-    went to get the picture. The clock and the pause are fake for the same reason - the pacing a
-    service states is behaviour worth checking, and nobody should have to wait for it to see it."""
+    went to get the picture.
+    The clock and the pause are fake for the same reason - the pacing a service states is behaviour
+    worth checking, and nobody should have to wait for it to see it.
+    """
 
     def __init__(self, answers):
         self.answers = list(answers)
@@ -572,11 +541,8 @@ check("AR-43 Deezer's three picture sizes are taken in the phone's order: big, t
       and deezer_hits[0].artist == "Adele",
       repr(deezer_hits)[:120])
 
-# ---------------------------------------------------------------- the chain, which is two storefronts deep
-# Apple first, Deezer second, and nothing behind them. What this holds is the shape of the ask rather
-# than the answers themselves: which door is knocked on in which order, what happens when the first one
-# has nothing, what happens when neither has anything, and what happens when the first one will not
-# answer the door at all.
+# ---------------------------------------------------------------- the chain, which is two storefronts
+# deep Apple first, Deezer second, and nothing behind them.
 APPLE_MISS = {"results": []}
 DEEZER_ONE = {"data": [{"title": "Rolling in the Deep", "artist": {"name": "Adele"},
                         "album": {"cover_big": "https://e/big.jpg"}}]}
@@ -684,20 +650,16 @@ check("AR-52 MusicBrainz and its archive leave no name, no number and no address
       and "coverartarchive.org" not in artwork_source.lower(),
       repr(left_behind))
 
-# ------------------------------------- a set-aside storefront is asked again, ten tracks later
-# "Not asked again while this run lives" was the first answer to a storefront at its limit, and the way it
-# went wrong shows up on Deezer and not on Apple: Deezer is the flakier of the two, it is the last ask there
-# is, and it is the one that carries the Japanese pressings, the soundtracks and the rest of what a US
-# storefront never listed. One bad minute of Deezer's cost the rest of a folder its deepest catalogue, and
-# the summary said nothing was wrong. So the chain now sets a refusing storefront aside, walks ten tracks,
-# and asks it the one question that says whether it has come round - back in the chain the moment it
-# answers, one wasted ask per interval while it does not, and every track in between still offered to
-# whoever is standing. These six are that, held still.
+# ------------------------------------- a set-aside storefront is asked again, ten tracks later "Not
+# asked again while this run lives" was the first answer to a storefront at its limit, and the way it
+# went wrong shows up on Deezer and not on Apple: Deezer is the flakier of the two, it is the last ask
+# there is, and it is the one that carries the Japanese pressings, the soundtracks and the rest of what
+# a US storefront never listed.
 
 class FakeWebOnce(FakeWeb):
     """`FakeWeb` with each row spent by the ask that used it, so one address can answer differently the
-    second and tenth time. A fake web that answers the same way forever cannot be used to check polling at
-    all: the first ask is a refusal and the tenth is not, and both of them go to the same address."""
+    second and tenth time.
+    """
 
     def fetch(self, url, agent):
         self.urls.append(url)
@@ -717,7 +679,8 @@ def storefronts(web):
 
 def walked(chain, titles, artist="Adele"):
     """The chain walked over `titles`, keeping what it said about each lookup: the cover, the report,
-    whether the answer came in shortened, and which storefronts were set aside when it finished."""
+    whether the answer came in shortened, and which storefronts were set aside when it finished.
+    """
     looks = []
     for title in titles:
         looks.append({"cover": chain.cover_for(ArtworkQuery(artist, title)),
@@ -822,12 +785,7 @@ check("AR-58 and the folder is told once about it, in the words the chain then g
       and "%d tracks" % constants_mod.ART_SOURCE_RETRY_TRACKS not in "".join(flaky_spoken),
       repr(flaky_spoken))
 # ---------------------------------------------------------------- one storefront, when a folder says so
-# The Settings choice "Album art source" has three answers and only one of them is both doors. The other
-# two are a promise with two halves, and each half is a thing a person learns by being burned: nothing is
-# ever fetched from the storefront left out, so a track the chosen one has no picture of stays uncovered
-# and is remembered as uncovered; and a limit on the chosen one has nobody to be handed to, so the pass
-# waits in front of the file instead of walking past it. What follows holds both halves still - at the
-# chain, at the pass, and at the two numbers the program ships with for the waiting.
+# The Settings choice "Album art source" has three answers and only one of them is both doors.
 
 APPLE_BODY_ROW = ("itunes.apple.com/search", CoverAnswer(200, json.dumps(APPLE_BODY).encode("utf-8")))
 APPLE_MISS_ROW = ("itunes.apple.com/search", CoverAnswer(200, json.dumps(APPLE_MISS).encode("utf-8")))
@@ -836,9 +794,10 @@ APPLE_COVER_ROW = ("600x600bb.jpg", CoverAnswer(200, JPEG_ONE))
 
 
 def mode_chain(mode, web):
-    """The chain this program builds for one album-art source, stood behind the same fake web. Built
-    through `default_chain` and not by hand, because which storefronts the setting names is exactly the
-    part a hand-built chain would be checking nothing about."""
+    """The chain this program builds for one album-art source, stood behind the same fake web.
+    Built through `default_chain` and not by hand, because which storefronts the setting names is
+    exactly the part a hand-built chain would be checking nothing about.
+    """
     return default_chain(mode, fetch=web.fetch, sleep=web.sleep, clock=web.clock)
 
 
@@ -909,10 +868,7 @@ check("AR-63 the same waiting happens in front of Deezer alone, and Apple is not
                                        asks_of(deezer_lifted_web, "itunes.apple.com")))
 
 def apple_row(artist, title):
-    """An Apple search answer naming one recording, pointing at the picture `APPLE_COVER_ROW` serves. A
-    fixture that waits a storefront out and expects a cover has to be asked about a record the storefront
-    can be made to have: the shared `APPLE_BODY_ROW` names Adele, and a file tagged `Alone Set` is not
-    Adele, so the answer the gate passes for one is a refusal for the other."""
+    """An Apple search answer naming one recording, pointing at the picture `APPLE_COVER_ROW` serves."""
     return ("itunes.apple.com/search",
             CoverAnswer(200, json.dumps({"results": [{
                 "artistName": artist, "trackName": title,
@@ -924,11 +880,7 @@ alone_folder.mkdir(parents=True, exist_ok=True)
 for track in range(2):
     tagged("alone/t%d.mp3" % track, ".mp3", "Alone Set", "Track %d" % track)
 
-# The shipped ladder spent out in full, and then spent out again. One round of it is `ART_LIMIT_WAIT_SECONDS`
-# of patience - four asks and three waits - and what follows a round that came to nothing is not the file
-# being let go: it is `ART_LIMIT_REST_SECONDS` of saying nothing, and the same file asked again from the top
-# of the chain. The first file here needs three rounds and the second needs two, which is the whole of the
-# point - a storefront having a bad five minutes has never once been a reason to leave a file bare.
+# The shipped ladder spent out in full, and then spent out again.
 alone_refused = [("itunes.apple.com/search", CoverAnswer(429))]
 alone_round = [constants_mod.ART_LIMIT_POLL_SECONDS, constants_mod.ART_LIMIT_COOL_OFF_SECONDS,
                constants_mod.ART_LIMIT_COOL_OFF_SECONDS * constants_mod.ART_LIMIT_GROWTH]
@@ -988,14 +940,8 @@ check("AR-66 what the pass says next about a refused storefront is the promise t
       and any("asking this file again (attempt 2)" in line for line in alone_spoken),
       (default_chain().retry_words, default_chain("deezer").retry_words))
 
-# ------------------------------------------------------------------- the waits a limit costs
-# What these four pin is the shape of a wait - measured rather than guessed. Apple answers a folder that
-# has asked too fast with a 429 naming a handful of seconds and a 403 naming nothing at all, and the only
-# wait that reliably gets a folder moving again is a minute of saying nothing. Probed on the 31st of
-# December 2026: sixty asks in a flood got twenty-five answers; the same folder then knocking every five
-# seconds through the block that followed was still being refused two and a half minutes later, one answer
-# slipping through every half minute; the same twelve asks after sixty seconds of quiet went through
-# twelve out of twelve. `ART_LIMIT_COOL_OFF_SECONDS` is that minute, and these checks are its shape.
+# ------------------------------------------------------------------- the waits a limit costs What these
+# four pin is the shape of a wait - measured rather than guessed.
 
 named_wait_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429, retry_after=6.0)),
                               ("itunes.apple.com/search", CoverAnswer(429)),
@@ -1017,10 +963,10 @@ soon_chain = mode_chain(constants_mod.ART_SOURCE_APPLE, soon_web)
 soon_cover = soon_chain.cover_for(ArtworkQuery("Adele", "Rolling in the Deep"))
 far_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429, retry_after=600.0)),
                        ("itunes.apple.com/search", CoverAnswer(429, retry_after=600.0))])
-# Built by hand and told not to rest, because this is the check that looks at one round of the ladder and
-# nothing past it: a chain at the shipped `rest_seconds` would keep quiet for the rest and ask the same file
-# again, which is `AR-95`'s subject and would have this one sitting through a second round to say the same
-# sentence twice. `rest_seconds=0` is the seam that lets a caller give a file up instead.
+# Built by hand and told not to rest, because this is the check that looks at one round of the ladder
+# and nothing past it: a chain at the shipped `rest_seconds` would keep quiet for the rest and ask the
+# same file again, which is `AR-95`'s subject and would have this one sitting through a second round to
+# say the same sentence twice.
 far_chain = ChainOfSources([AppleSource(fetch=far_web.fetch, sleep=far_web.sleep,
                                         clock=far_web.clock)], rest_seconds=0.0,
                            sleep=far_web.sleep)
@@ -1084,11 +1030,8 @@ check("AR-94 a file that had to wait for a limit says how long it waited, and sa
       "counts=%r spoken=%r" % (waited_counts, waited_spoken))
 
 # ------------------------------------------------------------------ the rest that follows a spent round
-# What the waiting was always missing: what happens when a whole round of it comes to nothing. The file is
-# not let go. The pass says so out loud, keeps quiet for `ART_LIMIT_REST_SECONDS` - longer than any single
-# wait in the ladder, and the shape of gap the probe found that Apple answers - and then asks the same
-# recording again from the top of the chain, every storefront back in it and every ladder back at its first
-# rung. `AR-64` is that rule through the pass over a whole folder; this is the chain's own half of it.
+# What the waiting was always missing: what happens when a whole round of it comes to nothing. The file
+# is not let go.
 
 rested_web = FakeWebOnce([("itunes.apple.com/search", CoverAnswer(429)),
                           ("itunes.apple.com/search", CoverAnswer(429)),
@@ -1118,11 +1061,9 @@ check("AR-95 a refusal that outlasts a whole round of waiting costs the folder o
       % (rested_chain.attempts, rested_chain.waited, rested_chain.total_waited,
          rested_chain.retired, rested_web.slept, rested_spoken))
 
-# And the one thing that keeps "until it answers" from being forever. A block that survives every ladder and
-# every rest this program can keep is not a throttle any more, and the storefront that will not say anything
-# about this recording will not say anything about the ones behind it either. So the run ends - said out
-# loud, with the walled file counted and nothing written down about anything, which is the same shape as the
-# person watching deciding it himself and pressing Ctrl-C.
+# And the one thing that keeps "until it answers" from being forever. A block that survives every ladder
+# and every rest this program can keep is not a throttle any more, and the storefront that will not say
+# anything about this recording will not say anything about the ones behind it either.
 
 wall_folder = FIX / "wall"
 wall_folder.mkdir(parents=True, exist_ok=True)
@@ -1150,14 +1091,9 @@ check("AR-96 a block that outlasts every go at one file ends the run rather than
       "counts=%r apple=%d slept=%r spoken=%r"
       % (wall_counts, asks_of(wall_web, "itunes.apple.com/search"), wall_web.slept, wall_spoken[-3:]))
 
-# --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Every miss is named. The counts and the summary line have always added up this pass's misses honestly,
-# and both of them do it in one number - which is the right amount of noise for a folder and no help at
-# all to the person who now has to find out which of his four hundred files are still bare. So a file that
-# leaves the pass without a picture says so itself, in red, with the reason: nothing found, nothing in its
-# name to search, a service at its limit, or no answer off the web at all. The next run names them again,
-# and asks the whole set again as well - a miss is said, not filed.
-# --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 misses_folder = FIX / "misses"
 misses_folder.mkdir(parents=True, exist_ok=True)
 for track in range(3):
@@ -1188,12 +1124,9 @@ check("AR-97 every file the pass leaves without a picture says so itself, in red
       % (misses_one, misses_two, asks_of(misses_web, "itunes.apple.com/search"),
          asks_of(misses_web, "api.deezer.com/search"), misses_spoken, again_spoken))
 
-# --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # What the cache costs, and taking it back: the two halves of the row Settings shows. The
-# number has to come off the folder rather than out of `index.json`, because that window is
-# opened at any moment and not at the end of a pass - and taking the covers back has to leave
-# a stranger's file in that folder alone, which is the rule every other read here obeys.
-# --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 SIZE_FOLDER = FIX / "cache-size"
 check("AR-67 a folder that was never asked for a cover reads as nothing - in numbers and in words - and finding that out does not make the folder",
       artwork_mod.cache_report(SIZE_FOLDER) == (0, 0)
@@ -1234,10 +1167,7 @@ check("AR-73 a clear asked of a folder that was never made reports nothing remov
       artwork_mod.clear_cache(FIX / "never-made") == (0, 0, "")
       and not (FIX / "never-made").exists())
 
-# An index written by the version that used to remember a storefront's `no`. This one does not honour
-# those answers - a recording it has no cover for is a recording it asks about - so the stale entry is
-# unseen on the way in and written out of the file on the way out, which is how a library upgraded to
-# this rule starts asking about its bare files again without anybody having to clear a thing by hand.
+# An index written by the version that used to remember a storefront's `no`.
 remembered_only = FIX / "cache-none-only"
 remembered_only.mkdir(parents=True, exist_ok=True)
 UNFINDABLE = cover_key("A2O Lite", "Unfindable")
@@ -1267,15 +1197,9 @@ check("AR-74b and the stale `no` is written out of the file the moment a cover i
       list(written) == [snowdrop] and written[snowdrop]["state"] == OUTCOME_FOUND,
       sorted(written))
 
-# ------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # The album name that arrives with the cover. A storefront answers a search with the record a recording
-# sits on, and names that record in the same row it hands the cover address over in - `collectionName`
-# from Apple, `album.title` from Deezer - so the name is already sitting in the bytes this program pays
-# for. Two rules keep the use of it honest, and both are checked below against real files: the name is
-# only ever taken from an answer that had to arrive anyway, never from an ask of its own; and a file
-# that already names an album is not told what its album is called, because that name may be the
-# person's own and this one is a storefront's guess about which record a recording was released on.
-# ------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 from mutagen.easyid3 import EasyID3                              # noqa: E402  (a tag of his own)
 from yt_msd.audio.tags import read_album_tag, write_album_tag    # noqa: E402
 
@@ -1339,13 +1263,10 @@ check("AR-77b the summary counts the names as names rather than quietly folding 
       art_summary_line(albums_counts) == "Album art: 2 added, 1 given an album name",
       art_summary_line(albums_counts))
 
-# ------------------------------------------------------------------------ the box that leaves the names out
-# A storefront names the record a cover came off in the same bytes it hands the cover address over in, and
-# that name is a guess about a release rather than a fact about this person's library: deluxe editions,
-# soundtracks, and singles tagged with the album they were promoted off. So the name is a Settings box
-# (`album_art_names`, and `--art-names` at a terminal) and not a rule. Off, the pass writes pictures, opens
-# no tag, and says so before it starts - while the name itself stays in the cache, because it cost nothing
-# to keep and the box can come back on.
+# ------------------------------------------------------------------------ the box that leaves the names
+# out A storefront names the record a cover came off in the same bytes it hands the cover address over
+# in, and that name is a guess about a release rather than a fact about this person's library: deluxe
+# editions, soundtracks, and singles tagged with the album they were promoted off.
 nonames_folder = FIX / "nonames"
 nonames_folder.mkdir(parents=True, exist_ok=True)
 blank_file = tagged("nonames/blank.mp3", ".mp3", "Adele", "Rolling in the Deep")
@@ -1380,7 +1301,8 @@ check("AR-98b and the name the storefront gave is kept anyway: nothing about thi
 
 class AlbumChain(FakeChain):
     """The pass's own seam, with the one thing `FakeChain` never had to carry: an answer that names the
-    record its cover came off, which is what `chain.matched` holds once a real storefront has answered."""
+    record its cover came off, which is what `chain.matched` holds once a real storefront has answered.
+    """
 
     def cover_for(self, query):
         data = FakeChain.cover_for(self, query)
@@ -1389,10 +1311,9 @@ class AlbumChain(FakeChain):
         return data
 
 
-# ------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # `-sub`: one decision about the folder, made once and carried through every pass, rather than one per
-# pass. Two files a folder apart, both of them a recording this machine already has a cover for.
-# ------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 sub_folder = FIX / "subfolders"
 (sub_folder / "Christian").mkdir(parents=True, exist_ok=True)
 top_file = tagged("subfolders/top.mp3", ".mp3", "Adele", "Rolling in the Deep")
@@ -1418,12 +1339,9 @@ check("AR-79 with -sub the file in the folder below is found, covered from the c
       and any("Christian" in line and "deep.mp3" in line for line in deep_lines),
       (deep_counts, deep_chain.calls, read_album_tag(deep_file), deep_lines))
 
-# ------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # `-redoart`, which asks for two of this pass's own rules back at once: the rule about a file that
-# already carries a picture, and the rule about a recording this machine already went and asked about.
-# Both are checked breaking together, because a redo that quietly kept either one is a redo that did
-# nothing - which is exactly the complaint this flag exists to answer.
-# ------------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 redo_folder = FIX / "redo"
 redo_folder.mkdir(parents=True, exist_ok=True)
 redo_file = tagged("redo/one.mp3", ".mp3", "Adele", "Rolling in the Deep")
@@ -1470,18 +1388,9 @@ check("AR-81 a redo that turns up with nothing leaves the picture that is in the
       and gone_counts["not_found"] == 1,
       (repr(read_art(redo_file))[:60], gone_counts))
 
-# --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # The fourth album-art source, and the answer a storefront is allowed to be held to.
-#
-# `apple-first` is Settings' answer to a person who wants Apple's picture on his files and Deezer's
-# only where Apple has genuinely looked and come up empty - and the whole of it rests on a difference
-# the chain used to read as one number. "Apple has no picture of this" and "Apple is not answering me
-# about this" both came back as nothing at all, and only one of them is a reason to go asking somebody
-# else. Apple's CDN says it is throttling with a 403; a CDN in front of a storefront says it with a
-# block page served at 200; a search address says it with a 500. All three now come back as
-# `OUTCOME_ERROR` - nothing written into the cache, the file left exactly as it was, the next run asking
-# again - and not one of them opens the door to the second storefront.
-# --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 check("AR-82 the album-art source has four settings in the order a person reads them, and a terminal's own spelling of each one is the setting he meant",
       list(constants_mod.ART_SOURCE_MODES) == ["auto", "apple-first", "apple", "deezer"]
@@ -1638,5 +1547,3 @@ if FAILS:
         print("  " + label)
     sys.exit(1)
 sys.exit(0)
-
-

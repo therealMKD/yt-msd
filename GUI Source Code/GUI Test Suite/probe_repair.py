@@ -1,19 +1,7 @@
-r"""A folder brought back in line with MusicBee: names built from tags, and a loudness check that knows when to keep out.
-
+r"""A folder brought back in line with MusicBee: names built from tags, and a loudness check that knows
+when to keep out.
 `--repair` is four desktop passes and two library jobs glued together, and the two things most
-likely to go wrong in it are not the ffmpeg. One is a **rename that overwrites a recording** because
-two files wanted the same name. The other is a **loudness check that re-encodes a finished
-library** - and would happily do it again next week, because a file whose true peak already sits at
-the ceiling can never be brought to target by gain, so a check that reads the LUFS number alone
-finds it "off target" forever and spends a generation of audio every time to say so.
-
-Both halves are checked against real files in a real temp folder, with no MusicBee and no network:
-the plugin's protocol is walked with the plugin played by a thread that writes the same three files
-beside the plugin that the real plugin writes. The measurements the loudness check works from are
-handed to it directly, which is the only way to hold up a file 3.5 LU from target beside one that
-is a hundredth of a dB from what any gain could do about it.
-
-    python "GUI Source Code\GUI Test Suite\probe_repair.py"
+likely to go wrong in it are not the ffmpeg.
 """
 import contextlib
 import io
@@ -51,8 +39,10 @@ def check(label, cond, detail=""):
 
 
 def mp3(folder, name, artist=None, title=None):
-    """A tagged file, or an untagged one. Nothing in these checks needs audible audio: the rename
-    pass reads tags and moves bytes, and the loudness check is handed its measurement."""
+    """A tagged file, or an untagged one.
+    Nothing in these checks needs audible audio: the rename pass reads tags and moves bytes, and the
+    loudness check is handed its measurement.
+    """
     path = folder / name
     path.write_bytes(b"")
     if artist or title:
@@ -84,9 +74,9 @@ def captured(call, *args, **kwargs):
     return result, buffer.getvalue()
 
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-A: the name a file's tags say it should have
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 check("RR-A1 artist and title become the name every other pass in this program already predicts, spaces and all",
       repair_mod.tag_filename("a-ha", "  Take On Me ") == "a-ha - Take On Me"
@@ -129,9 +119,9 @@ check("RR-A9 a name already held is refused, and the refusal names the file hold
           target, "a-ha", "Take On Me", exists=lambda p: True)[2],
       repair_mod.rename_target(target, "a-ha", "Take On Me", exists=lambda p: True))
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-B: the rename, over real files with real tags
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 B = FIX / "rename"
 B.mkdir()
@@ -172,9 +162,9 @@ check("RR-B7 renaming writes no tags: the tags are the source of the name, so a 
       read_metadata_tags(B / "a-ha - Take On Me.mp3") == ("a-ha", "Take On Me")
       and read_metadata_tags(blank) == (None, None))
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-C: following the renames through MusicBee's report, and narrowing it to this folder
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 C = FIX / "scope"
 (C / "Album").mkdir(parents=True)
@@ -234,9 +224,9 @@ check("RR-C8 a person is told when rows he could have expected are not in this f
       "followed to their new names" in announced[-1] and len(inside) == 1, announced[-1:])
 repair_mod.read_clip_report = real_read_report
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-D: the clear queue, which has to name every name MusicBee may still be holding a file by
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 D = FIX / "queue"
 D.mkdir()
@@ -262,9 +252,9 @@ check("RR-D4 a file nobody renamed is queued once, exactly as it has always been
           .read_text(encoding="utf-8").splitlines()
           if line and not line.startswith("#")]) == 1)
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-E: a cut, reported in the shape the silence trim already reports itself in
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 pilot_text = "\n".join(clip_mod.clip_result_lines(
     {"path": Path("a-ha - Take On Me.m4a"), "duration": 241.28, "cut_duration": 238.0,
@@ -296,9 +286,9 @@ check("RR-E7 a cut that was never measured says nothing, but a planned length is
       and len(clip_mod.clip_result_lines({"duration": 10.0, "length": 6.0, "start": 1.0})) == 2,
       clip_mod.clip_result_lines({"duration": 10.0, "length": 6.0, "start": 1.0}))
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-F: the loudness gate - when a file is finished, and when it never started
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 TARGET, CEILING = float(norm_mod.TARGET_LUFS), float(norm_mod.TRUE_PEAK)
 
@@ -352,9 +342,9 @@ check("RR-F12 the line sits above the 0.05 dB that was the worst a finished libr
       "and below the half-dB files that really are half a dB quiet",
       at_the_worst is False and half_a_dB is True, (at_the_worst, worst_gain, half_a_dB, half_gain))
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-G: the loudness check over a folder, with the measuring and the encoding stood in for
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 import time                                                  # noqa: E402
 
@@ -421,9 +411,9 @@ check("RR-G9b a folder where nothing could be measured offers no zero to read as
       "nothing measurable" in norm_mod.normalization_check_summary_line(0, 0, 0, 1, []),
       norm_mod.normalization_check_summary_line(0, 0, 0, 1, []))
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-H: the plugin's protocol - three files beside the plugin, and the questions asked first
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 H = FIX / "plugin"
 H.mkdir()
@@ -436,8 +426,9 @@ def alive(folder):
 
 class FakePlugin:
     """MusicBee's side of the protocol, played by a thread: it watches for the request file this
-    program writes beside the plugin and answers with the receipt the real plugin writes. Nothing
-    in these checks needs MusicBee, which is what the protocol is for."""
+    program writes beside the plugin and answers with the receipt the real plugin writes.
+    Nothing in these checks needs MusicBee, which is what the protocol is for.
+    """
 
     def __init__(self, folder, reply="ok\tfound=7", answer=True):
         self.folder, self.reply, self.answer = folder, reply, answer
@@ -535,8 +526,9 @@ check("RR-H13 no ready file at all means the plugin never loaded, which is a dif
 
 
 def status(**over):
-    """One `musicbee_status` with every real-world question answered by hand, so these checks ask
-    about a machine that is not this one and cannot be made untrue by what is installed here."""
+    """One `musicbee_status` with every real-world question answered by hand, so these checks ask about a
+    machine that is not this one and cannot be made untrue by what is installed here.
+    """
     answers = {"answered": lambda folder: None, "pids": lambda image: [],
                "executables": lambda: [], "data_dir": lambda: None,
                "launch": lambda exe: None, "sleep": lambda seconds: None,
@@ -614,9 +606,9 @@ check("RR-H24 a pid is alive when the process list says so, and one it cannot fi
       and clip_mod._pid_alive(9999, run=listing) is False
       and clip_mod._pid_alive(0) is False)
 
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # RR-I: the pass itself, with every slow thing it does answered by hand
-# ---------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 
 I = FIX / "pass"
 (I / "copy").mkdir(parents=True)
@@ -627,9 +619,9 @@ mp3(I / "copy", "c.mp3")
 
 class Stub:
     """The five steps answered by hand, in the order they went off - which is what the pass is.
-
     Every method here has the real signature, so a pass that started calling one of its steps
-    differently fails here rather than on a folder of nine hundred files."""
+    differently fails here rather than on a folder of nine hundred files.
+    """
 
     def __init__(self, ready=True):
         self.order = []
@@ -690,8 +682,9 @@ STOOD_IN = ("musicbee_status", "plugin_step", "run_rename_to_tags", "run_art_pas
 
 
 def repair_pass(folder=I, stub=None, **kwargs):
-    """One `--repair` pass with every outside thing stood in for: MusicBee itself, the plugin's
-    three jobs, the renamer, the art pass, the cut and the loudness check."""
+    """One `--repair` pass with every outside thing stood in for: MusicBee itself, the plugin's three
+    jobs, the renamer, the art pass, the cut and the loudness check.
+    """
     stub = stub or Stub()
     saved = {name: getattr(repair_mod, name) for name in STOOD_IN}
     for name in STOOD_IN:

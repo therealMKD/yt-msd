@@ -1,11 +1,8 @@
 # Open Source Software under the Apache License, Version 2.0
 # Part of the yt-msd GUI package (yt_msd.ui.stylesheet).
 #
-# A mixin, not a standalone module: MainApp inherits from this class, so what is written here
-# are ordinary methods and `self` is the MainApp instance. They were lifted out of the class
-# body in wave 6 with their text unchanged - only the imports needed to reach the rest of the
-# program were added, and the inside of a multi-line string kept the indentation it was written
-# with, because changing it would change what the program shows rather than where it is kept.
+# A mixin, not a standalone module: MainApp inherits from this class, so what is written here are
+# ordinary methods and `self` is the MainApp instance.
 
 import os
 import tempfile
@@ -16,15 +13,15 @@ class StylesheetMixin:
     def apply_theme(self):
         mode = self.appearance_mode
         if mode == "System": mode = get_system_appearance_mode()
-        
+
         accent = get_accent_color(self.accent_color_name)
-        
+
         r = int(accent[1:3], 16)
         g = int(accent[3:5], 16)
         b = int(accent[5:7], 16)
         brightness = (r * 299 + g * 587 + b * 114) / 1000
         accent_fg = "#000000" if brightness > 150 else "#ffffff"
-        
+
         # Write checkmark SVG to a temp file
         checkmark_svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{accent_fg}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
         if not hasattr(self, '_checkmark_svg_path') or not os.path.exists(self._checkmark_svg_path):
@@ -36,7 +33,7 @@ class StylesheetMixin:
             with open(self._checkmark_svg_path, 'w', encoding='utf-8') as f:
                 f.write(checkmark_svg)
         checkmark_path = self._checkmark_svg_path
-        
+
         # Write downarrow SVG to a temp file
         downarrow_svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{accent_fg}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>'
         if not hasattr(self, '_downarrow_svg_path') or not os.path.exists(self._downarrow_svg_path):
@@ -48,7 +45,7 @@ class StylesheetMixin:
             with open(self._downarrow_svg_path, 'w', encoding='utf-8') as f:
                 f.write(downarrow_svg)
         downarrow_path = self._downarrow_svg_path
-        
+
         if mode == "Light":
             bg = "#f3f3f3"
             fg = "#1a1a1a"
@@ -85,18 +82,13 @@ class StylesheetMixin:
 
         secondary_fg = "#777777" if mode == "Light" else "#999999"
 
-        # The grey "stop after this one" is drawn in, and the glyph standing on it. Deliberately not
-        # the accent: a listener who chose red as their accent got the armed-once button painted in
-        # the same red as "stop after everything", and those two are the one pair in the player bar
-        # that has to be told apart at a glance - once lets the row after this one play and stops
-        # there, always stops on the row it was pressed on. Grey is the colour nothing else in the
-        # bar wears, and it reads as "waiting, not warning" in either theme.
+        # The grey "stop after this one" is drawn in, and the glyph standing on it.
         stop_once_bg = "#8c8c8c" if mode == "Light" else "#6b6b6b"
         stop_once_fg = "#ffffff"
 
-        # Canonical tooltip style. Applied to the whole application (see below) so
-        # every window — the main window and all dialogs — shows identical tooltips
-        # with the same font size and appearance as the playback controls.
+        # Canonical tooltip style. Applied to the whole application (see below) so every window — the
+        # main window and all dialogs — shows identical tooltips with the same font size and appearance
+        # as the playback controls.
         tooltip_css = (
             "QToolTip {"
             f" background-color: {frame_bg};"
@@ -172,11 +164,11 @@ class StylesheetMixin:
                it at 101 and at 116 is only a colour, so it rides on top of this line instead of
                replacing it. */
             QLineEdit#volPct {{ background: transparent; border: none; padding: 0px; }}
-            
+
             QCheckBox {{ color: {fg}; spacing: 8px; }}
             QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {accent}; border-radius: 3px; background: {frame_bg}; }}
             QCheckBox::indicator:checked {{ background: {accent}; image: url("{checkmark_path}"); }}
-            
+
             QPushButton#transparentBtn {{
                 background-color: transparent;
                 color: {fg};
@@ -332,18 +324,13 @@ class StylesheetMixin:
             btn_hover=btn_hover, checkmark_path=checkmark_path, downarrow_path=downarrow_path,
             main_btn_border=main_btn_border, secondary_fg=secondary_fg,
             stop_once_bg=stop_once_bg, stop_once_fg=stop_once_fg,
-            # The colours a row wears when it is the track the player is holding, shared with
-            # the thumbnail box of a search row so both panes say the same thing in the same
-            # green and the same orange.
+            # The colours a row wears when it is the track the player is holding, shared with the
+            # thumbnail box of a search row so both panes say the same thing in the same green and the
+            # same orange.
             THUMB_BOX_PLAYING=THUMB_BOX_PLAYING, THUMB_BOX_PAUSED=THUMB_BOX_PAUSED,
             tooltip_css=tooltip_css
         )
-        # Apply the theme at the widget level (as in 2.3). A single
-        # self.setStyleSheet re-polishes only this window's subtree; routing it
-        # through QApplication.setStyleSheet instead re-polishes every widget in
-        # every top-level window, which is what made theme switching laggy. The
-        # tooltip rules are embedded in full_css above and propagate to child
-        # dialogs through this stylesheet, so no app-level call is required.
+        # Apply the theme at the widget level (as in 2.3).
         self.setStyleSheet(full_css)
         self.update_shuffle_btn_style()
         self._update_stop_after_ui()

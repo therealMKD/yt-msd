@@ -1,17 +1,5 @@
-// The second half of the clip flow: putting MusicBee's start and end times back to nothing
-// once yt-msd has cut the file they were pointing at.
-//
-// This is the step that stops a track being trimmed twice. MusicBee's start and end are
-// library values, so a file that has just been physically cut from 0:03 is still played by
-// MusicBee from its own 0:03 — two cuts, and the listener loses six seconds without knowing
-// why. Nothing outside MusicBee's own process can clear those two fields, which is why this
-// file exists.
-//
-// It is deliberately dumb and deliberately small. It clears the files a request file names
-// and no others; it never looks at a media file; and it writes one value — the empty string,
-// which is what an untouched file reports for both fields — then reads the field back and
-// says whether it took. That last part matters: the API answers true when it accepts a call,
-// not when the value lands, so the only honest report is the value read afterwards.
+// The second half of the clip flow: putting MusicBee's start and end times back to nothing once yt-msd
+// has cut the file they were pointing at. This is the step that stops a track being trimmed twice.
 
 using System;
 using System.Collections.Generic;
@@ -24,24 +12,14 @@ namespace MusicBeePlugin
 {
     public partial class Plugin
     {
-        // Written by yt-msd after it has cut a file. One file per line, and a line can carry the
-        // two values to write:
-        //
-        //     C:\Music\a-ha - Take On Me.mp3|0:00|3:58
-        //
-        // Plain paths, not URLs and not JSON, so a person can open the file in Notepad and delete
-        // a line he has changed his mind about - or change a value in it - before the plugin ever
-        // reads it. A line with no values asks for the empty string, which MusicBee refuses for a
-        // DateTime field (measured 1 Jan 2027: Library_SetFileTag returns true and leaves [0:03]
-        // exactly as [0:03]), so yt-msd supplies the values that mean "no cut" instead: 0:00 for
-        // the start, and the file's new length for the end.
+        // Written by yt-msd after it has cut a file. One file per line, and a line can carry the two
+        // values to write: C:\Music\a-ha - Take On Me.mp3|0:00|3:58
         private const string ClearRequestName = "mb_YtMsd.clear.txt";
         private const string ClearResultName = "mb_YtMsd.cleared.txt";
         private const string ClearDoneName = "mb_YtMsd.clear.done.txt";
 
-        // What a field is asked for when the request line does not say. Kept because an
-        // unspecified line should still do the honest thing, and report honestly that it did not
-        // take.
+        // What a field is asked for when the request line does not say. Kept because an unspecified
+        // line should still do the honest thing, and report honestly that it did not take.
         private const string ClearValue = "";
 
         // How many of the per-file before/after lines reach the log. The rest are still in
@@ -71,10 +49,9 @@ namespace MusicBeePlugin
                 return;
             }
 
-            // A probe run is a different question and it has to be answered before the queue can
-            // be written at all: several spellings of "no cut" tried in one pass, each read back,
-            // and the originals put back afterwards. It is a file switch rather than a menu item
-            // because it is a diagnostic, not something a person would want to find by accident.
+            // A probe run is a different question and it has to be answered before the queue can be
+            // written at all: several spellings of "no cut" tried in one pass, each read back, and the
+            // originals put back afterwards.
             if (File.Exists(PluginFile(ProbeName)))
             {
                 clearing = true;
@@ -125,15 +102,13 @@ namespace MusicBeePlugin
             return paths;
         }
 
-        // A diagnostic, run by dropping a file with one path in it beside the plugin and choosing
-        // Tools > yt-msd clear cuts. It answers the only question the queue depends on: can a
-        // plugin write these two fields at all, and in what spelling? Two clear attempts said the
-        // call is accepted and nothing changes, so the answer is not a format.
+        // A diagnostic, run by dropping a file with one path in it beside the plugin and choosing Tools
+        // > yt-msd clear cuts.
         private const string ProbeName = "mb_YtMsd.probe.txt";
 
         // Spellings of "no cut" to try, in order, plus one that is deliberately not "no cut": if a
-        // value as ordinary as 0:07 does not land either, then no spelling of zero will, and the
-        // queue is a dead end that has to be said out loud rather than tried again.
+        // value as ordinary as 0:07 does not land either, then no spelling of zero will, and the queue
+        // is a dead end that has to be said out loud rather than tried again.
         private static readonly string[] ProbeValues = new string[]
         {
             "0:07", "", "0:00", "00:00", "0", "0.00", "0,00", "0:00.000", "0:00:00",
@@ -251,8 +226,8 @@ namespace MusicBeePlugin
                           Environment.NewLine + "No media file was changed.";
             }
 
-            // The tally goes to the receipt as well as the message box, because the repair pass
-            // that asks for this has nobody in front of MusicBee to read a box.
+            // The tally goes to the receipt as well as the message box, because the repair pass that
+            // asks for this has nobody in front of MusicBee to read a box.
             lastClearTally = new int[] { cleared, missing, stuck };
             Log("clear: cleared=" + cleared + " missing=" + missing + " stuck=" + stuck +
                 (error == null ? "" : " error=" + error));
@@ -270,9 +245,9 @@ namespace MusicBeePlugin
                 return new int[] { -1, 0, 0 };
             }
 
-            // Requested paths are matched against the URLs MusicBee itself hands out, rather than
-            // this plugin building a URL from a path: a URL built here could be wrong in some way
-            // MusicBee disagrees with, and a wrong URL is a write to the wrong file.
+            // Requested paths are matched against the URLs MusicBee itself hands out, rather than this
+            // plugin building a URL from a path: a URL built here could be wrong in some way MusicBee
+            // disagrees with, and a wrong URL is a write to the wrong file.
             Dictionary<string, string> byPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string url in libraryFiles)
             {
@@ -301,9 +276,9 @@ namespace MusicBeePlugin
                 }
 
                 // An end of nothing, or of zero, is not attempted. Empty is the value that does
-                // nothing (measured above), and a literal zero is the value that would leave
-                // MusicBee stopping the track at the top of itself. Either way the safe answer is
-                // to say so, and yt-msd always writes the real end into the line anyway.
+                // nothing, and a literal zero is the value that would leave MusicBee stopping the track
+                // at the top of itself. Either way the safe answer is to say so, and yt-msd always
+                // writes the real end into the line anyway.
                 if (Fold(endWanted).Length == 0)
                 {
                     stuck++;
@@ -318,12 +293,10 @@ namespace MusicBeePlugin
                 bool wroteStart = WriteClipField(url, StartCutField, startWanted);
                 bool wroteEnd = WriteClipField(url, EndCutField, endWanted);
 
-                // The commit, and this is the line that took a probe to find. A SetFileTag on its
-                // own changes nothing however it is spelled: measured 1 Jan 2027, twenty values in a
-                // row were each "accepted" and each read back exactly as they were, and both fields
-                // came out empty the moment Library_CommitTagsToFile was called. Verification
-                // therefore has to happen after the commit, or it verifies a promise instead of a
-                // change.
+                // The commit, and this is the line that took a probe to find. A SetFileTag on its own
+                // changes nothing however it is spelled: measured 1 Jan 2027, twenty values in a row
+                // were each "accepted" and each read back exactly as they were, and both fields came
+                // out empty the moment Library_CommitTagsToFile was called.
                 bool committed = false;
                 try
                 {
@@ -338,10 +311,8 @@ namespace MusicBeePlugin
                 string endAfter = ReadClipField(url, EndCutField);
 
                 // Done means the field now says what was asked, or says nothing at all. Empty is
-                // accepted because it is the same instruction: an End of nothing means "play to the
-                // end of the file", and the file has already been cut to that length. It still has
-                // teeth — a field that went on holding the old 4:01 is neither, and that is the
-                // failure this whole read-back exists to catch.
+                // accepted because it is the same instruction: an End of nothing means "play to the end
+                // of the file", and the file has already been cut to that length.
                 bool done = IsSettled(startAfter, startWanted) && IsSettled(endAfter, endWanted);
                 if (done)
                 {
@@ -406,10 +377,9 @@ namespace MusicBeePlugin
                     " read back=[" + ReadClipField(url, EndCutField) + "]");
             }
 
-            // The control, and the line that makes the rest readable. Field 66 is a plain String
-            // field this file does not use: if a value lands there and comes back, the API and the
-            // URL are fine and the two clip fields are the problem. If it does not, nothing this
-            // plugin writes has ever reached MusicBee's library, which is a different bug entirely.
+            // The control, and the line that makes the rest readable. Field 66 is a plain String field
+            // this file does not use: if a value lands there and comes back, the API and the URL are
+            // fine and the two clip fields are the problem.
             bool controlSet = WriteClipField(url, (MetaDataType)66, "probe");
             string controlRead = "";
             try
@@ -422,8 +392,8 @@ namespace MusicBeePlugin
             Log("probe: control field 66 set accepted=" + controlSet + " read back=[" + controlRead + "]");
             WriteClipField(url, (MetaDataType)66, "");
 
-            // Last, whether committing the file is what makes a write stick. Done after the reads
-            // above so it cannot be confused with them.
+            // Last, whether committing the file is what makes a write stick. Done after the reads above
+            // so it cannot be confused with them.
             bool committed = false;
             try
             {
@@ -486,24 +456,24 @@ namespace MusicBeePlugin
             }
         }
 
-        // A field is done when reading it back says what was just asked for - not when the write
-        // was accepted, because Library_SetFileTag answers true to a call that changes nothing.
+        // A field is done when reading it back says what was just asked for - not when the write was
+        // accepted, because Library_SetFileTag answers true to a call that changes nothing.
         private static bool IsSame(string actual, string wanted)
         {
             return Fold(actual) == Fold(wanted);
         }
 
-        // Whether the field has come to say what was asked, or to say nothing at all - which for
-        // these two fields is the same instruction.
+        // Whether the field has come to say what was asked, or to say nothing at all - which for these
+        // two fields is the same instruction.
         private static bool IsSettled(string actual, string wanted)
         {
             string read = Fold(actual);
             return read == "" || read == Fold(wanted);
         }
 
-        // The value as MusicBee means it. What a caller writes and what the field answers with are
-        // not always the same string - a field with nothing in it comes back empty rather than as
-        // the zero that was written - so both sides are folded before they are compared.
+        // The value as MusicBee means it. What a caller writes and what the field answers with are not
+        // always the same string - a field with nothing in it comes back empty rather than as the zero
+        // that was written - so both sides are folded before they are compared.
         private static string Fold(string value)
         {
             string text = (value ?? "").Trim().Replace(" ", "").Replace(",", ".").ToLowerInvariant();
@@ -515,8 +485,8 @@ namespace MusicBeePlugin
         }
 
         // One request line, split into { path, start, end }. A pipe cannot appear in a Windows file
-        // name, so it is safe to use as the separator; a missing value comes back as the empty
-        // string, which the caller treats as "nothing asked for".
+        // name, so it is safe to use as the separator; a missing value comes back as the empty string,
+        // which the caller treats as "nothing asked for".
         private static string[] RequestParts(string line)
         {
             string[] pieces = (line ?? "").Split('|');
@@ -555,8 +525,8 @@ namespace MusicBeePlugin
         }
 
         // The queue becomes a record. Left where it was, the next click would clear the same files
-        // again — harmless to the library, but a run that quietly does nothing twice looks exactly
-        // like a run that failed, and this file is the only place a person can see what happened.
+        // again — harmless to the library, but a run that quietly does nothing twice looks exactly like
+        // a run that failed, and this file is the only place a person can see what happened.
         private void RetireRequest()
         {
             try
@@ -583,5 +553,3 @@ namespace MusicBeePlugin
         }
     }
 }
-
-

@@ -1,41 +1,4 @@
-r"""The shell of the program: one copy at a time, and where an unhandled error goes.
-
-Sections SH-A..SH-E cover the two pieces of `GUI Source Code/yt-msd-gui.pyw` that exist before any
-window does - the local name that keeps a second copy from starting, and the reporting that catches
-what nothing else caught - and, since wave 5e moves them into `yt_msd.instance` and `yt_msd.crash`,
-it is also the check that the move did not break the routes into them.
-
-Recipe (AI Readme section 20): the `.pyw` is copied to a throwaway `.py` in this folder's `copy/` and
-imported, then driven directly. Anything replaced goes through harness_seam.py; nothing is written
-into the entry point by hand.
-
-What is stood in for, and why:
-
-  - `crash_log_folders`. Left alone it points at the folder this program sits in and at
-    %LOCALAPPDATA%\yt-msd, and every check below writes a crash - so the log the checks write would
-    land in the real log a user reads. It is replaced through the seam for the length of the logging
-    sections, with the fixture folders of this suite as the answer, and its own behaviour is checked
-    against `seam.original`, which is the one the program calls.
-  - `QMessageBox` while a crash dialog is raised, and `os` for the one name `open_crash_log` uses.
-    `box.exec()` blocks until someone dismisses it, and a stand-in for the box is the only way to
-    read what the dialog says and to press its own button. `os` is replaced with
-    `harness_seam.partial_module`, so every other attribute of `os` - `startfile` excepted - stays
-    the genuine one.
-  - `sys.stderr` is redirected with `contextlib.redirect_stderr` rather than patched, because it is
-    the interpreter's own stream and not a name the program owns.
-  - `sys.excepthook`, `threading.excepthook` and `sys.unraisablehook` are saved before
-    `install_crash_reporting()` replaces them and put back at the end. They are the interpreter's
-    state, not module-level names, so the seam has nothing to restore for them.
-
-Two things are done for real rather than replaced. The single-instance check uses the program's own
-`QLocalServer` and `QLocalSocket` under its own name - no LAN address is bound and no packet is put
-on a network, which is probe_sync's rule, and a named local pipe is the mechanism the program itself
-uses. And the reporter bridge is driven from a real background thread, because the whole reason
-`CrashReporter` exists is that a thread cannot raise a dialog on its own.
-
-Everything written lands in `copy/shell_fixture/`, rebuilt at the start of the run and deleted at the
-end. The crash log written by the checks is written there, never to the real one.
-"""
+r"""The shell of the program: one copy at a time, and where an unhandled error goes."""
 import ast
 import contextlib
 import gc
@@ -70,9 +33,9 @@ import harness_seam as seam
 
 seam.install(mod, SRC_DIR)
 
-# The log a real copy of this program would write to, snapshotted before anything below can write.
-# No check in this suite is allowed to land a crash in it: every write is redirected into the
-# fixture folder instead, and SH-E12 proves the difference.
+# The log a real copy of this program would write to, snapshotted before anything below can write. No
+# check in this suite is allowed to land a crash in it: every write is redirected into the fixture
+# folder instead, and SH-E12 proves the difference.
 _REAL_LOGS = [Path(folder) / mod.CRASH_LOG_NAME for folder in seam.original("crash_log_folders")()]
 _REAL_LOG_WAS = {log: (log.read_bytes() if log.exists() else None) for log in _REAL_LOGS}
 
@@ -104,19 +67,14 @@ def fixture(name):
 
 
 LOG_FOLDER = fixture("crash log")
-# A folder this machine will not make: the name itself is illegal on Windows, so no drive
-# or permission setting can accidentally make it writable.
+# A folder this machine will not make: the name itself is illegal on Windows, so no drive or permission
+# setting can accidentally make it writable.
 _UNWRITABLE = str(Path(COPY_DIR) / "not:a:usable:folder")
 _UNWRITABLE_EXISTS = Path(_UNWRITABLE).exists()
 
 
 def _capture(statement):
-    """Run one statement and hand back the exception it raised, as sys.exc_info() does.
-
-    exec rather than eval, because the statements this suite needs include `raise ...`, and
-    BaseException rather than Exception, because KeyboardInterrupt is one of the routes checked and
-    is precisely the one the program hands back to the interpreter untouched.
-    """
+    """Run one statement and hand back the exception it raised, as sys.exc_info() does."""
     try:
         exec(compile(statement, __file__, "exec"), {})
     except BaseException:
@@ -125,13 +83,9 @@ def _capture(statement):
 
 _QT_APP = QApplication.instance() or QApplication([])
 
-# ===========================================================================
+# ==========================================================================
 # SH-A: one copy at a time
-# ===========================================================================
-# The round trip below is real - a local server and a socket, the mechanism the program
-# itself uses - but it is done under a name belonging to this suite rather than the
-# program's own. Left as the program's name, a running copy of yt-msd on this machine would
-# have its name taken away by the probe. The name itself is checked separately.
+# ==========================================================================
 check("SH-A1 the name a second copy looks for is the program's own, spelled out rather than composed",
       mod.SINGLE_INSTANCE_NAME == "yt-msd-gui-single-instance", mod.SINGLE_INSTANCE_NAME)
 
@@ -176,8 +130,8 @@ check("SH-A8 a window that has been asked nothing yet starts at nothing, so what
       _window.attention_requested == 0)
 
 # The arrival only lands once the event loop is given a turn, because that is how the listening end
-# notices it. A running copy of the program is already in its loop; this suite is not, so it turns
-# the loop here rather than measuring its own pacing.
+# notices it. A running copy of the program is already in its loop; this suite is not, so it turns the
+# loop here rather than measuring its own pacing.
 _arrivals = []
 _server = mod.take_single_instance_name()
 _server.newConnection.connect(lambda: _arrivals.append(True))
@@ -252,12 +206,9 @@ check("SH-A14 the name this suite borrowed is handed back, and nothing of the pr
 
 
 
-# ===========================================================================
+# ==========================================================================
 # SH-B: where a crash is written
-# ===========================================================================
-# Every write below goes through a stand-in for the folders the log may live in, so the
-# crashes these checks invent cannot land in the log a user reads. The function's own
-# answer is checked against the original the program calls.
+# ==========================================================================
 _LOG_WRITES = []
 seam.patch("crash_log_folders", lambda: [_UNWRITABLE, str(LOG_FOLDER)])
 
@@ -353,12 +304,12 @@ finally:
 check("SH-B16 when no folder will take it, the writer says so with None instead of raising or claiming a file",
       _nowrite is None and not Path(_UNWRITABLE).exists(), _nowrite)
 
-# crash_log_folders stays replaced through the rest of this suite: the routes in SH-D write
-# crashes too, and none of them may reach the log a user reads. It is handed back in SH-E.
+# crash_log_folders stays replaced through the rest of this suite: the routes in SH-D write crashes too,
+# and none of them may reach the log a user reads. It is handed back in SH-E.
 
-# ===========================================================================
+# ==========================================================================
 # SH-C: the dialog, and the guards that decide whether it is raised
-# ===========================================================================
+# ==========================================================================
 class _Signal:
     def __init__(self):
         self.slots = []
@@ -439,10 +390,8 @@ _DIALOG_GUARD = False
 
 def guard_dialogs():
     """Hold the stand-in box up while the program's own handlers are installed.
-
     Once install_crash_reporting() has run, an error raised by this suite is an error the program
-    catches: it would raise the real dialog and wait for someone to dismiss it. The guard is lifted
-    again at SH-E, where the hooks are handed back to the interpreter.
+    catches: it would raise the real dialog and wait for someone to dismiss it.
     """
     global _DIALOG_GUARD
     seam.patch("QMessageBox", _FakeBox)
@@ -457,13 +406,7 @@ def unguard_dialogs():
 
 def raising(what="Something stopped", detail="the traceback of what stopped", path=None,
             press=None, box_class=None):
-    """Raise the program's crash dialog against a box the suite can read and press.
-
-    The stand-ins stay in place while the dialog is raised *and* while `press` runs, because the
-    dialog offers to open the log through the program's own open-the-log function: pressing that
-    after the stand-ins were handed back would open a file on the machine running the suite.
-    `box_class` stands in a box that misbehaves, for the checks about what happens then.
-    """
+    """Raise the program's crash dialog against a box the suite can read and press."""
     box_class = box_class or _FakeBox
     _FakeBox.built.clear()
     _opened_logs.clear()
@@ -562,13 +505,9 @@ check("SH-C16 the silence is lifted again here, so the program this suite drove 
       _lifted is True and _lifted_box is not None and mod._crash_state["dialogs_allowed"] is True,
       (_lifted, mod._crash_state))
 
-# ===========================================================================
+# ==========================================================================
 # SH-D: the roads an unhandled error takes
-# ===========================================================================
-# install_crash_reporting() replaces three hooks the interpreter itself holds. They are not names
-# the seam can hand back, so they are saved here and put back in SH-E. The log those handlers write
-# is still the fixture log: crash_log_folders has been replaced since SH-B and is only handed back
-# at the end of this file.
+# ==========================================================================
 _LOG_PATH = Path(_first)
 _STATE_WAS = {key: (list(value) if isinstance(value, list) else value)
               for key, value in mod._crash_state.items()}
@@ -585,10 +524,8 @@ def log_entry_count():
 
 def spin_until(what_is_wanted, up_to_seconds=3.0):
     """Turn the event loop until `what_is_wanted()` is true, or the turns run out.
-
     A signal emitted by a background thread is delivered the next time the GUI thread runs its loop,
-    which a running copy of the program does by sitting in app.exec(). The checks about a fault in a
-    thread are about that delivery, so the loop is turned here rather than the delivery ignored.
+    which a running copy of the program does by sitting in app.exec().
     """
     deadline = time.time() + up_to_seconds
     while time.time() < deadline:
@@ -619,8 +556,8 @@ check("SH-D3 the reporter a thread emits through is held by the module that defi
       _REPORTER is not None and getattr(_reporting_home, "_crash_reporter", None) is _REPORTER
       and not _stale_reporters, (_reporting_home.__name__, _stale_reporters))
 
-# Every dialog below is raised against a stand-in box: the real one blocks until someone dismisses
-# it, and nobody is sitting here to dismiss one. guard_dialogs() keeps it standing until SH-E.
+# Every dialog below is raised against a stand-in box: the real one blocks until someone dismisses it,
+# and nobody is sitting here to dismiss one. guard_dialogs() keeps it standing until SH-E.
 mod._crash_state["dialog_times"] = []
 _FakeBox.built.clear()
 _entries_before = log_entry_count()
@@ -757,10 +694,7 @@ check("SH-D15 the window silences the dialogs at the top of its shutdown, before
       (_silenced_at, _saves_at, _stops_timers_at))
 
 # The phone-copy cache: the small copies this machine's host made for phones, which are derived audio
-# and which nobody is serving any more once the LAN services are down. Where the clear sits in the
-# shutdown is the whole of the promise - after the services, so no host thread is mid-write to a file
-# being deleted, and on this thread, because the interpreter exits moments later and takes its daemon
-# threads with it.
+# and which nobody is serving any more once the LAN services are down.
 _clear_cache_at = next((offset for offset, line in _shutdown_body
                         if "_clear_phone_copies_for_exit()" in line), None)
 _lan_stopped_at = next((offset for offset, line in _shutdown_body
@@ -781,11 +715,7 @@ check("SH-D18 the cache sweep's timer is stopped with every other timer, so a sw
       and any("phone_copy_sweep_timer" in line for _offset, line in _shutdown_body),
       [line.strip() for _offset, line in _shutdown_body if "timer" in line][:6])
 
-# The renamer's words are typed by a hand, and a hand does not choose between one dash and two. The
-# mistake is not a typo's usual nothing either: the copy opens the player instead, finds a copy of
-# itself already open, hands its words to it and quits as if it had done the job - so the entry block
-# asks one question, of the flag list itself, before it decides what kind of copy this is, and the
-# words that only name the job are dropped by that same answer rather than a second list of them.
+# The renamer's words are typed by a hand, and a hand does not choose between one dash and two.
 from yt_msd.constants import RENAMER_ONLY_FLAGS as _JOB_WORDS          # noqa: E402
 from yt_msd.constants import is_renamer_only_arg as _is_job_word       # noqa: E402
 
@@ -807,11 +737,7 @@ check("SH-D19 the renamer branch folds the flag's dashes before it decides, so -
 
 # --help is answered twice, on purpose: by the entry block, which is what a copy started from a terminal
 # reaches, and by the launcher the packaged exe runs (build_gui_exe.py), because a windowed exe has no
-# stream for the first answer to travel in. Both halves read the same words out of one tuple, and the
-# words themselves live in the program's own module (yt_msd.cli_help) so the two copies of the answer
-# cannot drift apart. A help screen is trusted, which makes it the one piece of text in this program worth
-# checking against the code it describes: a flag the list names but the program does not answer sends a
-# person away convinced they had typed it correctly.
+# stream for the first answer to travel in.
 from yt_msd.cli_help import cli_help_text as _cli_help_text          # noqa: E402
 from yt_msd import cli_help as _cli_help                              # noqa: E402  (the print itself)
 from yt_msd.constants import HELP_FLAGS as _HELP_FLAGS                # noqa: E402
@@ -876,8 +802,9 @@ check("SH-D23 the launcher the packaged exe runs answers the same three words ah
       (_l_help_at, _l_renamer_at, _l_branch[:100]))
 
 # The other half of that hold. A copy started from source has no launcher to tell it whether the console
-# window it printed into belongs to it, and the relaunch button starts one detached - `start ""` - so the
-# copy is handed a console of its own with nothing behind it. The question is asked of Windows instead.
+# window it printed into belongs to it, and the relaunch button starts one detached - `start ""` - so
+# the copy is handed a console of its own with nothing behind it. The question is asked of Windows
+# instead.
 _cli_help_src = (Path(SRC_DIR) / "yt_msd" / "cli_help.py").read_text(encoding="utf-8")
 _cli_hold_at = _cli_help_src.find("def print_cli_help")
 _cli_hold_body = _cli_help_src[_cli_hold_at:] if _cli_hold_at >= 0 else ""
@@ -890,9 +817,7 @@ check("SH-D23b and the half a copy started from source reaches holds a console i
       (_cli_hold_at, _cli_help.CLOSE_PROMPT, "GetConsoleProcessList" in _cli_help_src))
 
 # And the other direction, because the same rule read the wrong way is a program that stops on a
-# keypress nobody asked for: `--help` out of a terminal, or out of a script, prints and is finished. The
-# print is only attempted when this copy is not the console's only process - were that the other way
-# round, this check would be the program waiting for a key, and the suite would hang rather than fail.
+# keypress nobody asked for: `--help` out of a terminal, or out of a script, prints and is finished.
 _owns_here = _cli_help._owns_this_console()
 _captured_help = io.StringIO()
 if not _owns_here:
@@ -910,13 +835,8 @@ check("SH-D24 the window hands the album-art setting to the renamer copy on the 
       and "fetch_album_art" in _art_forwards[0]
       and '"on"' in _art_forwards[0] and '"off"' in _art_forwards[0], _art_forwards)
 
-# The startup tags a person writes into the Settings box are turned into words, and into the
-# program's own spelling of each one, only at the moment a relaunch is asked for. Two halves of
-# that are worth checking here, because they are the two halves the settings box cannot check by
-# itself: the folding, because a copy started with a word this program does not answer prints an
-# error and closes before the window ever appears; and the splitting, because the one thing a
-# Windows person is likeliest to paste into a box like that is a folder path, and a shell-aware
-# split would take its backslashes away before the next copy ever saw them.
+# The startup tags a person writes into the Settings box are turned into words, and into the program's
+# own spelling of each one, only at the moment a relaunch is asked for.
 from yt_msd.cli_help import normalize_startup_tag, split_startup_tags   # noqa: E402
 
 _d_words = ("--help", "-help", "-h", "--console", "--trace", "-v", "--trace=all", "--renamer",
@@ -963,11 +883,8 @@ check("SH-D29c a space inside a path is a word break until the path is put betwe
       and split_startup_tags('--renameronly "D:\\My Music') == ["--renameronly", "D:\\My Music"],
       split_startup_tags('--renameronly "D:\\My Music'))
 
-# `-sub` and `-redoart` are typed the way every other tag in that box is typed - one dash, any case - and
-# reach the renamer's parser as `--sub` and `--redo-art`. This is the check that the two new words are
-# actually in `folded_switch_names()`, which is built out of the flag list: a flag that was added to the
-# parser and left out of the list would fold back on itself unchanged, the renamer would call it an
-# unknown option, and the copy that was started to redo forty covers would print an error and close.
+# `-sub` and `-redoart` are typed the way every other tag in that box is typed - one dash, any case -
+# and reach the renamer's parser as `--sub` and `--redo-art`.
 _d_sub_redo = {"--sub", "--redo-art"}
 check("SH-D30 the two shapes a hand writes `-sub` and `-redoart` in are answered by the two words the renamer's parser builds, and both of them are printed by the flag list that a person is looking at while he types them",
       split_startup_tags("-sub -redoart -Sub -REDO_ART")
@@ -977,10 +894,7 @@ check("SH-D30 the two shapes a hand writes `-sub` and `-redoart` in are answered
        sorted(_d_sub_redo - _parser_flags), sorted(_d_sub_redo - _printed)))
 
 # `-sub` is one flag and not four, which is only a promise until something checks that every pass in the
-# run is given the answer. Read off the renamer's own text: the passes it starts, and the hand-written
-# folder listing it used to do in two places of its own - the listing is what would have kept saying "the
-# top folder only" after the flag said otherwise, and a rename that went into the subfolders while the
-# loudness pass stayed out of them is the one mistake this flag exists to make impossible.
+# run is given the answer.
 _artwork_src = (Path(SRC_DIR) / "yt_msd" / "audio" / "artwork.py").read_text(encoding="utf-8")
 _normalize_src = (Path(SRC_DIR) / "yt_msd" / "audio" / "normalize.py").read_text(encoding="utf-8")
 check("SH-D31 every pass the renamer starts is handed the subfolders answer, and no pass answers the folder question for itself anywhere - because two passes disagreeing about which files are in the run is the mistake `-sub` could otherwise make, and the loudness pass is the one that cannot be undone",
@@ -997,9 +911,7 @@ check("SH-D31 every pass the renamer starts is handed the subfolders answer, and
               if needle in _renamer_src + _normalize_src)))
 
 # And `-redoart`, which is the flag that asks for two rules back at once - the rule about a file that
-# already has a picture, and the rule about a recording this machine already asked about. Both halves are
-# checked here in the pass's own text, because a redo that started over in the files and not in the cache
-# is the confusing one: it writes the same cover the cache already held and calls it a redo.
+# already has a picture, and the rule about a recording this machine already asked about.
 check("SH-D32 -redo-art is the one thing that opens a file that already carries a picture, and it is also what makes the pass ask the storefronts again instead of reading the answer the last run left in the index",
       "redo=False" in _artwork_src and "already is not None and not redo" in _artwork_src
       and "None if redo else cache.state(key)" in _artwork_src
@@ -1010,11 +922,7 @@ check("SH-D32 -redo-art is the one thing that opens a file that already carries 
        if needle not in _artwork_src])
 
 # The box and the renamer, joined at last. Everything above is about a tag reaching *a copy of the
-# window*. The renamer is a different copy, started by a button out of a command line built from the
-# window's settings - so a flag that only ever reaches the window is a flag a person typed for nothing,
-# and a flag typed straight into a terminal is a word that parser has never heard of. Two halves to
-# check, then: the window handing the box's switches to the child it starts, and the renamer folding the
-# shape a hand types into the shape its own parser answers.
+# window*.
 from yt_msd.cli_help import (fold_command_line,                    # noqa: E402  (the same folding, given
                              renamer_switches_from_startup_tags)   #        a whole command line instead)
 _box_line = r"-sub -redoart --renameronly D:\My Music --help --console --trace=all -v --norm=off -sub"
@@ -1039,13 +947,9 @@ check("SH-D34 a terminal's command line is folded the way the box's one line is,
       and "sys.argv = fold_command_line(sys.argv)" in _renamer_src,
       fold_command_line(["p", "-sub", "-redoart"]))
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Which command line belongs to which half of the program. Three words used to be the whole of the
-# answer, and everything else the renamer owns - `-art`, `-sub`, `--norm=off` - opened the player
-# instead: it found a window already open, handed the word to it, and ended as if it had done the job.
-# The answer is the flag list's own now, and it is asked twice - by the launcher inside the packaged
-# exe, and by the entry block a copy started from source reaches.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 from yt_msd.cli_help import (renamer_switch_names, renamer_words, starts_the_renamer,   # noqa: E402
                              wants_the_window_back, without_the_window_word)
 
@@ -1094,10 +998,7 @@ check("SH-D39 and both dispatchers ask that one question - the launcher the pack
       [_line.strip() for _line in _launcher_src.splitlines() if "renamer" in _line][:4])
 
 # The question a relaunch asks, which is not "what kind of copy is this" but "will there be a program
-# left on the screen when it finishes". A flag list printed and a console closed both end with nothing
-# in front of the person, and the copy that closed its own window to start either one is the copy that
-# has to promise the window back - while words that open the window as usual must not be given it, or
-# every close of the program starts a second one.
+# left on the screen when it finishes".
 check("SH-D40 and the one question a relaunch asks - does this command line end with no window in front of it - is answered the same way for the printed list and for the console, and not at all for a word that opens the window, because a window owed a window is a program that starts itself again every time it is closed",
       all(_cli_help.ends_without_a_window([_w]) for _w in
           ("--help", "-h", "-HELP", "--HELP", "-renamer", "--renamer", "-r", "-renameronly",
@@ -1111,14 +1012,9 @@ check("SH-D40 and the one question a relaunch asks - does this command line end 
                 if _cli_help.ends_without_a_window([_w])]))
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Which storefront a cover is looked up from is a setting. Until now it reached the renamer only on the
-# command line a window writes - so `-redoart` sitting in the startup-tags box, `-art` typed at a prompt or
-# a shortcut holding `-sub` started a copy that builds no window, found nothing naming the storefronts, and
-# answered for itself with the parser's own `auto`: Apple, then Deezer, no waiting, whatever Settings said.
-# The console copy already reads one setting out of the file beside the program for exactly that reason -
-# `_saved_renamer_folder`, so the folder picker opens where the last run left off - and this is the second.
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 from yt_msd.constants import normalize_art_source          # noqa: E402
 from yt_msd.audio import renamer as _renamer_mod           # noqa: E402  (the copy the program calls)
 _cli_text = (Path(SRC_DIR) / "yt_msd" / "cli_help.py").read_text(encoding="utf-8")
@@ -1129,7 +1025,6 @@ _art_settings_file = _art_settings / "gui_config.json"
 
 def _saved_answer(contents):
     """What the settings beside the program say about storefronts, when they hold `contents`.
-
     `None` for the case that matters most on a fresh machine: no settings file at all.
     """
     if contents is None:
@@ -1171,9 +1066,7 @@ check("SH-D42 and that answer is a default rather than an override: the switch i
 
 # The third of the three album-art settings, and the same three-part journey: a box in this window, a
 # word on the command line the window writes for the copy it starts, and one variable in that copy that
-# both places the art pass runs read. Checked in the source rather than on a screen because the failure
-# here is a checkbox that visibly does nothing - which is the exact complaint a person brings back, and
-# the one a check can settle without anyone pressing anything.
+# both places the art pass runs read.
 _art_names_forwards = [line.strip() for _offset, line in _forward_body
                        if "--art-names=" in line and not line.strip().startswith("#")]
 check("SH-D43 and the album-name box is handed down the same way the other two are: the window writes --art-names on the child's command line once and always, the renamer's own parser answers that spelling, and the one variable it is read into is the one all three album-art call sites are given - the ordinary run's two, and the repair pass that runs it as its third step",
@@ -1291,4 +1184,3 @@ print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:
     print("FAILED: " + "; ".join(FAILS))
     raise SystemExit(1)
-

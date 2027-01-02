@@ -1,35 +1,4 @@
-"""The sync-chain regression harness.
-
-Sections SY-A..SY-S cover the sync half of `GUI Source Code/yt-msd-gui.pyw`: the TAG.yaml marker
-a chain leaves on removable media and what comes back when it is read, the two forms `last_synced`
-takes (an epoch in the chain dict, a wall-clock string in TAG.yaml) and the clock grace between
-them, the drive scan that looks for tagged folders, sync-chain persistence inside the shared
-gui_config.json, the length-prefixed socket protocol both ends of a chain speak, the host server's
-answers to a client, the client worker's decisions about what to download and what to delete, the
-number of files a client chain may delete before it has to ask the user and what keeping the host
-interested during that question looks like, what a host is willing to say about a chain to somebody
-who has not authenticated - which chains a beacon, a probe answer and a `HELLO` name, and what a
-search across this machine's own networks makes of each answer - the removable-media worker and the
-failsafe that stops a newer drive from being rolled back to an older copy, and the hosted folder
-watcher's debounce, and the message a host puts on the network a moment after it comes up - what it
-  is shaped like on the wire, which codes it may carry, and what a beacon does when it reads one.
-
-Recipe (AI Readme section 20): same as probe_playback - the `.pyw` is copied to a throwaway `.py`
-in this folder's `copy/` and imported, and the functions are driven directly. Every replacement
-goes through harness_seam.py, never by writing into the entry point.
-
-This suite does two things probe_playback does not, and both are bounded:
-
-  - it opens sockets, but only on 127.0.0.1 - a listening socket bound to loopback, and connected
-    pairs. No LAN address is bound and nothing is broadcast. LAN discovery is patched out through
-    the seam so no check can put a packet on the network; the one check that drives the real search
-    (SY-N36) lifts that patch for the length of the call and puts it straight back, and the search
-    it runs is handed the addresses and ports written out in this file, with `adapter_addresses`
-    stood in for, so what it searches is a loopback fixture and not this machine's network.
-  - it writes files, but only fixture folders under `copy/sync_fixture/`, rebuilt at the start of
-    every run and deleted again at the end. No check touches a real removable device, the app's
-    own config folder, the music library, or the Windows startup registry.
-"""
+"""The sync-chain regression harness."""
 import ast
 import hashlib
 import importlib.util
@@ -51,7 +20,8 @@ if SRC_DIR not in sys.path:
 
 # The package's own names for the protocol's numbers, so a check never hardcodes a constant the host
 # answers with. `copy_rev` on an `AUTH` answer is one of those: it is documented in
-# `docs/sync-protocol.md`, every host sends it, and an expectation written as an exact dict has to name it.
+# `docs/sync-protocol.md`, every host sends it, and an expectation written as an exact dict has to name
+# it.
 from yt_msd.sync import protocol as sync_protocol                                    # noqa: E402
 
 COPY_DIR = os.path.join(HERE, "copy")
@@ -62,9 +32,9 @@ _spec = importlib.util.spec_from_file_location("yt_msd_sync_under_test", TMP_PY)
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
 
-# Everything this suite replaces goes through the seam, never by writing into the entry
-# point. Writing there lands on a re-exported copy that nothing calls once a name has
-# moved into yt_msd.*, and the check then passes while testing nothing.
+# Everything this suite replaces goes through the seam, never by writing into the entry point. Writing
+# there lands on a re-exported copy that nothing calls once a name has moved into yt_msd.*, and the
+# check then passes while testing nothing.
 import harness_seam as seam
 
 seam.install(mod, SRC_DIR)
@@ -92,9 +62,9 @@ def wait_for(predicate, timeout=10.0):
     return predicate()
 
 
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 # Fixtures: everything this suite writes lives here, and goes away at the end
-# ---------------------------------------------------------------------------
+# --------------------------------------------------------------------------
 FIXTURE_ROOT = Path(COPY_DIR) / "sync_fixture"
 shutil.rmtree(FIXTURE_ROOT, ignore_errors=True)
 FIXTURE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -109,9 +79,10 @@ def fixture(name):
 
 
 def audio_file(folder, name, body=b"\xff\xfb\x90\x64 fake track", mtime=None):
-    """A file with an audio suffix. Its contents are bytes rather than real audio, so
-    read_metadata_tags() finds no tags in it - which is the sparse case the sync paths have
-    to survive anyway."""
+    """A file with an audio suffix.
+    Its contents are bytes rather than real audio, so read_metadata_tags() finds no tags in it -
+    which is the sparse case the sync paths have to survive anyway.
+    """
     folder.mkdir(parents=True, exist_ok=True)
     path = Path(folder) / name
     path.write_bytes(body)
@@ -122,9 +93,8 @@ def audio_file(folder, name, body=b"\xff\xfb\x90\x64 fake track", mtime=None):
 
 def _loopback_pair():
     """A connected pair of sockets over loopback - the stand-in for one link of a chain.
-
-    A listening socket bound to 127.0.0.1 on port 0 is what the Windows firewall leaves alone:
-    an ephemeral loopback port is never filtered, and no address on the LAN is touched.
+    A listening socket bound to 127.0.0.1 on port 0 is what the Windows firewall leaves alone: an
+    ephemeral loopback port is never filtered, and no address on the LAN is touched.
     """
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -139,8 +109,9 @@ def _loopback_pair():
 
 
 def _drain(sock, count, timeout=10.0):
-    """Read exactly `count` bytes off a socket, with a deadline so a wrong answer fails
-    in a check rather than hanging the run."""
+    """Read exactly `count` bytes off a socket, with a deadline so a wrong answer fails in a check rather
+    than hanging the run.
+    """
     sock.settimeout(timeout)
     buf = bytearray()
     while len(buf) < count:
@@ -151,9 +122,9 @@ def _drain(sock, count, timeout=10.0):
     return bytes(buf)
 
 
-# ===========================================================================
+# ==========================================================================
 # SY-A: the TAG.yaml marker - written onto media, read back off it
-# ===========================================================================
+# ==========================================================================
 TAG_FOLDER = fixture("tagged") / "chain" / "on the drive"
 check("SY-A1 write_sync_tag_file() creates the folders it needs before writing into them",
       mod.write_sync_tag_file(TAG_FOLDER, "4821", chain_name="Drive Mix")
@@ -206,9 +177,9 @@ check("SY-A10 comments and blank lines are never read as fields",
 check("SY-A11 a marker that names no chain takes the name of the folder it sits in",
       SLOPPY_TAG.get("chain_name") == "sloppy", SLOPPY_TAG)
 
-# ===========================================================================
+# ==========================================================================
 # SY-B: the two forms of last_synced, and the grace between two clocks
-# ===========================================================================
+# ==========================================================================
 NOW = int(time.time())
 check("SY-B1 an epoch number is already the form the chain dicts keep",
       mod.parse_sync_timestamp(NOW) == float(NOW))
@@ -250,9 +221,9 @@ check("SY-B12 a drive's own last_synced is read out of its marker as an epoch",
 check("SY-B13 a drive with no marker reports no timestamp rather than 'now'",
       mod.drive_last_synced_timestamp(fixture("bare drive")) is None)
 
-# ===========================================================================
+# ==========================================================================
 # SY-C: finding the chains already on a drive
-# ===========================================================================
+# ==========================================================================
 DRIVE = fixture("drive")
 mod.write_sync_tag_file(DRIVE, "1001", chain_name="Root chain")
 mod.write_sync_tag_file(DRIVE / "Sub Mix", "2002", chain_name="Sub Mix")
@@ -275,9 +246,9 @@ check("SY-C5 a folder holding tracks but no marker is not a chain",
 check("SY-C6 a drive that is not there answers with no chains rather than an error",
       mod.find_tagged_sync_folders_on_drive(str(FIXTURE_ROOT / "no such drive")) == [])
 
-# ===========================================================================
+# ==========================================================================
 # SY-D: the id a runtime removable chain gets
-# ===========================================================================
+# ==========================================================================
 RC_A = mod.make_removable_chain_id("4821", str(DRIVE / "Sub Mix"))
 check("SY-D1 the id names the sync code it belongs to", RC_A.startswith("rc_4821_"), RC_A)
 check("SY-D2 the same chain on the same folder always gets the same id",
@@ -287,9 +258,9 @@ check("SY-D3 the same sync code on two different drives is two different chains"
 check("SY-D4 the same drive under two sync codes is two different chains",
       RC_A != mod.make_removable_chain_id("2002", str(DRIVE / "Sub Mix")))
 
-# ===========================================================================
+# ==========================================================================
 # SY-E: sync-chain persistence, in the config file MainApp also writes
-# ===========================================================================
+# ==========================================================================
 CFG = fixture("config")
 (CFG / "gui_config.json").write_text(json.dumps({"library_path": "M:/Music", "volume": 80}),
                                      encoding="utf-8")
@@ -369,9 +340,9 @@ check("SY-E17 and it is removed afterwards, so it cannot migrate itself twice",
       not (LEGACY / "sync_config.json").exists()
       and "hosted_chains" in json.loads((LEGACY / "gui_config.json").read_text(encoding="utf-8")))
 
-# ===========================================================================
+# ==========================================================================
 # SY-F: the primitives every chain link is built out of
-# ===========================================================================
+# ==========================================================================
 CLIENT_S, SERVER_S = _loopback_pair()
 mod.send_json_msg(CLIENT_S, {"cmd": "AUTH", "sync_code": "4821"})
 mod.send_json_msg(CLIENT_S, {"cmd": "PING"})
@@ -467,9 +438,9 @@ check("SY-F12 progress is coalesced, so a fast sync cannot flood the GUI queue -
 check("SY-F13 a sync with nobody to report progress to still runs",
       mod.make_throttled_progress_cb(None) is None)
 
-# ===========================================================================
+# ==========================================================================
 # SY-G: what the host answers, face to face
-# ===========================================================================
+# ==========================================================================
 HOST_CHAIN_FOLDER = fixture("host chain")
 audio_file(HOST_CHAIN_FOLDER, "one.mp3", body=b"the first track")
 audio_file(HOST_CHAIN_FOLDER, "two.mp3", body=b"the second track, a bit longer")
@@ -479,9 +450,9 @@ HOST_ACTIVITY = []
 HOST_SERVER = mod.SyncHostServer(
     lambda: [{"sync_code": "4821", "name": "Kitchen", "folder_path": str(HOST_CHAIN_FOLDER)}],
     on_client_activity_cb=lambda code, ip, note: HOST_ACTIVITY.append((code, note)))
-# start() is what normally sets this, and start() is the one thing this suite refuses to do:
-# binding SYNC_PORT_START..END could collide with a yt-msd that is genuinely running. The client
-# handler itself is driven over a connected loopback pair instead.
+# start() is what normally sets this, and start() is the one thing this suite refuses to do: binding
+# SYNC_PORT_START..END could collide with a yt-msd that is genuinely running. The client handler itself
+# is driven over a connected loopback pair instead.
 HOST_SERVER._running = True
 
 
@@ -562,26 +533,23 @@ check("SY-G11 the host records what its clients did, which is what the sync wind
 
 # The protocol version, said at the door. Three checks and no more, because the rule is one sentence:
 # name a dialect this host has and it answers, name none and it answers as the build it is, name one it
-# does not have and it says so before it says anything else. Everything below in this suite is a client
-# that names nothing, which is the point of the second check - a protocol version added to a protocol
-# that has run for six builds must not be a protocol version that ends a single one of them.
+# does not have and it says so before it says anything else.
 answers = _host_round([{"cmd": "AUTH", "sync_code": "4821", "protocol_version": 1}, {"cmd": "PING"}], 2)
 check("SY-G15 a client that names the version it speaks is answered, and is told the version the host speaks",
       answers[0].get("status") == "OK" and answers[0].get("protocol_version") == 1
       and answers[1] == {"status": "PONG"}, answers)
 
 answers = _host_round([{"cmd": "AUTH", "sync_code": "4821"}], 1)
-# "Exactly as it always was" now includes `copy_rev`, and that is not a contradiction: a key a client has
-# never heard of is a key it never reads, which is the rule `docs/sync-protocol.md` sets for adding a
-# field. What this check guards is that the frame is otherwise the frame of a 3.0 client's host - the
-# same four keys, no version refusal, and the connection left open.
+# "Exactly as it always was" now includes `copy_rev`, and that is not a contradiction: a key a client
+# has never heard of is a key it never reads, which is the rule `docs/sync-protocol.md` sets for adding
+# a field.
 check("SY-G16 a client that names no version is a 3.0-and-later client and is answered exactly as it always was",
       answers[0] == {"status": "OK", "chain_name": "Kitchen", "files_count": 2,
                      "protocol_version": 1, "copy_rev": sync_protocol.PHONE_COPY_REV},
       answers)
 
-# The two halves are read in the order the exchange happens and not sent together: a host that refuses at
-# its door closes the connection, and a socket closed with data it has not read discards what it had
+# The two halves are read in the order the exchange happens and not sent together: a host that refuses
+# at its door closes the connection, and a socket closed with data it has not read discards what it had
 # already queued to send, so a client that fires its follow-up request first can be left reading a reset
 # instead of the refusal it was given.
 _refused_client, _refused_server = _loopback_pair()
@@ -626,12 +594,9 @@ check("SY-G12 a hosted chain whose folder has been deleted says so instead of se
       gone_answer.get("status") == "ERROR" and "does not exist on disk" in gone_answer.get("reason", ""),
       gone_answer)
 
-# ===========================================================================
+# ==========================================================================
 # SY-H: the client half - what it downloads, what it deletes, what it leaves alone
-# ===========================================================================
-# The machine's own address and LAN discovery are replaced through the seam: "the host is
-# unreachable" has to be a fact this suite controls rather than a fact about the machine this
-# runs on, and no check may put a broadcast probe on the network.
+# ==========================================================================
 _local_loopback = lambda: "127.0.0.1"
 _no_host_on_lan = lambda sync_code=None, timeout=2.5: None
 seam.patch("get_local_ip", _local_loopback)
@@ -790,9 +755,9 @@ check("SY-H13 the client says what it is doing while it is doing it",
       and any(text.startswith("Downloading [") for text in PROGRESS_SEEN), PROGRESS_SEEN)
 HOST.stop()
 
-# ===========================================================================
+# ==========================================================================
 # SY-I: the removable half - putting a chain onto a stick
-# ===========================================================================
+# ==========================================================================
 MASTER = fixture("removable master")
 audio_file(MASTER, "one.mp3", body=b"master one")
 audio_file(MASTER, "two.mp3", body=b"master two")
@@ -833,9 +798,9 @@ ok, message, moved, removed = mod.SyncRemovableWorker.sync_local_folders(MASTER,
 check("SY-I7 the device folder is made before anything is written into it",
       ok is True and (STICK / "stick not made yet" / "one.mp3").is_file(), message)
 
-# ===========================================================================
+# ==========================================================================
 # SY-J: the failsafe - a newer drive is not rolled back to an older copy
-# ===========================================================================
+# ==========================================================================
 RC_CM = mod.SyncConfigManager(str(fixture("config removable")))
 RC_MASTER = fixture("rc master")
 audio_file(RC_MASTER, "one.mp3", body=b"host one")
@@ -946,9 +911,9 @@ check("SY-J11 a client copy that genuinely just came off the host is stamped as 
       (ok, message, STAMP_CLIENT["last_synced"]))
 STAMP_HOST.stop()
 
-# ===========================================================================
+# ==========================================================================
 # SY-K: the watcher a hosted chain runs over its own folder
-# ===========================================================================
+# ==========================================================================
 WATCHED_FOLDER = fixture("watched chain folder")
 audio_file(WATCHED_FOLDER, "one.mp3")
 WATCH_FIRED = []
@@ -985,13 +950,9 @@ check("SY-K5 a change in a chain nobody watches is not a notification", WATCH_FI
       WATCH_FIRED)
 WATCHER.stop_all()
 
-# ===========================================================================
+# ==========================================================================
 # SY-M: the deletion guard - how many files a client may delete before it asks
-# ===========================================================================
-# The mirror half of a client chain deletes every local track its host has stopped offering. This
-# section covers the ceiling on that: the number a chain may delete unheard, 0 meaning any number,
-# the question shown when the ceiling is passed, and the fact that none of it reaches a chain built
-# by an earlier version or a USB drive.
+# ==========================================================================
 GUARD_MIX = fixture("guard host mix")
 audio_file(GUARD_MIX, "keep1.mp3", body=b"still on the host")
 audio_file(GUARD_MIX, "keep2.mp3", body=b"still on the host too")
@@ -1160,15 +1121,9 @@ KEEP_SERVER._running = False
 check("SY-M18 the keepalive is on a schedule the host's own patience allows, so a long think is not mistaken for a dead client",
       0 < mod.SYNC_CONFIRM_PING_INTERVAL < 30.0, mod.SYNC_CONFIRM_PING_INTERVAL)
 
-# ===========================================================================
+# ==========================================================================
 # SY-N: what a host says to a search, and what a search makes of the answer
-# ===========================================================================
-# A chain's visibility is a decision about who may be told the chain exists, so what is proved here
-# is the answering rather than the windows: which chains a host names to a stranger, which it answers
-# only when its code is named back, and what a search across this machine's own networks does with
-# each answer. Same bounds as the rest of this suite - loopback sockets on port 0 only, and the
-# address lists a search is asked to probe are written out here instead of read off the machine, so
-# no check puts a packet on the LAN.
+# ==========================================================================
 host_chain_is_visible = seam.original("host_chain_is_visible")
 advertised_chains = seam.original("advertised_chains")
 probe_replies = seam.original("probe_replies")
@@ -1301,10 +1256,9 @@ ANSWER_NOTHING = object()
 
 def _search_fixture(chains, answering=None, delay=0.0):
     """One machine answering one search, on loopback, on a port nothing else is using.
-
     `answering` stands in for an answer the current host would not give - which is how a yt-msd from
     before a search could be answered, and how a machine that is not yt-msd at all, are put in front
-    of a search. `delay` is how long it takes to reply, which is the only way a budget gets tested.
+    of a search.
     """
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -1446,9 +1400,9 @@ seam.patch("subnet_targets", lambda bases, exclude=None: ["127.0.0.1"])
 _fallback_port, _ = _search_fixture(MIXED_CHAINS)
 seam.patch("SYNC_PORT_START", _fallback_port)
 seam.patch("SYNC_PORT_END", _fallback_port)
-# The standing patch this suite keeps over `discover_host_on_lan` - so no check can put a probe on
-# the LAN - is lifted for this one check and put straight back: it is the only check that drives the
-# real lookup, and it drives it against a loopback port written out here.
+# The standing patch this suite keeps over `discover_host_on_lan` - so no check can put a probe on the
+# LAN - is lifted for this one check and put straight back: it is the only check that drives the real
+# lookup, and it drives it against a loopback port written out here.
 seam.restore("discover_host_on_lan")
 _fallback = mod.discover_host_on_lan("3333", timeout=4.0)
 seam.patch("discover_host_on_lan", _no_host_on_lan)
@@ -1459,15 +1413,9 @@ seam.restore("adapter_addresses")
 check("SY-N36 the search a client falls back to when the address it remembers stopped answering is this same search, and still hands back the (ip, port, name) that client reads",
       _fallback == ("127.0.0.1", _fallback_port, "Made by 3.4"), _fallback)
 
-# ===========================================================================
+# ==========================================================================
 # SY-O: what a host calls its chain, and where a client keeps that name
-# ===========================================================================
-# Two names travel with a synced chain: the name the client's folder carries, and the name the host's
-# chain carries. The host gives its own in both answers a client can get - the HELLO a network search
-# reads and the AUTH a sync makes - but the client's record kept only the address and the code, so a
-# chain joined by an address typed in by hand was called by a name neither machine agreed with, and the
-# search that found a host whose address had moved threw the name away on the way. Bounds as in SY-N:
-# loopback sockets on port 0, and no packet put on the LAN.
+# ==========================================================================
 HOST_TWO_CHAINS = [{"sync_code": "5401", "name": "Other", "folder_path": str(HOST_CHAIN_FOLDER)},
                    {"sync_code": "5402", "name": "Christian", "folder_path": str(HOST_CHAIN_FOLDER)}]
 _o_search_answer = hello_reply(HOST_TWO_CHAINS, '', 63360)
@@ -1518,24 +1466,9 @@ check("SY-O6 and even a search that finds an address it cannot reach leaves the 
       and _o_quiet_chain["last_known_host_ip"] == "127.0.0.1", (_o_quiet_chain, _o_msg3))
 
 
-# ===========================================================================
+# ==========================================================================
 # SY-P: Restore Host - the answer that lets a client rebuild the host it is synced to
-# ===========================================================================
-# Every section above this one assumes the host holds the library and the client is the one catching up
-# to it. Restore Host is the same chain turned around: the hosted folder is the one that has lost its
-# tracks, the client's folder is the one that still holds them, and what gets written is the host's copy
-# instead of the client's. Two things are proved here. The offer - a four-character code that appears on
-# the host's own screen and nowhere else, on a clock, that the person standing at the host can close -
-# and the rebuild that follows it, which is the one place in this program where a host writes into its
-# hosted folder rather than reading out of it: only what it asked for, only inside the folder, and with
-# nothing deleted at either end.
-#
-# The offer half lives in yt_msd.sync.host and the shape of a code in yt_msd.sync.lan, so this section
-# reads them off the seam's own map of the program instead of off names the entry point happens to
-# re-export: the protocol is what is under test, and the entry point is only one of the places that
-# reads it. Naming the module each one is defined in, rather than taking whichever module the map
-# happens to list first, so a name that moves out of the file this section is describing fails here
-# instead of quietly reading a re-export nobody calls.
+# ==========================================================================
 def _defined_in(dotted, name):
     """The module this program names in `dotted`, looked up through the seam's own map."""
     found = next((m for m in seam.owners(name) if m.__name__ == dotted), None)
@@ -1904,12 +1837,8 @@ P_KEEP_HOST = _FakeHost(P_KEEP_MIX)
 
 def _restore_bridge(server):
     """A listening socket on a spare port, handing every connection to this host's own handler.
-
-    A full client sync connects to an address, so a host that is driven by hand cannot be the far end
-    of one. This is the socket in between: it takes the place of the listening socket a running host
-    owns - on whatever port the operating system hands out, because the ports a real host listens on
-    belong to whatever yt-msd is genuinely running on this machine - and gives it to a chain to connect
-    to. Nothing else about the host changes.
+    A full client sync connects to an address, so a host that is driven by hand cannot be the far
+    end of one.
     """
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -2023,16 +1952,9 @@ check("SY-P32 the host was asked the same question the Delete and Keep answers w
       (_p_app.questions, _p_app.hosts, P_EVENTS))
 P_REBUILD_BRIDGE.close()
 
-# ===========================================================================
+# ==========================================================================
 # SY-Q: Push To Host - a client offering its own new files to its host before its own next sync deletes them
-# ===========================================================================
-# Restore Host hands a host a whole library it has lost. A push is the narrower thing next door: a Mirror
-# client has made tracks since the two machines last spoke, its host has never seen them, and this chain's
-# own next sync is the thing that would delete them out of this folder to match the host. The offer is made
-# before that deletion pass rather than after it, and the host decides what it takes. What is proved here is
-# what counts as "newer than the last sync", the host's own rule for what it will accept (never a name it
-# already holds, never more than its card allows, newest first), that an address it has not let push before
-# needs a code read off this machine's screen, and that nothing on either machine is deleted by any of it.
+# ==========================================================================
 Q_HOST_FOLDER = fixture("host pushed into")
 audio_file(Q_HOST_FOLDER, "here.mp3", body=b"the track both machines hold", mtime=1600000000.0)
 audio_file(Q_HOST_FOLDER, "same.mp3", body=b"the host's own copy of that name", mtime=1610000000.0)
@@ -2151,8 +2073,8 @@ check("SY-Q7 what a host will take from a push is decided before a single byte a
       (_q_taken, _q_refused_all, _q_already, _q_taken_cut, _q_refused_cut))
 
 # The same chain, now with this machine's own address on its list of addresses that need no code, over a
-# bridge so that a whole client push - open the connection, name the chain, read the host's index, decide
-# what is new, offer it - runs the way a card runs it.
+# bridge so that a whole client push - open the connection, name the chain, read the host's index,
+# decide what is new, offer it - runs the way a card runs it.
 Q_BRIDGE = _restore_bridge(Q_SERVER)
 Q_CHAINS[0]["push_trusted_ips"] = ["127.0.0.1"]
 _q_chain = _client_chain(Q_CLIENT_FOLDER, Q_BRIDGE.getsockname()[1], last_synced=1650000000.0)
@@ -2287,17 +2209,9 @@ check("SY-Q10d an Additive sync is never interrupted with this question at all: 
 Q_BRIDGE.close()
 Q_SYNC_BRIDGE.close()
 
-# ===========================================================================
+# ==========================================================================
 # SY-R: the message a host sends when it comes up, and what a beacon does when it reads one
-# ===========================================================================
-# Twenty seconds after a machine starts as a host, it puts one message on the network naming the
-# chains it advertises, and every machine following one of them runs its normal fetch. What is proved
-# here is the message and the reading of it: what it is shaped like on the wire, which codes it is
-# allowed to carry, and what the beacon does with one - including a beacon built before this message
-# existed, which has to read one and carry on doing what it already did. Same bounds as the rest of
-# this suite: loopback sockets only, and the port this message is sent to is an ephemeral one this
-# file picked rather than the port the program uses on a real network, so no check here puts a packet
-# on the LAN.
+# ==========================================================================
 send_lan_sync_request = seam.original("send_lan_sync_request")
 UDPBeaconBroadcaster = seam.original("UDPBeaconBroadcaster")
 
@@ -2364,10 +2278,8 @@ check("SY-R4 what the host hands this message is the same list it hands its beac
 
 def _send_until_read(send_once, saw_it, attempts=20):
     """Keep sending a packet until the beacon says it read one.
-
     The beacon binds its socket in the thread that was just started, and a UDP packet sent to a port
-    nothing is listening on yet is simply lost. Re-sending until the answer arrives is how this check
-    waits for that bind without assuming how long it took.
+    nothing is listening on yet is simply lost.
     """
     for _ in range(attempts):
         send_once()
@@ -2414,8 +2326,8 @@ with seam.patched("UDP_BEACON_PORT", _OLD_PORT):
     _old_sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     def _send_old_pair():
-        # Both messages in one attempt, so the attempt that proves the beacon was listening is the
-        # same attempt that offered it the message it has no answer for.
+        # Both messages in one attempt, so the attempt that proves the beacon was listening is the same
+        # attempt that offered it the message it has no answer for.
         _old_sender.sendto(json.dumps({"type": "CHAIN_SYNC_REQUEST", "sync_codes": ["2468"],
                                        "tcp_port": 63350}).encode("utf-8"), ("127.0.0.1", _OLD_PORT))
         _old_sender.sendto(json.dumps({"type": "CHAIN_UPDATED", "sync_code": "2468"}).encode("utf-8"),
@@ -2429,18 +2341,9 @@ check("SY-R7 a beacon built before this message existed reads one and carries on
       _old_beacon.on_sync_request_cb is None and _old_update and _old_alive
       and set(_OLD_SEEN) == {"2468"}, (_OLD_SEEN, _old_alive))
 
-# ===========================================================================
+# ==========================================================================
 # SY-S: a client asking its host for its settings, and the host answering
-# ===========================================================================
-# Every other command a chain speaks moves tracks. This one moves the settings the machine at the other
-# end runs with, and it is proved here at the wire and nowhere else: that a settings request is answered
-# only for a client that has already authenticated for a chain this machine hosts; that a host with no
-# settings, or with no answer for this command at all, says which it is instead of sending something
-# empty; that a config grown past the size a settings message is meant to be is refused rather than
-# streamed; that the client half brings the settings back without reading or writing a single file here;
-# and that none of this disturbs the commands a chain has always spoken. Which of the settings that
-# arrive belong on the machine that received them is decided by the window that asked, and probe_windows
-# proves those rules against a settings file of its own.
+# ==========================================================================
 S_HOST_FOLDER = fixture("settings borrowed from")
 audio_file(S_HOST_FOLDER, "one.mp3", body=b"a track on the machine being copied from")
 
@@ -2465,13 +2368,7 @@ S_SERVER._running = True
 
 
 def _s_round(server, requests, expecting, client_ip="192.168.1.50"):
-    """Send these commands to a host's own handler and read back the answers it gives.
-
-    A host that turns a client away answers once and then closes, which is what it has always done at
-    the door: the reading below records that as no answer at all rather than treating it as a failure
-    of the test, because a refused machine that could still knock a second time is the thing worth
-    knowing about.
-    """
+    """Send these commands to a host's own handler and read back the answers it gives."""
     client, server_side = _loopback_pair()
     worker = threading.Thread(target=lambda: server._handle_client(server_side, client_ip), daemon=True)
     worker.start()
@@ -2551,9 +2448,7 @@ check("SY-S8 a settings file past the size a settings message is meant to be is 
       answers[1].get("status") == "ERROR" and "too large" in answers[1].get("reason", ""), answers)
 
 # The client half, end to end: a host kept on a spare loopback port, and a chain record that knows
-# nothing about it but the address and the port to knock on. This is the ordinary door a sync walks
-# through and the ordinary name it says, with one more question after them - so the check worth having
-# is that a fetch leaves this machine's own disk exactly as it found it.
+# nothing about it but the address and the port to knock on.
 S_FOLDER = fixture("settings arriving at")
 audio_file(S_FOLDER, "mine.mp3", body=b"a track this machine already had")
 S_LISTENER = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -2637,9 +2532,9 @@ check("SY-S17 the answer is one optional argument added at the end of the host's
       and all(server.get_config_cb is None for server in (HOST_SERVER, P_SERVER, Q_SERVER)),
       (S_HOST_ARGS, S_HOST_INIT.__defaults__))
 
-# ===========================================================================
+# ==========================================================================
 # SY-L: the seam this suite reaches the program through
-# ===========================================================================
+# ==========================================================================
 _real_discovery = seam.original("discover_host_on_lan")
 _real_local_ip = seam.original("get_local_ip")
 seam.restore("discover_host_on_lan")
@@ -2702,10 +2597,3 @@ print(f"{CHECKS - len(FAILS)} / {CHECKS} checks passed")
 if FAILS:
     print("FAILED: " + "; ".join(FAILS))
     raise SystemExit(1)
-
-
-
-
-
-
-

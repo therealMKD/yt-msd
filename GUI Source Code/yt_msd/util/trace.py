@@ -2,54 +2,7 @@
 # Part of the yt-msd GUI package (yt_msd.util.trace).
 #
 # A running account, on the console, of what this program asks other programs to do: the yt-dlp
-# command lines behind a search, a stream URL and a download; the ffmpeg commands behind the
-# renamer's loudness pass and its silence trim; winget installing yt-dlp; the second copy of this
-# program that runs the renamer; the script a finished batch is handed; the helper that swaps a
-# new version in. Added for 3.5 rather than extracted from the .pyw - there was nothing like it
-# in the program before.
-#
-# Written for the two questions that are hardest to answer from a bug report. "The search returned
-# nothing" is easy to pass to someone else once the exact yt-dlp command that returned nothing is
-# on screen. The renamer is the harder one: it builds an ffmpeg -af chain out of four settings a
-# user changes (yt_msd.audio.tuning), and until now the only way to know which chain was built for
-# a given file was to read the code while knowing what that user had set.
-#
-# OFF UNLESS ASKED FOR, WHICH IS WHAT MAKES IT FREE
-# -----------------------------------------------------------------------------------------
-# Nothing here does anything unless --trace (or -v) was on the command line. Every call site asks
-# for a line and this file answers with one comparison and a return. A whole session is one yt-dlp
-# run per search, one per track played and one per file downloaded, so the cost when tracing is off
-# is a few dozen comparisons. The alternative - buffering lines in case someone wants them - pays
-# in copying and memory on every run to serve nobody.
-#
-# When it is on, the cost is the console rather than the formatting: Windows console writes are
-# syscalls, and a big download makes yt-dlp print a progress line every few milliseconds - the one
-# volume in this program that could measurably slow the thing it is watching. So the echo is not a
-# mirror. Lines that name what happened (a destination, a conversion, a merger, an error) always
-# pass; progress chatter is thinned to one line per PROGRESS_MIN_SECONDS. Nothing is accumulated
-# and dumped at the end.
-#
-# TWO LEVELS
-#   --trace / -v    the programs that do work: yt-dlp, ffmpeg, winget, the renamer copy, a
-#                   post-download script, the update swap helper.
-#   --trace=all     also the programs that only ask a question per file. ffprobe is called once per
-#                   local file while a library folder is listed (yt_msd.audio.localmeta), so a
-#                   folder of a few thousand songs is a few thousand lines answering nobody's
-#                   question.
-#
-# WHAT NEVER APPEARS
-#   A resolved stream URL. It is a signed googlevideo link - a kilobyte of tokens with an expiry on
-#   it - and trace output is something people paste into an issue report the way they paste
-#   yt-msd-crash.log today. url_host() turns one into "https://soutub...googlevideo.com" and
-#   nothing else from it is ever printed.
-#
-# WHERE THE LINES GO
-#   sys.stdout, when there is a usable one. Run from a terminal the .pyw has one. The exe is
-#   windowed and has none, which is what --console is for, and --trace now asks for the same
-#   console (see attach_console in the launcher build_gui_exe.py writes). With no console the line
-#   is dropped: this does not open a window, and it writes no file - a log written on every run is
-#   exactly the performance hit this file exists to avoid.
-# -----------------------------------------------------------------------------------------
+# command lines behind a search, a stream URL and a download; the ffmpeg commands behind the renamer's
 
 import re
 import sys
@@ -59,8 +12,8 @@ import time
 WORK_LEVEL = 1
 ALL_LEVEL = 2
 
-# The gate, in a one-item list so a worker thread reads the value the entry block set and a probe
-# can put it back exactly as it found it.
+# The gate, in a one-item list so a worker thread reads the value the entry block set and a probe can
+# put it back exactly as it found it.
 _level = [0]
 
 _lock = threading.Lock()        # background threads ask for lines at the same moment
@@ -72,10 +25,8 @@ WRAP_AT = 100                   # command lines wrap here, continued under the f
 
 def parse_flags(argv):
     """Read --trace / -v / --trace=all out of a command line and set the level.
-
-    Returns argv without those flags, because Qt is handed the arguments it recognises and so is
-    the renamer's argparse. Called from the entry block and from the renamer's own entry, which
-    together are every way a copy of this program starts.
+    Returns argv without those flags, because Qt is handed the arguments it recognises and so is the
+    renamer's argparse.
     """
     level = _level[0]
     kept = []
@@ -148,10 +99,8 @@ def _quoted(arg):
 
 def _emit(prefix, tokens):
     """prefix + tokens, wrapped at token boundaries.
-
-    Wrapping happens between whole arguments: an ffmpeg -af chain or a path containing spaces is
-    one token and is never broken in half, and no token is dropped. The wrapping is presentation,
-    and the line is what it looks like to run it.
+    Wrapping happens between whole arguments: an ffmpeg -af chain or a path containing spaces is one
+    token and is never broken in half, and no token is dropped.
     """
     indent = " " * (len(prefix) + 1)
     line = prefix

@@ -5,6 +5,7 @@ from yt_msd.deps import winreg
 
 # ============================================================
 # Theme Mapping for custom colors
+# ============================================================
 THEME_COLORS = {
     "Blue": ("#3B8ED0", "#1F6AA5"),
     "Green": ("#1abd33", "#148024"),

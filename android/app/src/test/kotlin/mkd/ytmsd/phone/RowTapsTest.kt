@@ -1,11 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// Which row was pressed twice, and the room two presses have to be a pair. Both are rules of the player's
-// list that a protocol check cannot see: a list that plays the row a person pressed twice is the phone's
-// `Take` press arrived at early, and a rule that drops a deliberate pair - because the list repainted,
-// because the rule measured the row's number and not the recording on it - is a player that does not play
-// the file a person pressed twice on.
+// Which row was pressed twice, and the room two presses have to be a pair.
 package mkd.ytmsd.phone
 
 import org.junit.Assert.assertEquals
@@ -47,11 +43,8 @@ class RowTapsTest {
 
     @Test
     fun `a list that repainted under the presses is the same list, and the pair on it still plays`() {
-        // The phone's list repaints constantly: a file lands from a sync and the rows are laid out again, a
-        // tab is watched again, the checked row moves. A rule keyed on the row's number threw the first press
-        // away at every one of those - the double tap a person could not rely on - and a pair of presses on
-        // one recording has to survive all of it. The rows are the same rows, the presses are the same
-        // presses, and the pair plays.
+        // The phone's list repaints constantly: a file lands from a sync and the rows are laid out
+        // again, a tab is watched again, the checked row moves.
         val taps = RowTaps()
         taps.tapped("one.mp3", 1_000L)
         assertTrue("a pair on one recording did not play it", taps.tapped("one.mp3", 1_700L))
@@ -87,9 +80,10 @@ class RowTapsTest {
 
     @Test
     fun `the window leaves room for a press a phone's own gesture timeout would drop`() {
-        // The framework's double tap timeout is the room a *gesture* gets, where the finger never left the
-        // screen. Two deliberate presses - a lift, a re-aim, and a list that repainted in between - take
-        // longer than that, and a rule tighter than the phone's own gesture is the rule that dropped them.
+        // The framework's double tap timeout is the room a *gesture* gets, where the finger never left
+        // the screen. Two deliberate presses - a lift, a re-aim, and a list that repainted in between -
+        // take longer than that, and a rule tighter than the phone's own gesture is the rule that
+        // dropped them.
         val phonesGestureTimeout = 300L
         assertTrue("the window is no wider than a phone's own gesture timeout, so a deliberate pair of " +
             "presses is dropped: $window", window > phonesGestureTimeout)

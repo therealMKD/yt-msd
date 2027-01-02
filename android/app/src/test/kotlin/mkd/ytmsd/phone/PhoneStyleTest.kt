@@ -2,14 +2,6 @@
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
 // The shapes the app draws its presses in, checked as shapes.
-//
-// The rule the person set is a short one: a box is drawn, and so rounded, only where there is a background to
-// round; the corners are the size a press is read by and not the size that makes a press look modelled in clay;
-// and a thing with two sides is drawn as a phone's own settings screens draw it - a body, and a circle the
-// body's own height - and not as Android's groove with a knob standing above it.
-//
-// These are Robolectric checks: the real window, the real framework views, the shapes read out of the drawables
-// the window built, with no phone and no emulator. A screenshot shows a shape; a check holds the app to it.
 package mkd.ytmsd.phone
 
 import android.graphics.Color
@@ -157,8 +149,8 @@ class PhoneStyleTest {
             assertEquals("$caption's circle does not travel the width the body has over it",
                 shape.bodyWidthPx - shape.circleDiameterPx, shape.travelPx)
             assertTrue("$caption's circle travels outside its body", shape.travelPx > 0)
-            // The framework's groove and knob are put away, and the `ON`/`OFF` words it draws inside a body
-            // with them: the circle's place is what says which side a switch is on.
+            // The framework's groove and knob are put away, and the `ON`/`OFF` words it draws inside a
+            // body with them: the circle's place is what says which side a switch is on.
             assertNull("$caption still draws the framework's groove", toggle.trackDrawable)
             assertNull("$caption still draws the framework's knob", toggle.thumbDrawable)
             assertFalse("$caption shows the framework's ON and OFF words", toggle.showText)
@@ -214,14 +206,10 @@ class PhoneStyleTest {
 
     @Test
     fun `a press with a caption in it is drawn at the app's press height, in the app's space`() {
-        // The person who uses the phone said the presses with words in them were too fat, and asked for the
-        // space above and below the words to be a tenth of what it was. It measured 10 dp on this app's own
-        // window - the framework's own inset for a button's words - so the ask is 5 dp ([Rounded.CAPTION_PAD_DP]).
-        //
-        // Taking the padding down alone did nothing, measured here: a press is as tall as the framework's own
-        // minimum, 48 dp, whatever its words and padding come to. So the height a captioned press is drawn at
-        // is named too ([Rounded.PRESS_HEIGHT_DP], 36 dp) and the font's own leading is taken off the words.
-        // The ask was a tenth of the band a person sees, and the band is now 36 dp.
+        // The person who uses the phone said the presses with words in them were too fat, and asked for
+        // the space above and below the words to be a tenth of what it was. It measured 10 dp on this
+        // app's own window - the framework's own inset for a button's words - so the ask is 5 dp
+        // ([Rounded.CAPTION_PAD_DP]).
         val activity = opened()
         settle()
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
@@ -234,8 +222,7 @@ class PhoneStyleTest {
             5f, Rounded.CAPTION_PAD_DP, 0.01f)
         // The same person, at the Sync page: Force Sync, Pause Sync and Bind Wi-Fi read as letters with
         // almost nothing on either side of them, because the space beside a caption was whatever the
-        // framework's own button style happened to carry. It is named now, at 20 dp, and it is checked here
-        // the way the space above and below a caption is - on the presses the person was looking at.
+        // framework's own button style happened to carry.
         assertEquals("the app's space beside a caption is not the room the person asked for",
             20f, Rounded.CAPTION_SIDE_PAD_DP, 0.01f)
         listOf(
@@ -256,11 +243,11 @@ class PhoneStyleTest {
             assertTrue("$named is not drawn in a box", press.background is StateListDrawable)
         }
 
-        // The same person, at the Sync page a moment later: the presses there - the page's own Cancel Sync and
-        // Add Chain, and a card's Force Sync, Pause Sync and Bind Wi-Fi - are a quarter smaller than the app's
-        // own press, and every number a press is drawn from takes that quarter: its height, the space above and
-        // below its words, the space beside them, and the words themselves. The box and its corners are the
-        // app's, because the ask was the size of the press and not the shape of it.
+        // The same person, at the Sync page a moment later: the presses there - the page's own Cancel
+        // Sync and Add Chain, and a card's Force Sync, Pause Sync and Bind Wi-Fi - are a quarter
+        // smaller than the app's own press, and every number a press is drawn from takes that quarter:
+        // its height, the space above and below its words, the space beside them, and the words
+        // themselves.
         val syncScale = Rounded.SYNC_PRESS_SCALE
         val syncEdge = dp(activity, Rounded.SYNC_CAPTION_PAD_DP)
         val syncSide = dp(activity, Rounded.SYNC_CAPTION_SIDE_PAD_DP)
@@ -277,9 +264,9 @@ class PhoneStyleTest {
             12f, Rounded.SYNC_TEXT_SP, 0.01f)
         assertTrue("a Sync page press is not smaller than the app's press it is a quarter off",
             syncHeight < height && syncEdge <= edge && syncSide < side)
-        // A caption's size is read back in pixels, so the quarter is checked against the app's own caption on
-        // this window rather than against the number written down - which is also the only way the check says
-        // "a quarter smaller" on a phone whose density is not the emulator's.
+        // A caption's size is read back in pixels, so the quarter is checked against the app's own
+        // caption on this window rather than against the number written down - which is also the only
+        // way the check says "a quarter smaller" on a phone whose density is not the emulator's.
         val appText = buttonIn(activity.settingsPage, "Save").textSize
         listOf(
             activity.cancelButton to "the Sync page's Cancel Sync",
@@ -302,14 +289,14 @@ class PhoneStyleTest {
                 press.includeFontPadding)
             assertTrue("$named is not drawn in a box", press.background is StateListDrawable)
         }
-        // The card's ✕ is a press and carries no box, but it is drawn at the same size as its card's other
-        // presses, so a card's presses are one size and not two.
+        // The card's ✕ is a press and carries no box, but it is drawn at the same size as its card's
+        // other presses, so a card's presses are one size and not two.
         assertEquals("the chain card's cross is not drawn at its card's press height",
             syncHeight, buttonIn(card, "\u2715").minHeight)
         assertEquals("the chain card's cross's caption is not drawn at its card's size",
             appText * syncScale, buttonIn(card, "\u2715").textSize, 0.01f)
-        // The gear, the glass and the clear X are presses with a glyph and no caption. They keep the room
-        // they are measured in, and the 0 padding they were drawn with.
+        // The gear, the glass and the clear X are presses with a glyph and no caption. They keep the
+        // room they are measured in, and the 0 padding they were drawn with.
         listOf(
             activity.settingsButton to "the header's gear",
             activity.searchButton to "the tab row's glass",
@@ -320,8 +307,8 @@ class PhoneStyleTest {
         }
     }
     /**
-     * The space a lane gives its members: [gap] in the lane's own direction between every member and the one
-     * before it, the lane's own edge kept at its first member, and nothing added after its last.
+     * The space a lane gives its members: [gap] in the lane's own direction between every member and the
+     * one before it, the lane's own edge kept at its first member, and nothing added after its last.
      */
     private fun apart(lane: LinearLayout, named: String, gap: Int) {
         val stacked = lane.orientation == LinearLayout.VERTICAL
@@ -345,13 +332,9 @@ class PhoneStyleTest {
 
     @Test
     fun `the presses in a lane stand apart from one another, and not from the lane's edges`() {
-        // The presses on this app's pages were drawn touching one another - measured on this app's window, a
-        // chain card's Force Sync press ended where its Pause Sync press began - and the person who uses the
-        // phone asked for space between them. The space is one number ([Rounded.GAP_DP], 6 dp: the space the
-        // Settings page already drew between its presses and its switch, and the space the desktop's Qt layouts
-        // draw between their widgets), and [Rounded.spaced] sets it in a lane in the lane's own direction:
-        // between every member and the one before it. The lane's own edge is kept, and nothing is added after
-        // the lane's last member - the space is between presses, and is not a border round the lane.
+        // The presses on this app's pages were drawn touching one another - measured on this app's
+        // window, a chain card's Force Sync press ended where its Pause Sync press began - and the
+        // person who uses the phone asked for space between them.
         val activity = opened()
         settle()
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
@@ -379,12 +362,9 @@ class PhoneStyleTest {
 
     @Test
     fun `the chain card's cross keeps its place as a press and carries no box`() {
-        // The person who uses the phone named the cross in the chain card and asked for the space taken out
-        // from around it. Its glyph is drawn with no box already; what it carried was the press's own box - the
-        // framework's grey square, painted under the glyph on the card's header. The box is off the cross now
-        // ([Rounded.boxless]), and nothing else about the press is touched: it is the one way to get rid of a
-        // chain, so it stays pressable, stays named for a screen reader, and stays measured in the header it
-        // is drawn in.
+        // The person who uses the phone named the cross in the chain card and asked for the space taken
+        // out from around it. Its glyph is drawn with no box already; what it carried was the press's
+        // own box - the framework's grey square, painted under the glyph on the card's header.
         val activity = opened()
         settle()
         activity.addChainForTest("Front Room", "192.168.1.20", "1234")
@@ -402,8 +382,8 @@ class PhoneStyleTest {
         // The space around it is gone: no background, and no animation drawing one.
         assertNull("the chain card's cross is painted with a box", cross.background)
         assertNull("the chain card's cross keeps the framework's press animation", cross.stateListAnimator)
-        // The header it stands in is the card's name and the cross, and the name carries no box either. A
-        // Button is a TextView, so the name is counted as the text in the header that is not a press.
+        // The header it stands in is the card's name and the cross, and the name carries no box either.
+        // A Button is a TextView, so the name is counted as the text in the header that is not a press.
         assertEquals("the chain card's header does not carry one press: the cross",
             1, header.tree().filterIsInstance<Button>().size)
         val labels = header.tree().filterIsInstance<TextView>().filterNot { it is Button }
@@ -421,4 +401,3 @@ class PhoneStyleTest {
             activity.searchButton.background is LayerDrawable)
     }
 }
-

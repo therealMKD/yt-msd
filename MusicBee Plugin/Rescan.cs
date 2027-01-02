@@ -1,20 +1,5 @@
-// The library-refresh half of the yt-msd plugin, plus its small config reader.
-//
-// MusicBee's plugin API has no "rescan this folder" call. What it does have is
-// Library_AddFileToLibrary(path, category), which is exactly what MusicBee itself
-// uses when a file is added to the library. So the rescan is: walk the folders,
-// work out which of those files MusicBee already has, and add the ones it does
-// not. Renamed files are picked up the same way - the new name is simply a file
-// MusicBee has not seen before.
-//
-// Two things keep that from freezing MusicBee:
-//
-//   * the folder walk is plain file I/O and stays on the plugin's background
-//     thread; only the library calls are marshalled to MusicBee's UI thread,
-//   * "does MusicBee already have it" is answered by ONE Library_QueryFilesEx
-//     call for the whole library rather than a Library_GetFileProperty call per
-//     file - thousands of interop round-trips on MusicBee's UI thread is what
-//     made MusicBee sit unresponsive after yt-msd was closed.
+// The library-refresh half of the yt-msd plugin, plus its small config reader. MusicBee's plugin API
+// has no "rescan this folder" call.
 
 using System;
 using System.Collections.Generic;
@@ -137,9 +122,9 @@ namespace MusicBeePlugin
             }
         }
 
-        // One query for the whole library: "domain=Library" is MusicBee's filter
-        // for every file it holds. A null return means the query was not usable,
-        // and the caller falls back to asking about each file individually.
+        // One query for the whole library: "domain=Library" is MusicBee's filter for every file it
+        // holds. A null return means the query was not usable, and the caller falls back to asking
+        // about each file individually.
         private HashSet<string> KnownLibraryFiles()
         {
             try
@@ -163,8 +148,8 @@ namespace MusicBeePlugin
             return null;
         }
 
-        // MusicBee reports some library entries as file:// URLs, so both sides of
-        // the comparison are reduced to a plain path before they are matched.
+        // MusicBee reports some library entries as file:// URLs, so both sides of the comparison are
+        // reduced to a plain path before they are matched.
         private static string Normalise(string path)
         {
             if (string.IsNullOrEmpty(path))

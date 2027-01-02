@@ -1,10 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// The rules a playing session runs on, checked on this machine. Shuffle, Previous, Next and the three states
-// of "stop after current" are the controls the desktop has had for years, and they are the rules a phone
-// screen has no room to explain - so they are checked here as plain rules, and the window is left being a
-// reader of them.
+// The rules a playing session runs on, checked on this machine.
 package mkd.ytmsd.phone
 
 import kotlin.random.Random
@@ -59,8 +56,8 @@ class PlayQueueTest {
             assertTrue("shuffle ran out of tracks to play", moved != null)
             order += queue.current()!!
         }
-        // The first five plays are five different tracks: a shuffle that plays a track twice before it has
-        // played the others is the complaint every listener makes about shuffle.
+        // The first five plays are five different tracks: a shuffle that plays a track twice before it
+        // has played the others is the complaint every listener makes about shuffle.
         assertEquals(5, order.take(5).distinct().size)
         // No track follows itself, at any point in the 41 plays.
         order.zip(order.drop(1)).forEach { (before, after) ->
@@ -173,8 +170,8 @@ class PlayQueueTest {
         assertFalse("off has nothing to keep", queue.setAsideStopAfter())
         queue.cycleStopAfter()  // once, armed by the person in the house
         assertTrue(queue.setAsideStopAfter())
-        // A window built again mid-drive writes down the state it last painted, and during a drive that is off.
-        // A session that believed it would arm the very square the drive is standing aside.
+        // A window built again mid-drive writes down the state it last painted, and during a drive that
+        // is off. A session that believed it would arm the very square the drive is standing aside.
         queue.restoreStopAfter(StopAfter.ALWAYS)
         assertEquals(StopAfter.OFF, queue.stopAfter)
         assertTrue(queue.putBackStopAfter())
@@ -187,8 +184,8 @@ class PlayQueueTest {
         queue.cycleStopAfter()  // once
         queue.cycleStopAfter()  // always, and left that way
         queue.setAsideStopAfter()
-        // What they see is off, so the first press they make is a once - the drive's state does not come back
-        // underneath a hand that has just taken the square in hand.
+        // What they see is off, so the first press they make is a once - the drive's state does not
+        // come back underneath a hand that has just taken the square in hand.
         assertEquals(StopAfter.ONCE, queue.cycleStopAfter())
         assertFalse("the drive does not overrule the press the person just made", queue.putBackStopAfter())
         assertEquals(StopAfter.ONCE, queue.stopAfter)
@@ -240,8 +237,8 @@ class PlayQueueTest {
 
     @Test
     fun `a queue that has never started answers nothing to play, and not the last track in the list`() {
-        // `previous()` used to answer `names.last()` on a session that had never started. A bar with nothing
-        // in it pressed `Previous` and titled itself with the last row of a list it had never played.
+        // A bar with nothing in it pressed `Previous` and titled itself with the last row of a list it
+        // had never played.
         val queue = PlayQueue(emptyList())
         assertEquals(-1, queue.index)
         assertNull(queue.current())
@@ -252,12 +249,8 @@ class PlayQueueTest {
 
     @Test
     fun `a shuffle keeps the order it made when the list it plays out of grows`() {
-        // A sync fills the tab's list a file at a time, and every file that lands reseeds the session with the
-        // rows now on the screen. The order the shuffle had made is the person's evening: a session that threw
-        // it away on each landing starts handing back the tracks it has already played, and the one file the
-        // sync just pulled is the file the shuffle cannot reach because the shuffle has forgotten everything
-        // else it has heard. So: with the whole short list heard and one new file in the folder, the only file
-        // the shuffle can pick is the new one.
+        // A sync fills the tab's list a file at a time, and every file that lands reseeds the session
+        // with the rows now on the screen.
         val queue = PlayQueue(listOf("a", "b", "c"))
         queue.toggleShuffle()
         queue.select("a")
@@ -283,8 +276,8 @@ class PlayQueueTest {
         val playing = queue.current()
         assertEquals("three", playing)
 
-        // The list on the screen changed under it - the person moved to another tab - and the track that is
-        // playing is in the new list, so the session keeps standing on it.
+        // The list on the screen changed under it - the person moved to another tab - and the track
+        // that is playing is in the new list, so the session keeps standing on it.
         queue.reseed(names.reversed(), keep = playing)
         assertEquals("the queue did not take the new list", names.reversed(), queue.names)
         assertEquals("the queue did not keep standing on the track that is playing", 2, queue.index)
@@ -308,10 +301,9 @@ class PlayQueueTest {
         val queue = PlayQueue(names)
         queue.select("three")
         assertEquals(2, queue.index)
-        // A word typed into the search box took the rows down to two. The rows that are left keep the numbers
-        // they had, and the track that is playing - the one the words have taken off the screen - is the extra
-        // name at the end of the list, where the session has gone on standing. A session that answered a
-        // search word by standing on nothing is a bar that stopped knowing what it is playing.
+        // A word typed into the search box took the rows down to two. The rows that are left keep the
+        // numbers they had, and the track that is playing - the one the words have taken off the screen
+        // - is the extra name at the end of the list, where the session has gone on standing.
         queue.reseed(listOf("five", "six"), keep = "three")
         assertEquals("the queue lost the track that is playing when the list narrowed",
             listOf("five", "six", "three"), queue.names)
@@ -331,11 +323,11 @@ class PlayQueueTest {
         assertEquals("three", queue.current())
         assertEquals("the queue kept the standing track on the end of a list that holds it", names, queue.names)
 
-        // A list given with no track to stand on is a list with nothing standing - the tab with no rows, and
-        // the tab whose file the phone has left, which the window says by giving no track to keep.
+        // A list given with no track to stand on is a list with nothing standing - the tab with no
+        // rows, and the tab whose file the phone has left, which the window says by giving no track to
+        // keep.
         queue.reseed(listOf("five", "six"))
         assertEquals("the queue stood on a row of a list it was not given", -1, queue.index)
         assertNull(queue.current())
     }
 }
-

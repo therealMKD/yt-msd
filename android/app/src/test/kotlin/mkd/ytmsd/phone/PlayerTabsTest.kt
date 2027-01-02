@@ -1,11 +1,7 @@
 // Open Source Software under the Apache License, Version 2.0
 // Part of the yt-msd phone client (mkd.ytmsd.phone).
 //
-// Which tabs the player page has. The player page is the page a phone is for, and its tabs are the
-// chains: a phone with two PCs on it, and a player that shows one list of files, cannot tell a person
-// which machine the file they are about to Take is on. The rules are here, in plain Kotlin with no views
-// in them, so a check can drive them without a window - the same reason `PlayQueue` and `ChainSync` are
-// plain Kotlin.
+// Which tabs the player page has.
 package mkd.ytmsd.phone
 
 import org.junit.Assert.assertEquals
@@ -95,8 +91,8 @@ class PlayerTabsTest {
     @Test
     fun `the tabs come back in the order a drag put them in`() {
         val tabs = PlayerTabs.tabsFor(chains)
-        // A person dragged the Kitchen tab to the front; the studio follows it and the tab the drag did not
-        // name - Front Room - keeps its place behind what was dragged.
+        // A person dragged the Kitchen tab to the front; the studio follows it and the tab the drag did
+        // not name - Front Room - keeps its place behind what was dragged.
         val moved = PlayerTabs.orderedTabs(tabs, listOf(kitchen.key, studio.key))
         assertEquals("the tabs are not in the order the drag named: " + moved.map { it.label },
             listOf("Kitchen", "Studio", "Front Room", PlayerTabs.SEARCH_LABEL),
