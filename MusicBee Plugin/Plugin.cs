@@ -74,13 +74,21 @@ namespace MusicBeePlugin
                 " window=" + (mb.MB_GetWindowHandle() != IntPtr.Zero));
 
             RegisterMenu();
+            RegisterClipMenu();
+            RegisterClearMenu();
+
+            // And the way in for a console program: the repair pass cannot click a menu, so it
+            // writes a request beside this plugin and this watches for it.
+            StartTaskWatcher();
 
             return about;
         }
 
         public void Close(PluginCloseReason reason)
         {
-            // yt-msd runs in its own process, so there is nothing to shut down here.
+            // yt-msd runs in its own process, so there is nothing to shut down here - except the
+            // watch for its requests, and the ready file that tells it this plugin is loaded.
+            StopTaskWatcher();
         }
 
         // MusicBee checks that this entry point exists when it loads the plugin, even

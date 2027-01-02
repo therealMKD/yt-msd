@@ -90,7 +90,8 @@ def _flag_rows():
         ("--silence-trim=on|off",
          "trim the silence at the start and end of each file (on)."),
         ("--norm-threads=N",
-         "worker threads for the loudness pass (default half the cores)."),
+         "worker threads for the loudness pass and for cutting MusicBee's\n"
+         "                       clips (default half the cores)."),
         ("--custom-norm-cmd=CMD",
          "replace only the loudnorm part of the ffmpeg -af chain. The\n"
          "                       silence trim is built around it and is unaffected."),
@@ -133,6 +134,46 @@ def _flag_rows():
          "                       rewritten. `-redoart` in a Settings box. Alone, it is the covers\n"
          "                       and nothing else; beside --renamer, it redoes the covers at the\n"
          "                       end of a full run instead."),
+        ("--clip",
+         "make MusicBee's start and end times real, and\n"
+         "                       nothing else. Those two times live in MusicBee's\n"
+         "                       library and never in the file, so a track that starts\n"
+         "                       at 0:12 on this computer starts at 0:00 on the phone,\n"
+         "                       in the car, and on anybody else's copy - until this\n"
+         "                       pass cuts the file. It reads the report that\n"
+         "                       Tools > yt-msd clip writes inside MusicBee, prints\n"
+         "                       every file it would cut and every file it refuses to\n"
+         "                       touch and why, asks, then re-encodes the audio of each\n"
+         "                       one to the exact second asked for (a video's picture\n"
+         "                       stream is copied, not re-encoded, so only its audio\n"
+         "                       lands exactly). No renames, no tags, no loudness, and\n"
+         "                       no folder to name - the report names the files, and it\n"
+         "                       names the whole library. `-clip` in a Settings box."),
+        ("--repair",
+         "one folder brought back in line with MusicBee,\n"
+         "                       in five steps: ask MusicBee which files it clips, name\n"
+         "                       every file after the artist and title it carries, fetch\n"
+         "                       the covers and album names that are missing, cut\n"
+         "                       MusicBee's start and end times into the files for real\n"
+         "                       (printing the plan and asking first, since that half\n"
+         "                       cannot be undone), then check the loudness. MusicBee is\n"
+         "                       started if it is installed and shut; if it is not\n"
+         "                       installed at all the two clip steps are skipped and the\n"
+         "                       rest of the run goes ahead. A file that already carries\n"
+         "                       tags is renamed, a file without both halves is left\n"
+         "                       alone, and a file whose name its tags already match is\n"
+         "                       not touched. Normalized files are NOT re-encoded: one is\n"
+         "                       only re-encoded when more than 0.1 dB of gain is still\n"
+         "                       available to it - a file this program finished offers a\n"
+         "                       hundredth of a dB, and 0.05 at the worst ever measured, while\n"
+         "                       one that never went through anything offers three to eight.\n"
+         "                       Cutting runs on as many threads as --norm-threads says. The\n"
+         "                       summary ends by saying how long the run took, and what the\n"
+         "                       folder was owed on average and at its most. Takes the\n"
+         "                       folder, and -sub, --norm, --art-names and --art-source\n"
+         "                       mean what they mean on any other run. --redo-art is\n"
+         "                       ignored: a repair fills gaps, it does not choose again.\n"
+         "                       `-repair` in a Settings box."),
         ("--sub",
          "the folders inside the folder too. Every pass of the run follows it\n"
          "                       - renaming, tagging, loudness and album art - and a file is\n"

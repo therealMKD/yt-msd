@@ -244,3 +244,204 @@ def run_loudness_normalization(folder_path, skip_files=None, include_subfolders=
     print(f"\n{Colors.CYAN}{Colors.BOLD}Volume Adjustment Complete!{Colors.END}")
     print(f"  {Colors.GREEN}Success: {completed}{Colors.END} | {Colors.RED}Failed: {failed}{Colors.END}\n")
     return completed, failed
+
+
+# ---------------------------------------------------------------------------------------
+# The loudness *check*: which files were never normalized, and which ones are finished
+# ---------------------------------------------------------------------------------------
+#
+# `run_loudness_normalization()` above re-encodes everything it is pointed at, which is the right
+# behaviour for a folder that has just been downloaded and the wrong behaviour for a library that
+# has been through this program once already. A lossy re-encode of a file that is already at
+# target buys nothing and costs a generation, so the repair pass asks a different question: which
+# files could still be moved by the gain this program would actually apply?
+
+# How far off target a file may sit before the repair pass calls it un-normalized.
+#
+# This line sat at two dB for a reason that turned out to be a guess about how far a finished file
+# can drift, and the drift was measured on 1 Jan 2027 instead: a 626-file library that had all been
+# through this program's own loudness pass was walked file by file, and the gain this pass could
+# still apply to those finished files came out 0.00 or 0.01 dB nearly everywhere, and 0.05 dB at its
+# very worst. A file that never went through anything sits three to eight dB out. So the line moved
+# to a tenth of a dB - twice the worst a finished file offered, and a twentieth of what a raw file
+# offers - which leaves the half-dB files, which really are half a dB quiet, to be found, and still
+# costs a finished library nothing but the measurement that reads it.
+#
+# Where the line is only matters as much as what it is drawn against: the number is the gain this
+# program could actually apply, not the distance to target - see `normalization_needed()`.
+REPAIR_NORM_TOLERANCE_DB = 0.1
+
+
+def normalization_needed(input_i, input_tp, target=None, peak=None,
+                         tolerance=REPAIR_NORM_TOLERANCE_DB):
+    """Whether one measured file is worth re-encoding: `(needed, gain, reason)`.
+
+    The number the answer is built on is not *how far from target is it* but **how much gain this
+    program's own pass could actually apply** - `min(target − measured, ceiling − true peak)`,
+    which is what `normalize_file()` computes and not one operation more. That distinction is the
+    whole reason the check is written this way:
+
+      A track that measures -19.5 LUFS with its true peak already at the ceiling is 3.5 LU from
+      target by the loudness number alone, and this program could only ever give it +0.4 dB. A
+      check that read the loudness column would re-encode it on every run, lose a generation of
+      its audio on every run, and never once bring it nearer the number it was chasing.
+
+    So "already normalized" here means "this pass would have nothing worth having to do", which is
+    the only sense in which leaving a file alone is safe. `reason` is the sentence that goes beside
+    the file name, because a check that says nothing about the files it skipped cannot be told
+    apart from a check that never looked at them."""
+    if input_i is None or input_tp is None:
+        return False, 0.0, "could not be measured, so it is being left alone"
+
+    target_lufs = float(TARGET_LUFS if target is None else target)
+    ceiling = float(TRUE_PEAK if peak is None else peak)
+    wanted = target_lufs - float(input_i)
+    headroom = ceiling - float(input_tp)
+    gain = min(wanted, headroom)
+
+    if abs(gain) <= float(tolerance):
+        return False, gain, ("%+.2f dB to offer, under the %.2f dB line - already normalized"
+                             % (gain, float(tolerance)))
+
+    source = "its true peak" if headroom < wanted else "its loudness"
+    return True, gain, "%+.2f dB of gain available, from %s - never normalized" % (gain, source)
+
+
+def loudness_verdict(index, total, filepath, tolerance=REPAIR_NORM_TOLERANCE_DB):
+    """Measure one file and say what the measurement means. `(filepath, needed, gain, error)`.
+
+    Prints as it goes, the way `normalize_file()` does, because a folder of four hundred files
+    that answers all at the end is a folder that looks frozen for the whole of the walk."""
+    input_i, input_tp, err = measure_loudness(filepath)
+    needed, gain, reason = normalization_needed(input_i, input_tp, tolerance=tolerance)
+
+    if input_i is None or input_tp is None:
+        _safe_print(f"[{index}/{total}] {Colors.DIM}Checked:{Colors.END} {filepath.name}\n"
+                    f"  {Colors.YELLOW}└─ {reason}{Colors.END}\n")
+    else:
+        _safe_print(
+            f"[{index}/{total}] {Colors.DIM}Checked:{Colors.END} {filepath.name}\n"
+            f"  ├─ Measured: {input_i:+.2f} LUFS | True Peak: {input_tp:+.2f} dB\n"
+            f"  {Colors.DIM}└─ {reason}{Colors.END}\n")
+    return filepath, needed, gain, err
+
+
+def loudness_offer_text(offers):
+    """One phrase for what a whole folder was owed: the average offer and the biggest one.
+
+    Both are magnitudes. What a person wants out of these two numbers is "was anything here off by a
+    lot, and how much on average", and the direction of each file is already beside its name when the
+    pass prints its verdicts. It is also the number that shows whether the re-encode line is drawn in
+    the right place: a finished library offers hundredths, and a folder that says its highest offer
+    was 0.02 dB was not lying when the pass left every file of it alone.
+
+    `offers` holds what `normalization_needed()` computed for every file that could be measured, so
+    nothing measured is not the same sentence as everything measured at zero, and is said apart."""
+    figures = [abs(float(gain)) for gain in (offers or ())]
+    if not figures:
+        return "nothing measurable to offer an amount from"
+    return "offers avg %.2f dB, highest %.2f dB" % (sum(figures) / len(figures), max(figures))
+
+
+def normalization_check_summary_line(already, fixed, failed, unreadable, offers=()):
+    """The SESSION SUMMARY's one line about the loudness check, ending with what the whole folder
+    was owed - the two numbers that tell a person whether the files the pass left alone were really
+    left alone because they needed nothing."""
+    parts = [f"{Colors.GREEN}{already} already at target{Colors.END}"]
+    if fixed:
+        parts.append(f"{Colors.GREEN}{fixed} re-normalized{Colors.END}")
+    if unreadable:
+        parts.append(f"{Colors.YELLOW}{unreadable} could not be measured{Colors.END}")
+    if failed:
+        parts.append(f"{Colors.RED}{failed} could not be re-normalized{Colors.END}")
+    parts.append(f"{Colors.DIM}{loudness_offer_text(offers)}{Colors.END}")
+    return ", ".join(parts)
+
+
+def run_normalization_check(folder, include_subfolders=False,
+                            tolerance=REPAIR_NORM_TOLERANCE_DB, workers=None):
+    """Measure every file this pass is pointed at, and re-encode only the ones that were never
+    normalized. Returns `(already, fixed, failed, unreadable, offers)`, where `offers` holds the
+    gain every measurable file was owed - the numbers the summary reports as an average and a
+    highest, which is how a pass that skipped 626 files can be checked without re-running it.
+
+    Nothing is written unless a file is further from target than `tolerance` of gain, which is
+    what makes this the one pass in a repair run that is safe to point at a finished library: a
+    file it leaves alone is untouched in every sense, opened only by the measurement that reads it
+    and changes nothing.
+
+    The measurement is the expensive half - every file is decoded once - so the count and the
+    thread count are said before it starts. A pass that goes quiet for twenty minutes over a
+    library a person has not had measured in years is otherwise indistinguishable from one that
+    has stopped."""
+    print(f"\n{Colors.CYAN}{Colors.BOLD}========================================{Colors.END}")
+    print(f"{Colors.CYAN}{Colors.BOLD}=== LOUDNESS CHECK (LOOSE) ================{Colors.END}\n")
+    print(f"{Colors.CYAN}{Colors.BOLD}========================================{Colors.END}\n")
+
+    if not check_ffmpeg_available():
+        print(f"{Colors.YELLOW}[!] FFmpeg was not found in your system's PATH.{Colors.END}")
+        print(f"{Colors.DIM}    The loudness check needs it. Skipping the loudness pass.{Colors.END}\n")
+        return 0, 0, 0, 0, []
+
+    files = audio_files(folder, include_subfolders, TAGGABLE_EXTENSIONS)
+    if include_subfolders and files:
+        print(f"{Colors.DIM}Subfolders included: {len(files)} file(s) found below {folder}.{Colors.END}")
+    if not files:
+        print(f"{Colors.YELLOW}No MP3 or M4A files found to check.{Colors.END}\n")
+        return 0, 0, 0, 0, []
+
+    threads = workers or TUNING.max_workers
+    print(f"{Colors.GREEN}Checking the loudness of {len(files)} files with {threads} worker "
+          f"threads...{Colors.END}")
+    print(f"{Colors.DIM}Settings: Target Loudness={TARGET_LUFS} LUFS | Max Peak={TRUE_PEAK} dB | "
+          f"Re-encode only when more than {float(tolerance):.2f} dB of gain is available{Colors.END}")
+    print(f"{Colors.DIM}Every file is decoded once to measure it, so this part takes a while."
+          f"{Colors.END}\n")
+
+    already = unreadable = 0
+    offenders = []
+    offers = []
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        futures = [executor.submit(loudness_verdict, index, len(files), path, tolerance)
+                   for index, path in enumerate(files, 1)]
+        for future in as_completed(futures):
+            path, needed, gain, err = future.result()
+            if err:
+                unreadable += 1
+            else:
+                offers.append(gain)
+                if needed:
+                    offenders.append(path)
+                else:
+                    already += 1
+
+    if not offenders:
+        print(f"\n{Colors.GREEN}Nothing to re-encode: every file here is already where this "
+              f"program would put it.{Colors.END}")
+        print(f"  {Colors.DIM}{loudness_offer_text(offers)} across the {len(offers)} file(s) that "
+              f"could be measured.{Colors.END}\n")
+        return already, 0, 0, unreadable, offers
+
+    print(f"\n{Colors.BOLD}{len(offenders)} file(s) never got normalized and will be re-encoded."
+          f"{Colors.END}\n")
+    fixed = failed = 0
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        futures = [executor.submit(normalize_file, index, len(offenders), path)
+                   for index, path in enumerate(offenders, 1)]
+        for future in as_completed(futures):
+            success, name, error = future.result()
+            if success:
+                fixed += 1
+                _safe_print(f"  {Colors.GREEN}✔ Re-normalized:{Colors.END} {name}\n")
+            else:
+                failed += 1
+                _safe_print(f"\n  {Colors.RED}✘ Failed to re-normalize {name}:{Colors.END}")
+                _safe_print(f"{Colors.DIM}{error}{Colors.END}\n")
+
+    print(f"\n{Colors.CYAN}{Colors.BOLD}Loudness Check Complete!{Colors.END}")
+    print(f"  {Colors.GREEN}Already right: {already}{Colors.END} | "
+          f"{Colors.GREEN}Re-normalized: {fixed}{Colors.END} | "
+          f"{Colors.RED}Failed: {failed}{Colors.END}")
+    print(f"  {Colors.DIM}{loudness_offer_text(offers)} across the {len(offers)} file(s) that "
+          f"could be measured.{Colors.END}\n")
+    return already, fixed, failed, unreadable, offers

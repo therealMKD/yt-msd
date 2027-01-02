@@ -59,6 +59,13 @@ they never open the door to the second storefront. A storefront that says it is 
 same camp (`ART_RATE_LIMIT_CODES`, where the 403 Apple's CDN throttles with lives beside the 429), and
 under `apple-first` it is waited out rather than answered with Deezer's picture of somebody else's song.
 
+What the cache keeps is a picture and nothing else. A recording the storefronts have no picture of is
+written down nowhere, because "neither catalogue had this in November" is a sentence about November and
+not about the recording: a single is released in the spring, Deezer fills out a catalogue, a person
+retags the file so the ask finally matches. A run that remembered the refusal walks past that file for
+the rest of its life, which is the one way for a cover that does exist to stay missing forever. A folder
+still asks about one recording once and not twice - the run is where the repeating stops.
+
 The gate is not decoration. A storefront answers the words it was
 given rather than the recording meant: `Celine Dion - Goodbye My Love` comes back as "The Power of
 Love", `L'Arc~en~Ciel - Honey` comes back with four cover bands. A player that painted its first hit
@@ -486,10 +493,11 @@ def _looks_like_answer_body(body):
 
     A throttled storefront does not always have the grace to say so in the code: a CDN standing in
     front of one answers a folder that has asked too fast with a block page at 200. Read that page as
-    "I looked, and I have nothing for that" and the pass writes it into the cache as a recording with
-    no cover - the one answer that is never asked about again, on this machine or on the next one the
-    folder syncs to. So the shape is checked before the answer is believed. An empty body is left to
-    the ordinary path, which has always counted it as a storefront with nothing to say."""
+    "I looked, and I have nothing for that" and a file that was never really asked about is counted,
+    named in red and printed in the summary as a recording no store has a picture of - and under
+    `apple-first` it is the one sentence that opens the door behind this storefront, so a block page
+    answers for the whole folder. So the shape is checked before the answer is believed. An empty body
+    is left to the ordinary path, which has always counted it as a storefront with nothing to say."""
     if not body:
         return True
     return body[:64].lstrip()[:1] in (b"{", b"[")
@@ -762,8 +770,9 @@ class ChainOfSources:
     A service that throws is asked no more of than a service that answers with nothing, and the next one is
     asked regardless - this is a renamer and not a monitoring service. But when nothing answered a
     recording at all, the chain says `OUTCOME_ERROR` and not `OUTCOME_NONE`: two storefronts that never
-    replied is not two storefronts that have never heard of the song, and that difference is the difference
-    between a cache that is right and a cache a person has to delete by hand.
+    replied is not two storefronts that have never heard of the song. Which of those two the recording was
+    is what its own line says, whether the storefront held back for a real `no` is allowed to be asked at
+    all, and which of the two numbers in the summary it is counted into.
 
     Set-aside is only the right answer while there is somebody else to hand the track to, so a chain built
     out of one storefront - `default_chain(source_mode="apple")`, or `"deezer"`, the two Settings choices
@@ -1256,12 +1265,13 @@ def prepare_image(data):
 
 
 # ==========================================================================================
-# THE CACHE - what this machine has already decided about a recording
+# THE CACHE - what this machine already has for a recording
 # ==========================================================================================
 # Keyed by artist and title, exactly as the phone keys (`CoverCache.keyFor`, CoverCache.kt:148-169), so
 # a recording is one recording on both machines while neither reads the other's folder. The phone needs
 # no index and has no reason to remember a decision; the desktop writes its decisions into a person's
-# files, which is why `index.json` exists and why the rule about what is never written down matters.
+# files, which is why `index.json` exists, why what is in it is only ever a picture, and why the rule
+# about what is never written down matters.
 
 def name_words(filename_hint):
     """The title a file's own name gives a cover: the part after the first ` - ` when a downloader wrote
@@ -1353,12 +1363,11 @@ def clear_cache(folder=None):
     """Throw the covers away - every image this cache wrote, and the index that remembers asking - and
     report `(covers_removed, bytes_freed, problem)`, `problem` being `""` when nothing went wrong.
 
-    The index goes with the pictures on purpose. It holds both answers a search can give: `found`, which
-    points at an image this function has just deleted, and `none`, which is the promise that the next run
-    will not ask about a coverless recording again. Clearing the images and keeping the index would leave
-    four hundred recordings still remembered as having no cover, which is not what emptying the folder of
-    covers was meant to achieve - and every one of those pointers would be a miss the next pass has to
-    discover for itself anyway.
+    The index goes with the pictures on purpose: it points at images this function has just deleted, so an
+    index left beside an emptied folder is a folder full of pointers to covers that are not there, and
+    every one of them a miss the next pass has to discover for itself anyway. An index written by an older
+    version - one that also remembered which recordings it had asked about and found nothing for - goes
+    with it for the same reason, and is not worth keeping either.
 
     A file this cache did not write is left exactly where it is. Nothing here asks permission; that is the
     window's job.
@@ -1394,14 +1403,15 @@ def clear_cache(folder=None):
 
 
 class ArtworkCache:
-    """What this machine already knows about a recording: the cover it kept, or the fact that it looked
-    and there was none.
+    """What this machine already knows about a recording: the cover it kept, and nothing else.
 
-    Two answers are written and one deliberately is not. `found` points at a cached image; `none` says a
-    search was made and the recording has no cover. A rate limit, a timeout, or a service that threw
-    writes **nothing**, because a folder of 450 files where Apple was having a bad afternoon must not end
-    with 450 entries that say, permanently, that those recordings have no cover - that is the one mistake
-    a cache like this can make that a person cannot undo without deleting it by hand.
+    One answer is written. `found` points at a cached image; a recording the storefronts have no picture
+    of is not written down at all, because "neither catalogue had this today" says nothing about the
+    recording - the single arrives in the spring, Deezer fills out a catalogue, the person retags the file
+    so the ask matches, and a run that remembered the refusal walks past it for good. A rate limit, a
+    timeout and a service that throw were already never written down, for the same reason in a bigger way:
+    450 index entries saying, permanently, that those recordings have no cover is the one mistake here a
+    person could not undo without deleting the cache by hand. Now there is no such entry to delete.
 
     The index is what is read on the way in; an image file is opened only when the index names it, and
     only through `is_cache_entry`, so a stranger in this folder is never touched.
@@ -1422,12 +1432,16 @@ class ArtworkCache:
                 with open(str(self.folder / ART_CACHE_INDEX), encoding="utf-8") as handle:
                     written = json.load(handle)
                 if isinstance(written, dict):
-                    # Entries this program did not write - a key of the wrong shape, a state word from a
-                    # newer version - are dropped rather than trusted.
+                    # Entries this program does not keep are dropped rather than trusted: a key of the
+                    # wrong shape, a state word from a version this one does not speak, and every `none`
+                    # answer left behind by the versions that used to remember a storefront's refusal. The
+                    # next `_save` therefore writes an index that holds covers and nothing else, so the
+                    # recordings an old run settled as coverless are asked about again on their own, with
+                    # nothing to clear by hand.
                     self._index = dict((key, value) for key, value in written.items()
                                        if is_cache_entry(str(key) + ART_CACHE_SUFFIX)
                                        and isinstance(value, dict)
-                                       and value.get("state") in (OUTCOME_FOUND, OUTCOME_NONE))
+                                       and value.get("state") == OUTCOME_FOUND)
             except FileNotFoundError:
                 pass
             except Exception as problem:
@@ -1467,7 +1481,9 @@ class ArtworkCache:
     # -- asking and keeping -------------------------------------------------------------------
 
     def state(self, key):
-        """`found`, `none`, or None when this machine has never been asked about the recording."""
+        """`found`, or None when this machine holds no cover for the recording. Since a storefront's `no`
+        is never written down, None is also the answer for every recording a past run asked about and came
+        back empty-handed from - and the pass asks those again, which is the whole point."""
         if not key or not self.enabled:
             return None
         entry = self._load().get(key)
@@ -1526,15 +1542,6 @@ class ArtworkCache:
         entry = self._load().get(key) or {}
         return str(entry.get("album") or "").strip()
 
-    def remember_none(self, key, query=None):
-        """Remember that this recording was looked for and has no cover. Called for a real answer of
-        "nothing", and never for a service that would not talk."""
-        if not key or not self.enabled:
-            return False
-        self._load()[key] = self._entry(OUTCOME_NONE, None, query)
-        self._save()
-        return True
-
     @staticmethod
     def _entry(state, art, query, album=""):
         entry = {"state": state}
@@ -1577,9 +1584,9 @@ def _words_for_bytes(count):
 # rename is on the screen; a wrong cover is in forty files, on every machine the folder syncs to. So the
 # pass asks once per recording and at most twice about it - Apple, then Deezer, and nothing after them -
 # never opens a file that already has a picture unless he asked for the redo, skips the recording when
-# neither storefront has one and remembers that it skipped it, walks on past a storefront that is having a
-# bad afternoon instead of stopping the folder out of politeness to it, and writes nothing down about a
-# recording it never really asked about.
+# neither storefront has one and makes no promise about the next run, walks on past a storefront that is
+# having a bad afternoon instead of stopping the folder out of politeness to it, and writes down about a
+# recording only the thing it actually put into the recording: the picture.
 
 # What a lookup can end as, beyond the phone's four: a service that threw is its own answer, because a
 # folder where the network died halfway through is not a folder whose remaining recordings have no cover.
@@ -1635,11 +1642,12 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
     `chain` is anything with `cover_for(query)` and an `outcome` (see `default_chain`; a probe stands a
     table of answers behind the same shape, so the whole pass is walkable without a connection). A
     recording the chain has no picture of is **skipped**: its file is left exactly as it was, the folder's
-    next file is asked about, and the answer is remembered so that neither of them is asked again next
-    run. A chain that says its answer was shortened by a limit - `chain.limited`, or an outcome of
-    `OUTCOME_RATE_LIMITED` - has had a storefront refuse it, so that recording is skipped as well but
-    remembered as nothing: the storefront is set aside and the recording is asked about from scratch,
-    whether that set-aside has come round by the next run or the waiting this pass does has not.
+    next file is asked about, and nothing whatever is written down about it - a storefront's `no` is an
+    answer about the day it was asked, and the next run asks the same recording again. A chain that says
+    its answer was shortened by a limit - `chain.limited`, or an outcome of `OUTCOME_RATE_LIMITED` - has
+    had a storefront refuse it, so that recording is skipped as well and remembered as nothing too: the
+    storefront is set aside and the recording is asked about from scratch, whether that set-aside has
+    come round by the next run or the waiting this pass does has not.
     `cache` is an `ArtworkCache`, or None to keep nothing. `say` is where a line goes. Nothing here raises:
     a pass that dies on file 90 of 120 has taught a person nothing about the other 30.
 
@@ -1844,16 +1852,12 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
                 counts["failed"] += 1
                 bare(path, "no cover - the last ask about it came back broken")
             continue
-        # A recording this machine asked about before: the cover comes off the disk, and a recording it
-        # settled as coverless is not asked about at all. A redo run reads the index for neither answer,
-        # because what the last run decided is precisely the decision this run was called to make again.
+        # A recording this machine has a picture of already: the cover comes off the disk and nothing goes
+        # to the web. A recording it has no picture of is asked about - this run, and every run after it -
+        # because the index holds covers and nothing else, and a storefront's `no` was never worth
+        # remembering. A redo run reads the index for that cover either, because what the last run chose is
+        # precisely the decision this run was called to make again.
         remembered = None if redo else cache.state(key)
-        if remembered == OUTCOME_NONE:
-            # This machine asked once already and was told no. Asking a service again what the last run
-            # was told is the whole reason an index exists.
-            counts["not_found"] += 1
-            bare(path, "no cover - asked on an earlier run, and there is none")
-            continue
         if remembered == OUTCOME_FOUND:
             kept = cache.image(key)
             if kept is not None:
@@ -1947,10 +1951,12 @@ def run_art_pass(folder, chain=None, cache=None, say=None, source_mode=ART_SOURC
                     % (Colors.YELLOW, report or "no answer", retry_note, Colors.END))
         else:
             # Both storefronts were asked and neither had a picture of this recording. That is an answer
-            # and not a shrug, so it is written down: neither this file nor another copy of the same
-            # recording is asked about again, this run, next run, or on the next machine it syncs to.
-            if key:
-                cache.remember_none(key, query)
+            # and not a shrug - and still not a thing to write down. A cover that is in neither catalogue
+            # this month turns up all the same next spring: a single released, a catalogue filled out, a
+            # person retagging the file so the ask matches. Remembering the `no` is how a cover that does
+            # exist goes on being missed forever, so the only answer kept is the one that came with bytes.
+            # Within this run the recording is still asked about once and not twice, which is what `asked`
+            # and the cache's own picture are for.
             asked[dedupe] = (OUTCOME_NONE, None)
             counts["not_found"] += 1
             bare(path, "no cover - no music store has a picture of it")

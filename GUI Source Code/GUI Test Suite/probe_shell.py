@@ -1176,12 +1176,12 @@ check("SH-D42 and that answer is a default rather than an override: the switch i
 # the one a check can settle without anyone pressing anything.
 _art_names_forwards = [line.strip() for _offset, line in _forward_body
                        if "--art-names=" in line and not line.strip().startswith("#")]
-check("SH-D43 and the album-name box is handed down the same way the other two are: the window writes --art-names on the child's command line once and always, the renamer's own parser answers that spelling, and the one variable it is read into is the one both album-art passes are given",
+check("SH-D43 and the album-name box is handed down the same way the other two are: the window writes --art-names on the child's command line once and always, the renamer's own parser answers that spelling, and the one variable it is read into is the one all three album-art call sites are given - the ordinary run's two, and the repair pass that runs it as its third step",
       len(_art_names_forwards) == 1 and "album_art_names" in _art_names_forwards[0]
       and '"on"' in _art_names_forwards[0] and '"off"' in _art_names_forwards[0]
       and "parser.add_argument('--art-names', choices=['on', 'off'], default='on'" in _renamer_src
       and "album_names = (args.art_names == 'on')" in _renamer_src
-      and _renamer_src.count("album_names=album_names") == 2
+      and _renamer_src.count("album_names=album_names") == 3
       and "--art-names=on|off" in _cli_text,
       (_art_names_forwards,
        [needle for needle in ("parser.add_argument('--art-names', choices=['on', 'off'], default='on'",

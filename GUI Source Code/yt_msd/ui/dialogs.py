@@ -382,12 +382,12 @@ class SettingsDialog(QDialog):
         self.art_cache_clear_btn = QPushButton("Clear album art cache")
         self.art_cache_clear_btn.setObjectName("topIconBtn")
         self.art_cache_clear_btn.setToolTip(
-            "Delete every cover this program fetched, and its record of which recordings it has\n"
-            "already looked for. A file in that folder that this program did not write is left\n"
+            "Delete every cover this program fetched, and its list of which recordings it has a\n"
+            "cover for. A file in that folder that this program did not write is left\n"
             "alone.\n"
             "Nothing you downloaded changes: a cover already written into a file stays in it.\n"
-            "The next fetch pass asks the storefronts again - so a renamer pass that is running\n"
-            "right now will start filling the folder straight back up.")
+            "The next fetch pass asks the storefronts again for everything - so a renamer pass\n"
+            "that is running right now will start filling the folder straight back up.")
         self.art_cache_clear_btn.clicked.connect(self._clear_album_art_cache)
         art_cache_h.addWidget(self.art_cache_clear_btn)
         right_layout.addLayout(art_cache_h)
@@ -403,11 +403,19 @@ class SettingsDialog(QDialog):
         pad_h.addStretch()
         right_layout.addLayout(pad_h)
         
-        # Normalization threads
+        # Worker threads. One number for every ffmpeg-bound pass in the program: the loudness
+        # measurement, the re-encodes it decides on, and the cutting of MusicBee's start and end
+        # times into the files. `--norm-threads` on the command line moves the same number, which
+        # is why the name here says what the threads are used for now rather than only the pass
+        # they were first built for.
         from PySide6.QtWidgets import QSpinBox
         norm_threads_h = QHBoxLayout()
-        norm_threads_h.addWidget(QLabel("Normalization threads:"))
+        norm_threads_h.addWidget(QLabel("Worker threads (normalize and cut):"))
         self.norm_threads_spin = QSpinBox()
+        self.norm_threads_spin.setToolTip(
+            "How many files to work on at once: the loudness pass, the re-encodes it asks for, "
+            "and cutting MusicBee's start and end times into files. The same number as "
+            "--norm-threads on the command line.")
         self.norm_threads_spin.setRange(1, max(1, os.cpu_count() - 1))
         self.norm_threads_spin.setValue(parent.normalization_threads)
         self.norm_threads_spin.valueChanged.connect(self._update_norm_threads)
@@ -721,14 +729,14 @@ class SettingsDialog(QDialog):
         covers, _bytes = artwork.cache_report()
         if not covers:
             # Nothing to warn about, so nothing to ask about - but the folder may still be holding the
-            # index, and with it every "this recording has no cover" the last pass remembered. A person
-            # who pressed the button means that forgotten as much as the pictures, so it is done quietly
-            # rather than explained away, and the row underneath is the answer either way.
+            # index, and with it the leftover `no cover` answers of a version that used to remember them.
+            # A person who pressed the button means that forgotten as much as the pictures, so it is done
+            # quietly rather than explained away, and the row underneath is the answer either way.
             artwork.clear_cache()
             self._refresh_art_cache_row()
             return
         warning = ("This deletes the cached covers under %s - %s. It also forgets which recordings "
-                   "yt-msd has already looked for, so the next fetch pass asks again.\n\n"
+                   "yt-msd already has a cover for, so the next fetch pass asks for those again.\n\n"
                    "Nothing you downloaded is touched: a cover already written into a file stays in "
                    "it. Continue?") % (artwork.artwork_cache_folder(), artwork.cache_words())
         if QMessageBox.question(self, "Clear Album Art Cache", warning) != QMessageBox.Yes:

@@ -386,13 +386,13 @@ check("AR-27 a second run over a folder nobody changed asks nothing at all",
       repr(second_counts))
 
 # ---------------------------------------------------------------- what a bad afternoon must not do
-# Two rules, and the whole cache exists for the second one. A storefront at its limit is a reason to stop
+# Two rules, and the cache is what they leave behind. A storefront at its limit is a reason to stop
 # asking *that storefront*, and not a reason to stop asking about the recordings behind it: a folder of
 # 450 files where Apple was having a bad afternoon used to end with one file skipped and 449 never looked
-# at. And a service that would not talk is not an answer about a recording, so nothing is written down
-# about the recording whose lookup was shortened by a limit - because 450 index entries saying,
-# permanently, that those recordings have no cover is the one mistake here that a person cannot undo
-# without deleting the cache by hand.
+# at. And nothing a lookup settles is written down at all - neither the limit's refusal nor an honest `no`
+# - because 450 index entries saying, permanently, that those recordings have no cover is the one mistake
+# here a person could not undo without deleting the cache, and because a cover that is in no catalogue
+# this month is in one next month. What follows holds both still.
 rate_folder = FIX / "ratelimited"
 rate_folder.mkdir(parents=True, exist_ok=True)
 for take in range(4):
@@ -416,15 +416,17 @@ check("AR-28b and the folder is told once about the limit - the one sentence tha
       and sum(1 for line in rate_lines
               if "no cover - no music store has a picture of it" in line) == 3,
       repr(rate_lines))
-check("AR-29 nothing is written down about the recording a limit shortened, and everything is about the "
-      "three that were really answered",
+check("AR-29 nothing at all is written down - neither about the recording a limit shortened, nor about "
+      "the three that were really answered `no`",
       rate_cache.state(cover_key("Artist 0", "Take 0")) is None
-      and rate_cache.state(cover_key("Artist 1", "Take 1")) == OUTCOME_NONE,
+      and rate_cache.state(cover_key("Artist 1", "Take 1")) is None,
       "index=%r" % (sorted(rate_cache._load()),))
 after_rate = FakeChain({"Take 0": OUTCOME_FOUND})
 after_counts = run_art_pass(rate_folder, chain=after_rate, cache=rate_cache, say=lambda line: None)
-check("AR-30 so the next run asks about the skipped recording once and once only, and gives it its cover",
-      after_counts["added"] == 1 and after_rate.calls == [("Artist 0", "Take 0")],
+check("AR-30 so the next run asks about the skipped recording - and about the three it was told `no` "
+      "about as well - and gives the refused one its cover",
+      after_counts["added"] == 1
+      and after_rate.calls == [("Artist %d" % take, "Take %d" % take) for take in range(4)],
       "added=%s calls=%r" % (after_counts["added"], after_rate.calls))
 
 none_folder = FIX / "knownnone"
@@ -434,9 +436,13 @@ none_cache = ArtworkCache(folder=FIX / "cache-none")
 none_one = run_art_pass(none_folder, chain=FakeChain(), cache=none_cache, say=lambda line: None)
 none_two_chain = FakeChain()
 none_two = run_art_pass(none_folder, chain=none_two_chain, cache=none_cache, say=lambda line: None)
-check("AR-31 a recording that was really answered 'no cover' is asked about once, ever",
-      none_one["not_found"] == 1 and none_two["not_found"] == 1 and none_two_chain.calls == [],
-      "second run asked %r" % (none_two_chain.calls,))
+check("AR-31 a recording that was really answered `no cover` is asked about again next run, and every "
+      "run after that: the no is an answer about the day it was asked, and nothing is remembered of it",
+      none_one["not_found"] == 1 and none_two["not_found"] == 1
+      and none_two_chain.calls == [("Never", "Nothing Found")]
+      and none_cache.state(cover_key("Never", "Nothing Found")) is None,
+      "first=%r second asked=%r remembered=%r"
+      % (none_one, none_two_chain.calls, none_cache.state(cover_key("Never", "Nothing Found"))))
 
 throw_folder = FIX / "throwing"
 throw_folder.mkdir(parents=True, exist_ok=True)
@@ -652,11 +658,12 @@ tagged("shortened/two.mp3", ".mp3", "Someone Else", "Another Thing")
 short_cache = ArtworkCache(folder=FIX / "cache-short")
 short_chain = FakeChain(limited=("Rolling in the Deep",))
 short_counts = run_art_pass(short_folder, chain=short_chain, cache=short_cache, say=lambda line: None)
-check("AR-50 through the pass, a half answer skips the file, is not remembered, and the folder goes on",
+check("AR-50 through the pass, a half answer skips the file and the folder goes on - and neither that "
+      "recording nor the one really answered `no` leaves anything in the index",
       short_counts["rate_limited"] == 1 and short_counts["not_found"] == 1
       and short_chain.calls == [("Adele", "Rolling in the Deep"), ("Someone Else", "Another Thing")]
       and short_cache.state(cover_key("Adele", "Rolling in the Deep")) is None
-      and short_cache.state(cover_key("Someone Else", "Another Thing")) == OUTCOME_NONE,
+      and short_cache.state(cover_key("Someone Else", "Another Thing")) is None,
       "counts=%r calls=%r" % (short_counts, short_chain.calls))
 check("AR-51 and the session's line names what was skipped, and why, without counting one file twice",
       art_summary_line(rate_counts) == "Album art: 3 not found, "
@@ -793,14 +800,15 @@ flaky_chain = ChainOfSources(storefronts(flaky_web), retry_tracks=2)
 flaky_counts = run_art_pass(flaky_folder, chain=flaky_chain, cache=flaky_cache,
                             say=flaky_spoken.append)
 check("AR-57 Deezer at its limit costs the tracks it covers and not the folder, and the cache hears "
-      "nothing until Deezer has answered",
+      "nothing at all - not about the two the limit shortened, and not about the two it was really "
+      "answered `no`",
       flaky_counts["rate_limited"] == 2 and flaky_counts["not_found"] == 2
       and flaky_counts["added"] == 0
       and asks_of(flaky_web, "api.deezer.com/search") == 3
       and asks_of(flaky_web, "itunes.apple.com") == 4
       and flaky_cache.state(cover_key("Flaky Set", "Track 0")) is None
       and flaky_cache.state(cover_key("Flaky Set", "Track 1")) is None
-      and flaky_cache.state(cover_key("Flaky Set", "Track 2")) == OUTCOME_NONE,
+      and flaky_cache.state(cover_key("Flaky Set", "Track 2")) is None,
       "counts=%r deezer=%d apple=%d remembered=%r"
       % (flaky_counts, asks_of(flaky_web, "api.deezer.com/search"),
          asks_of(flaky_web, "itunes.apple.com"),
@@ -1146,9 +1154,9 @@ check("AR-96 a block that outlasts every go at one file ends the run rather than
 # Every miss is named. The counts and the summary line have always added up this pass's misses honestly,
 # and both of them do it in one number - which is the right amount of noise for a folder and no help at
 # all to the person who now has to find out which of his four hundred files are still bare. So a file that
-# leaves the pass without a picture says so itself, in red, with the reason: nothing found, remembered as
-# nothing found from an earlier run, nothing in its name to search, a service at its limit, or no answer
-# off the web at all. The next run names them again - it asks nothing, and says why it asked nothing.
+# leaves the pass without a picture says so itself, in red, with the reason: nothing found, nothing in its
+# name to search, a service at its limit, or no answer off the web at all. The next run names them again,
+# and asks the whole set again as well - a miss is said, not filed.
 # --------------------------------------------------------------------------------------
 misses_folder = FIX / "misses"
 misses_folder.mkdir(parents=True, exist_ok=True)
@@ -1162,17 +1170,17 @@ misses_one = run_art_pass(misses_folder, cache=misses_cache, say=misses_spoken.a
 again_spoken = []
 misses_two = run_art_pass(misses_folder, cache=misses_cache, say=again_spoken.append,
                           fetch=misses_web.fetch, sleep=misses_web.sleep, clock=misses_web.clock)
-check("AR-97 every file the pass leaves without a picture says so itself, in red and by name - the three it asked about, and the three the next run remembers asking about without asking anybody again",
+check("AR-97 every file the pass leaves without a picture says so itself, in red and by name - and the next run asks about all three again, because a `no` from a storefront is not filed away",
       misses_one["not_found"] == 3 and misses_one["added"] == 0
       and misses_two["not_found"] == 3 and misses_two["added"] == 0
-      and asks_of(misses_web, "itunes.apple.com/search") == 3
-      and asks_of(misses_web, "api.deezer.com/search") == 3
+      and asks_of(misses_web, "itunes.apple.com/search") == 6
+      and asks_of(misses_web, "api.deezer.com/search") == 6
       and all(any("m%d.mp3: no cover - no music store has a picture of it" % track in line
                   for line in misses_spoken) for track in range(3))
       and sum(1 for line in misses_spoken if "no cover -" in line) == 3
       and all(Colors.RED in line and Colors.END in line for line in misses_spoken
               if "no cover -" in line)
-      and all(any("m%d.mp3: no cover - asked on an earlier run" % track in line
+      and all(any("m%d.mp3: no cover - no music store has a picture of it" % track in line
                   for line in again_spoken) for track in range(3))
       and sum(1 for line in again_spoken if "no cover -" in line) == 3
       and art_summary_line(misses_one) == "Album art: 3 not found",
@@ -1198,7 +1206,6 @@ size_cache = ArtworkCache(folder=SIZE_FOLDER)
 for _who, _what in (("A2O Lite", "Snowdrop"), ("A2O Lite", "Pale Blue")):
     size_cache.remember_found(cover_key(_who, _what), Art(data=JPEG_TWO, mime="image/jpeg"),
                               ArtworkQuery(_who, _what))
-size_cache.remember_none(cover_key("A2O Lite", "Unfindable"), ArtworkQuery("A2O Lite", "Unfindable"))
 STRANGER = SIZE_FOLDER / "somebody else's file.txt"
 STRANGER.write_text("not a cover", encoding="utf-8")
 (SIZE_FOLDER / "my notes.jpg").write_text("not a cover either", encoding="utf-8")
@@ -1219,23 +1226,46 @@ check("AR-71 and afterwards the folder reads as empty again, while the files thi
       and STRANGER.read_text(encoding="utf-8") == "not a cover"
       and (SIZE_FOLDER / "my notes.jpg").read_text(encoding="utf-8") == "not a cover either",
       (artwork_mod.cache_report(SIZE_FOLDER), sorted(p.name for p in SIZE_FOLDER.iterdir())))
-check("AR-72 the record of having asked goes with the pictures, so a cache cleared from Settings really asks again - the cover forgotten, and the `no cover` answer forgotten with it",
+check("AR-72 the record of which recordings have covers goes with the pictures, so a cache cleared from Settings really fetches again - the cover forgotten, and the index it was named in gone with it",
       ArtworkCache(folder=SIZE_FOLDER).state(cover_key("A2O Lite", "Snowdrop")) is None
-      and ArtworkCache(folder=SIZE_FOLDER).state(cover_key("A2O Lite", "Unfindable")) is None,
+      and ArtworkCache(folder=SIZE_FOLDER).state(cover_key("A2O Lite", "Pale Blue")) is None,
       sorted(p.name for p in SIZE_FOLDER.iterdir()))
 check("AR-73 a clear asked of a folder that was never made reports nothing removed, nothing freed and no problem - and still makes no folder to report it from",
       artwork_mod.clear_cache(FIX / "never-made") == (0, 0, "")
       and not (FIX / "never-made").exists())
+
+# An index written by the version that used to remember a storefront's `no`. This one does not honour
+# those answers - a recording it has no cover for is a recording it asks about - so the stale entry is
+# unseen on the way in and written out of the file on the way out, which is how a library upgraded to
+# this rule starts asking about its bare files again without anybody having to clear a thing by hand.
 remembered_only = FIX / "cache-none-only"
-remembered_only_cache = ArtworkCache(folder=remembered_only)
-remembered_only_cache.remember_none(cover_key("A2O Lite", "Unfindable"),
-                                     ArtworkQuery("A2O Lite", "Unfindable"))
-check("AR-74 a cache holding nothing but `no cover` answers shows as no covers cached, and clearing it removes no pictures while still forgetting every one of those answers",
-      artwork_mod.cache_report(remembered_only) == (0, 0)
+remembered_only.mkdir(parents=True, exist_ok=True)
+UNFINDABLE = cover_key("A2O Lite", "Unfindable")
+(remembered_only / "index.json").write_text(
+    json.dumps({UNFINDABLE: {"state": OUTCOME_NONE, "artist": "A2O Lite", "title": "Unfindable"}}),
+    encoding="utf-8")
+check("AR-74 an index left behind by the version that remembered `no cover` answers is not believed: the recording is one this machine has never heard of, the folder still reads as no covers cached, and clearing it removes no pictures while forgetting the stale answer all the same",
+      ArtworkCache(folder=remembered_only).state(UNFINDABLE) is None
+      and artwork_mod.cache_report(remembered_only) == (0, 0)
       and artwork_mod.clear_cache(remembered_only) == (0, 0, "")
-      and ArtworkCache(folder=remembered_only).state(cover_key("A2O Lite", "Unfindable")) is None,
+      and ArtworkCache(folder=remembered_only).state(UNFINDABLE) is None
+      and not (remembered_only / "index.json").exists(),
       (artwork_mod.cache_report(remembered_only),
        sorted(p.name for p in remembered_only.iterdir())))
+
+purged = FIX / "cache-none-purged"
+purged.mkdir(parents=True, exist_ok=True)
+(purged / "index.json").write_text(json.dumps({UNFINDABLE: {"state": OUTCOME_NONE}}),
+                                   encoding="utf-8")
+purged_cache = ArtworkCache(folder=purged)
+purged_cache.remember_found(cover_key("A2O Lite", "Snowdrop"),
+                            Art(data=JPEG_TWO, mime="image/jpeg"),
+                            ArtworkQuery("A2O Lite", "Snowdrop"))
+written = json.loads((purged / "index.json").read_text(encoding="utf-8"))
+snowdrop = cover_key("A2O Lite", "Snowdrop")
+check("AR-74b and the stale `no` is written out of the file the moment a cover is kept, so the index on disk ends up holding covers and nothing else",
+      list(written) == [snowdrop] and written[snowdrop]["state"] == OUTCOME_FOUND,
+      sorted(written))
 
 # ------------------------------------------------------------------------------------------
 # The album name that arrives with the cover. A storefront answers a search with the record a recording

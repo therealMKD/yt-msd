@@ -4,8 +4,10 @@ import os
 import sys
 from pathlib import Path
 from yt_msd.audio.artwork import art_summary_line, run_art_pass
+from yt_msd.audio.clip import clip_summary_line, run_clip_pass
 from yt_msd.audio.folders import audio_files
 from yt_msd.audio.normalize import run_loudness_normalization
+from yt_msd.audio.repair import repair_summary_lines, run_repair_pass
 from yt_msd.audio.tags import read_metadata_tags, write_metadata_tags
 from yt_msd.audio.tuning import TUNING, _available_threads
 from yt_msd.constants import TAGGABLE_EXTENSIONS, normalize_art_source
@@ -497,6 +499,17 @@ def run_integrated_renamer_cli():
     # run, where the art pass is already coming, without asking for the pictures to be the only work done.
     parser.add_argument('--redo-art', action='store_true',
                         help="Replace the picture in every file, not only the ones without one")
+    # MusicBee's start and end times, made real. Two flags, not one flag with two names, and the
+    # difference is how much of the library they touch: `--clip` cuts and says nothing else, while
+    # `--repair` renames the folder to its tags, fills in what is missing, and cuts - which is the
+    # word a person reaches for when he says "my MusicBee library and my files have drifted apart".
+    parser.add_argument('--clip', action='store_true',
+                        help="Cut the files MusicBee was told to start or stop early, and nothing else")
+    parser.add_argument('--repair', action='store_true',
+                        help="Bring a folder back in line with MusicBee: rename every file to the "
+                             "artist/title it carries, fetch the covers and album names that are "
+                             "missing, cut MusicBee's start/end times for real, and check the "
+                             "loudness without re-encoding what was already normalized")
     # One flag for the whole run rather than one per pass, because "this folder, and everything in it" is
     # one sentence about what the folder is, and four flags would be four ways to run the rename over the
     # subfolders and the loudness pass over only the top - which is exactly the mistake worth preventing,
@@ -548,6 +561,32 @@ def run_integrated_renamer_cli():
 
     _print_renamer_banner()
 
+    if args.clip:
+        # The MusicBee cut, and nothing else. A branch of its own rather than a flag threaded
+        # through the three passes below, for the same reason `--art` is: what it says is *this
+        # and no other work*. It also comes before the folder is picked, because there is no
+        # folder to pick — the plugin's report names every file it found, in whatever library
+        # MusicBee keeps it, and a folder picker in front of that would be a question about a
+        # thing this pass does not ask.
+        print(f"{Colors.BOLD}MusicBee Cut Pass{Colors.END}  "
+              f"{Colors.DIM}(the files MusicBee was told to start or stop early){Colors.END}\n")
+        try:
+            clip_counts = run_clip_pass(auto_confirm=start_auto)
+        except KeyboardInterrupt:
+            print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
+            sys.exit(0)
+        print(f"\n{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}  SESSION SUMMARY{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"  {Colors.GREEN}{clip_summary_line(*clip_counts)}{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"\n{Colors.CYAN}{Colors.BOLD}All processes complete.{Colors.END}")
+        try:
+            input(f"\n{Colors.DIM}Press ENTER to exit...{Colors.END}")
+        except (KeyboardInterrupt, EOFError):
+            pass
+        return
+
     if args.folder and Path(args.folder).is_dir():
         folder = Path(args.folder)
         print(f"{Colors.GREEN}[✓] Using folder: {folder}{Colors.END}\n")
@@ -560,6 +599,42 @@ def run_integrated_renamer_cli():
         # a person should see "and everything in it" before he sees the first file go past.
         print(f"{Colors.BOLD}Subfolders:{Colors.END} every pass in this run also works on the folders "
               f"inside {folder}\n")
+
+    if args.repair:
+        # A folder brought back in line with MusicBee, and nothing else. It needs a folder, unlike
+        # `--clip`, because it is the only pass in this program that changes files on purpose in
+        # four different ways at once - names, pictures, lengths and loudness - and a pass like that
+        # works on the folder a person pointed at rather than on whatever a library happens to know
+        # about. `--art`, `--norm` and the art-source flags all feed into it: they are the same
+        # questions the ordinary run asks, answered here once instead of twice.
+        if args.clip:
+            print(f"{Colors.DIM}--clip is one of the five steps of --repair, so the cut pass runs as"
+                  f" step four of this one.{Colors.END}\n")
+        if args.art:
+            print(f"{Colors.DIM}--art is part of --repair: step three fetches the covers and album"
+                  f" names that are missing.{Colors.END}\n")
+        print(f"{Colors.BOLD}Repair Pass{Colors.END}  "
+              f"{Colors.DIM}(names, covers, MusicBee's cuts and loudness - in that order){Colors.END}\n")
+        try:
+            repair_counts = run_repair_pass(folder, include_subfolders=include_subfolders,
+                                            art_source=art_source, album_names=album_names,
+                                            norm_mode=norm_mode, auto_confirm=start_auto,
+                                            redo_art=redo_art)
+        except KeyboardInterrupt:
+            print(f"\n\n{Colors.RED}Process interrupted by user. Exiting.{Colors.END}")
+            sys.exit(0)
+        print(f"\n{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}  SESSION SUMMARY{Colors.END}")
+        print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        for line in repair_summary_lines(repair_counts):
+            print(line)
+        print(f"{Colors.CYAN}{Colors.BOLD}{'═' * 50}{Colors.END}")
+        print(f"\n{Colors.CYAN}{Colors.BOLD}All processes complete.{Colors.END}")
+        try:
+            input(f"\n{Colors.DIM}Press ENTER to exit...{Colors.END}")
+        except (KeyboardInterrupt, EOFError):
+            pass
+        return
 
     if args.art:
         # Album art, and nothing else. This is a branch of its own rather than a flag threaded through

@@ -38,7 +38,8 @@ REPO = os.path.dirname(HERE)
 BUILD_DIR = os.path.join(HERE, "release")
 DLL_NAME = "mb_YtMsd.dll"
 CONFIG_NAME = "mb_YtMsd.ini"
-SOURCES = ["MusicBeeInterface.cs", "Plugin.cs", "Rescan.cs", "Config.cs"]
+SOURCES = ["MusicBeeInterface.cs", "Plugin.cs", "Rescan.cs", "Config.cs", "Clip.cs", "Clear.cs",
+           "Task.cs"]
 REFERENCES = ["System.Windows.Forms.dll", "System.Drawing.dll"]
 
 FRAMEWORK_DIRS = [
@@ -221,21 +222,43 @@ def config_lines(exe, search_dirs, folders, max_files, interval):
     return lines
 
 
+def musicbee_running():
+    """True when MusicBee is up. It holds its loaded plugins open, so a plugin
+    folder cannot be written into while it is - and a plugin that *could* be
+    copied while it runs would not take effect until the next start anyway."""
+    try:
+        listing = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq MusicBee.exe", "/NH"],
+            capture_output=True, text=True).stdout or ""
+    except OSError:
+        return False
+    return "MusicBee.exe" in listing
+
+
 def install(plugin_dir, ini_lines):
     """Put the plugin, and a settings file for this machine, into a MusicBee folder."""
     os.makedirs(plugin_dir, exist_ok=True)
     source = os.path.join(BUILD_DIR, DLL_NAME)
     if not os.path.isfile(source):
         raise SystemExit("not built yet: " + DLL_NAME + " (run this script without --install first)")
-    shutil.copy2(source, os.path.join(plugin_dir, DLL_NAME))
-    print("installed: " + os.path.join(plugin_dir, DLL_NAME))
 
-    target = os.path.join(plugin_dir, CONFIG_NAME)
+    target = os.path.join(plugin_dir, DLL_NAME)
     if os.path.isfile(target):
-        print("kept the settings already in " + target)
+        backup = target[:-4] + ".bak"
+        try:
+            shutil.copy2(target, backup)
+            print("backed up the plugin already there to " + backup)
+        except OSError as exc:
+            print("note: could not back up " + target + " (" + str(exc) + ")")
+    shutil.copy2(source, target)
+    print("installed: " + target)
+
+    config = os.path.join(plugin_dir, CONFIG_NAME)
+    if os.path.isfile(config):
+        print("kept the settings already in " + config)
         print("      delete that file and run --install again to replace them")
     else:
-        write_lines(ini_lines, target)
+        write_lines(ini_lines, config)
 
 
 def main():
@@ -275,6 +298,14 @@ def main():
     write_template()
 
     if args.install:
+        if musicbee_running():
+            print()
+            print("MusicBee is running, and it holds the plugin in its plugin folder open,")
+            print("so nothing can be copied over it. Close MusicBee and run this again - a")
+            print("plugin is only loaded when MusicBee starts, so a copy made now would not")
+            print("be the one MusicBee used anyway.")
+            return 1
+
         exe = args.exe or default_exe()
         search_dirs = list(args.dir) if args.dir else default_search_dirs()
         if exe and os.path.isfile(exe):

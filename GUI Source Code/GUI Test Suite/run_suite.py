@@ -1,12 +1,12 @@
-"""Run the gate - all twelve probe scripts - at once, and say what the whole of it did.
+"""Run the gate - all fourteen probe scripts - at once, and say what the whole of it did.
 
-The gate is twelve scripts and 1841 checks. Run one after the other, in the order the README lists them,
+The gate is fourteen scripts and 2042 checks. Run one after the other, in the order the README lists them,
 the wall clock is seven minutes: most scripts start by copying the 7,765-line `.pyw` and importing it,
 then build widgets, bind sockets, convert fixture audio, and a check at a time is what it is -
-`time.sleep` across all twelve scripts together is under five seconds, so the time is not waiting, it is
+`time.sleep` across all fourteen scripts together is under five seconds, so the time is not waiting, it is
 work, and one script's work is the work of one core.
 
-That is the whole reason this file exists. The twelve scripts touch nothing each other touches: most
+That is the whole reason this file exists. The fourteen scripts touch nothing each other touches: most
 copy the entry point to a module of its own name (`yt_msd_under_test.py`, `yt_msd_sync_under_test.py`,
 ...), each keeps its fixtures in a folder of its own (`copy/sync_fixture/`, `copy/windows_fixture/`,
 ...), the sockets are loopback on port 0, the registry is a `partial_module` stand-in, the local pipe
@@ -48,7 +48,7 @@ SRC_DIR = os.path.dirname(HERE)                       # `GUI Source Code`, where
 LOG_DIR = os.path.join(HERE, "copy", "logs")
 
 # The gate, in the README's order, with the count each script is expected to report. These are the counts the
-# gate header quotes: they sum to 1841, measured across the twelve on 31 Dec 2026. A script that reports a
+# gate header quotes: they sum to 1923, measured across the thirteen on 1 Jan 2027. A script that reports a
 # different number prints its own count with the expected one beside it; `--list` prints this table.
 # A script's real count is read out of its own last line; these numbers only say what to compare it to,
 # and a difference is printed rather than silenced.
@@ -63,7 +63,9 @@ GATE = [
     ("local_pane", "probe_local_pane.py", 16),
     ("glyphs", "check_glyphs.py", 22),
     ("tuning", "probe_tuning_seam.py", 14),
-    ("artwork", "probe_artwork.py", 106),
+    ("artwork", "probe_artwork.py", 107),
+    ("clip", "probe_clip.py", 89),
+    ("repair", "probe_repair.py", 111),
     ("text", "probe_text.py", 21),
 ]
 
